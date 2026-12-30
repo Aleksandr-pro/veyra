@@ -36,6 +36,30 @@ impl Haptics {
             (j.ExceptionClear.unwrap())(env);
         }
     }
+    /// Reuse the render thread's attached JNI environment; the Activity
+    /// dispatches the actual dialog to Android's main thread.
+    pub(super) unsafe fn request_update(&self) {
+        let env = self.env;
+        let j = &**env;
+        if (j.PushLocalFrame.unwrap())(env, 4) == JNI_OK {
+            let class = (j.GetObjectClass.unwrap())(env, self.activity);
+            if !class.is_null() && (j.ExceptionCheck.unwrap())(env) == 0 {
+                let method = (j.GetMethodID.unwrap())(env, class,
+                    c"onNativeCheckUpdates".as_ptr(), c"()V".as_ptr());
+                if !method.is_null() && (j.ExceptionCheck.unwrap())(env) == 0 {
+                    (j.CallVoidMethodA.unwrap())(env, self.activity, method, null());
+                }
+            }
+            // Older preview activities may not expose the Java method.
+            // Clearing the exception leaves the driving game functional.
+            if (j.ExceptionCheck.unwrap())(env) != 0 {
+                (j.ExceptionClear.unwrap())(env);
+            }
+            (j.PopLocalFrame.unwrap())(env, null_mut());
+        } else {
+            (j.ExceptionClear.unwrap())(env);
+        }
+    }
     // An unavailable vibrator or an OEM rejection must not stop the game.
     unsafe fn pulse(&self, amplitude: u8) {
         let env = self.env;

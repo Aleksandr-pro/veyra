@@ -144,3 +144,19 @@ fn same_touch_commands_are_fixed_step_at_30_and_60_fps() {
     assert!((a.1 - b.1).abs() < 0.003);
     assert!((a.2 - b.2).abs() < 0.001);
 }
+
+#[test]
+fn update_button_is_one_shot_and_only_in_pause_menu() {
+    let mut g=Game::new();
+    tap(&mut g, 71, 120.,80.);
+    assert!(!g.take_update_request());
+    // close map if the first tap hit minimap; enter normal pause menu.
+    if g.paused { g.pause(); }
+    g.pause();
+    assert!(g.paused);
+    tap(&mut g,72,120.,80.);
+    assert!(g.take_update_request());
+    assert!(!g.take_update_request());
+    assert!(g.paused);
+    assert_eq!(g.input.gas,0.);
+}

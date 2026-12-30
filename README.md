@@ -1,6 +1,6 @@
 # VEYRA · Meridian
 
-**0.8.9 Preview · Меридиан — Port Cranes** · Android 8+, ARM64, OpenGL ES 3.0
+**0.8.9 · Port Cranes + обновления внутри игры** · Android 8+, ARM64, OpenGL ES 3.0
 
 [Последний опубликованный APK 0.8.8](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.8.8-preview/VEYRA-0.8.8-preview-arm64.apk) · [Краны порта](docs/MERIDIAN-CRANES.md) · [Контейнеры порта](docs/MERIDIAN-CONTAINERS.md) · [Склады порта](docs/MERIDIAN-WAREHOUSES.md) · [0.8.6](https://github.com/Aleksandr-pro/veyra/releases/tag/veyra-v0.8.6-preview) · [Оптимизация движка](docs/ENGINE-086.md) · [0.8.5](https://github.com/Aleksandr-pro/veyra/releases/tag/veyra-v0.8.5-preview) · [Архитектура](docs/MERIDIAN-ARCHITECTURE.md) · [Модели трафика](docs/MERIDIAN-TRAFFIC-ART.md) · [Движок трафика](docs/MERIDIAN-TRAFFIC.md) · [Озеленение](docs/MERIDIAN-GREENERY.md) · [Детализация улиц](docs/MERIDIAN-STREET.md) · [Карта и маршруты](docs/MERIDIAN.md) · [Предыдущая 0.8.4](https://github.com/Aleksandr-pro/veyra/releases/tag/veyra-v0.8.4-preview)
 
@@ -281,3 +281,10 @@ cargo run --locked --release --example capture -- 1440 720 start
 ## Ресурсы
 
 Автомобиль и окружение формируются в коде. Растровый атлас интерфейса создан из Inter Bold. [Лицензия шрифта](assets/Inter-LICENSE.txt) поставляется с исходниками. Для пересборки атласа из корня проекта можно выполнить `cargo run --manifest-path tools/atlas/Cargo.toml -- /path/to/Inter_700Bold.ttf`.
+
+### Постоянный канал обновлений 0.8.9+
+Новая сборка использует один пакет `kz.veyra.drive` и постоянную подпись.
+Меню паузы → **ОБНОВЛЕНИЯ**; доступная версия скачивается внутри игры и
+устанавливается через Android с сохранением настроек. Первый постоянный
+APK публикуется по [стабильной ссылке](https://github.com/Aleksandr-pro/veyra/releases/latest/download/VEYRA-arm64.apk).
+[Подробности и порядок выпуска](docs/ANDROID-UPDATES.md).

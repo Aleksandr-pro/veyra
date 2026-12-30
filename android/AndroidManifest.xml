@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="kz.veyra.drive.alpha"
+    package="kz.veyra.drive"
     android:versionCode="37"
     android:versionName="0.8.9">
 
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
     <uses-feature android:name="android.hardware.screen.landscape" android:required="true" />
@@ -14,12 +16,13 @@
         android:appCategory="game"
         android:enableOnBackInvokedCallback="false"
         android:extractNativeLibs="false"
-        android:hasCode="false"
+        android:hasCode="true"
+        android:usesCleartextTraffic="false"
         android:icon="@drawable/launcher"
-        android:label="VEYRA Alpha"
+        android:label="VEYRA"
         android:theme="@style/Veyra">
         <activity
-            android:name="android.app.NativeActivity"
+            android:name="kz.veyra.app.VeyraActivity"
             android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|uiMode|density"
             android:exported="true"
             android:screenOrientation="sensorLandscape">
@@ -29,5 +32,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <provider
+            android:name="kz.veyra.app.UpdateProvider"
+            android:authorities="kz.veyra.drive.updates"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

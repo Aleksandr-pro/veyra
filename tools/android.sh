@@ -77,8 +77,9 @@ if [[ "${VEYRA_SIDE_BY_SIDE:-0}" == 1 ]]; then
     version=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$root/android/AndroidManifest.xml")
     suffix=$(printf '%s' "$version" | tr -cd '0-9')
     [[ -n "$suffix" ]] || { echo "Missing preview version" >&2; exit 1; }
-    sed -e "s/package=\"kz.veyra.drive.alpha\"/package=\"kz.veyra.drive.preview.v$suffix\"/" \
-        -e "s/android:label=\"VEYRA Alpha\"/android:label=\"VEYRA $version Preview\"/" \
+    sed -e "s/package=\"kz.veyra.drive\"/package=\"kz.veyra.drive.preview.v$suffix\"/" \
+        -e "s/android:authorities=\"kz.veyra.drive.updates\"/android:authorities=\"kz.veyra.drive.preview.v$suffix.updates\"/" \
+        -e "s/android:label=\"VEYRA\"/android:label=\"VEYRA $version Preview\"/" \
         "$root/android/AndroidManifest.xml" > "$manifest"
     apk_name=veyra-preview-arm64.apk
 fi
@@ -93,22 +94,44 @@ if [[ "${VEYRA_COMPRESSED_NATIVE:-0}" == 1 ]]; then
 fi
 "$bt/aapt2" link -I "$platform" --manifest "$manifest" \
     -A "$tmp/credits" -o "$tmp/base.apk" "$tmp/res.zip"
+# A small Java wrapper hosts the update dialogs; the native engine stays
+# in libveyra.so. Compile against the pinned Android SDK and dex it.
+mkdir -p "$tmp/classes" "$tmp/dex"
+mapfile -t java_sources < <(find "$root/android/src" -type f -name '*.java' | sort)
+javac -encoding UTF-8 --release 8 -classpath "$platform" \
+    -d "$tmp/classes" "${java_sources[@]}"
+jar cf "$tmp/updater.jar" -C "$tmp/classes" .
+"$bt/d8" --min-api 26 --lib "$platform" --output "$tmp/dex" "$tmp/updater.jar"
+cp "$tmp/dex/classes.dex" "$tmp/classes.dex"
+(cd "$tmp" && zip -q -9 -X base.apk classes.dex)
 mkdir -p "$tmp/lib/arm64-v8a"
 cp "$so" "$tmp/lib/arm64-v8a/libveyra.so"
 (cd "$tmp" && zip -q "$zip_level" -X base.apk lib/arm64-v8a/libveyra.so)
 "$bt/zipalign" -P 16 4 "$tmp/base.apk" "$tmp/aligned.apk"
 
-# Public debug password. Never use this test key for distribution builds.
-keystore="${XDG_CONFIG_HOME:-$HOME/.config}/veyra/debug.p12"
-if [[ ! -f "$keystore" ]]; then
-    (umask 077
-     mkdir -p "$(dirname "$keystore")"
-     keytool -genkeypair -keystore "$keystore" -storetype PKCS12 -storepass android \
-        -keypass android -alias veyra -keyalg RSA -keysize 2048 -validity 10000 \
-        -dname "CN=Veyra Test, O=Local Development")
+# Never publish a stable package with an ephemeral debug key.
+if [[ "${VEYRA_SIDE_BY_SIDE:-0}" == 1 ]]; then
+    keystore="${XDG_CONFIG_HOME:-$HOME/.config}/veyra/debug.p12"
+    if [[ ! -f "$keystore" ]]; then
+        (umask 077
+         mkdir -p "$(dirname "$keystore")"
+         keytool -genkeypair -keystore "$keystore" -storetype PKCS12 -storepass android \
+            -keypass android -alias veyra -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Veyra Test, O=Local Development")
+    fi
+    "$bt/apksigner" sign --ks "$keystore" --ks-key-alias veyra --ks-pass pass:android \
+        --v4-signing-enabled false --out "$tmp/signed.apk" "$tmp/aligned.apk"
+else
+    : "${VEYRA_RELEASE_KEYSTORE:?Permanent release signing file required}"
+    : "${VEYRA_RELEASE_STOREPASS:?Permanent release signing password required}"
+    [[ -f "$VEYRA_RELEASE_KEYSTORE" ]] || { echo "Missing release keystore" >&2; exit 1; }
+    "$bt/apksigner" sign --ks "$VEYRA_RELEASE_KEYSTORE" --ks-key-alias veyra \
+        --ks-pass env:VEYRA_RELEASE_STOREPASS --key-pass env:VEYRA_RELEASE_STOREPASS \
+        --v4-signing-enabled false --out "$tmp/signed.apk" "$tmp/aligned.apk"
+    # A replaced secret cannot silently create an incompatible update.
+    "$bt/apksigner" verify --print-certs "$tmp/signed.apk" | grep -F \
+        "Signer #1 certificate SHA-256 digest: a56ec36775d0e9c9b3a51f86f19436740a7b45bfaab544e876e6a1b510814d0c" >/dev/null
 fi
-"$bt/apksigner" sign --ks "$keystore" --ks-key-alias veyra --ks-pass pass:android \
-    --v4-signing-enabled false --out "$tmp/signed.apk" "$tmp/aligned.apk"
 "$bt/zipalign" -c -P 16 4 "$tmp/signed.apk"
 "$bt/apksigner" verify --verbose "$tmp/signed.apk"
 mv "$tmp/signed.apk" "$output/$apk_name"

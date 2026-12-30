@@ -67,6 +67,7 @@ fn map_layout(layout:Vec2)->(Vec2,Vec2,f32) {
 pub struct Game {
     map_open: bool,
     controls_open: bool,
+    update_requested: bool,
     wheel_controls: bool,
     assisted_steering: bool,
     steering_sensitivity: usize,
@@ -127,6 +128,7 @@ impl Game {
             input: Input::default(),
             map_open: false,
             controls_open: false,
+            update_requested: false,
             wheel_controls: true,
             assisted_steering: true,
             steering_sensitivity: 1,
@@ -281,6 +283,11 @@ impl Game {
         }
         self.keys |= 1 << id;
     }
+    /// One-shot request consumed by the Android native activity. It is
+    /// intentionally independent from steering and simulation state.
+    pub fn take_update_request(&mut self) -> bool {
+        std::mem::take(&mut self.update_requested)
+    }
     pub fn control_preferences(&self) -> ControlPreferences {
         ControlPreferences {
             wheel: self.wheel_controls,
@@ -399,6 +406,9 @@ impl Game {
                         self.controls_open = false;
                     }
                 }
+            } else if (p.x - 120.).abs() < 103. && (p.y - 80.).abs() < 24. {
+                self.update_requested = true;
+                self.cancel_input();
             } else if (p.x - (w - 120.)).abs() < 103. && (p.y - 80.).abs() < 24. {
                 self.controls_open = true;
                 self.cancel_input();

@@ -394,6 +394,11 @@ unsafe fn render_loop(
         if !queue.is_null() && event == 1 {
             dispatch(&mut game, queue, active);
         }
+        if game.take_update_request() {
+            if let Some(bridge) = &haptics {
+                bridge.request_update();
+            }
+        }
         let now_settings = game.control_preferences();
         if now_settings != settings_saved {
             if let Some(path) = settings_path.as_deref() {

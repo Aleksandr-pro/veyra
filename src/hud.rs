@@ -516,6 +516,9 @@ impl Hud {
         let controls = vec2(g.layout.x - 120., 80.);
         self.pill(controls, 206., 48., 0xdb283947);
         self.label("УПРАВЛЕНИЕ", controls, 15., WHITE);
+        let updates = vec2(120., 80.);
+        self.pill(updates, 206., 48., 0xdb283947);
+        self.label("ОБНОВЛЕНИЯ", updates, 15., WHITE);
         let mode = ["ЭКО", "БАЛАНС", "УЛЬТРА"][g.quality as usize];
         let gfx = format!("ГРАФИКА   /   {mode}");
         for (i, s) in [
