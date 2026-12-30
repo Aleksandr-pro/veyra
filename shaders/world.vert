@@ -4,11 +4,13 @@ layout(location=0) in vec3 pos;
 layout(location=1) in vec4 normal;
 layout(location=2) in vec4 color;
 uniform mat4 vp, model;
+uniform vec4 eye;
 out vec3 xyz,n;
 out vec4 base;
 out float lateral;
 void main(){
  vec4 p=model*vec4(pos,1.);
+ if(abs(color.a*255.-20.)<.25) p.y+=.13*sin(eye.w*1.36+normal.w*4.);
  gl_Position=vp*p;
  lateral=normal.w; xyz=p.xyz; n=mat3(model)*normal.xyz; base=color;
 }

@@ -53,6 +53,33 @@ fn main() {
                 game.key(6, false);
             }
         }
+        if mode == "coast" {
+            let mut video = std::io::BufWriter::new(std::io::stdout().lock());
+            let mut pixels = vec![0u8; (w * h * 4) as usize];
+            game.key(6, true);
+            game.key(6, false);
+            game.frame(&mut renderer, w as u32, h as u32, 0.);
+            let unit = h as f32 / 720.;
+            game.touch(90, 530. * unit, 215. * unit, true);
+            for i in 0..144 {
+                if i == 30 {
+                    game.key(0, true);
+                }
+                if i == 99 {
+                    game.key(0, false);
+                }
+                if i == 72 {
+                    game.key(13, true);
+                }
+                let x = 1.36 - 1.29 * (i as f32 / 143.).powf(1.45);
+                game.touch(90, (530. + x / 0.007) * unit, 215. * unit, true);
+                game.frame(&mut renderer, w as u32, h as u32, 1. / 24.);
+                glReadPixels(0, 0, w, h, 0x1908, 0x1401, pixels.as_mut_ptr());
+                assert_eq!(glGetError(), 0);
+                video.write_all(&pixels).unwrap();
+            }
+            return;
+        }
         if mode == "film" {
             let mut mix = sound::Synth::default();
             let mut audio = std::io::BufWriter::new(std::fs::File::create("synth.f32").unwrap());
@@ -147,6 +174,31 @@ fn main() {
         if mode == "side" {
             game.touch(0, 600., 300., true);
             game.touch(0, 780., 300., true);
+        }
+        if mode == "profiles" {
+            for _ in 0..3 {
+                game.pause();
+                game.touch(24, 720., 421., true);
+                game.touch(24, 720., 421., false);
+                game.pause();
+                for _ in 0..2 {
+                    game.key(13, true);
+                    game.key(13, false);
+                    game.frame(&mut renderer, w as u32, h as u32, 1. / 60.);
+                    assert_eq!(glGetError(), 0);
+                }
+            }
+        }
+        if mode.contains("bay") {
+            game.key(6, true);
+            game.key(6, false);
+            game.touch(0, 600., 300., true);
+            game.touch(0, 743., 300., true);
+            if mode.ends_with('2') {
+                for _ in 0..90 {
+                    game.advance(physics::DT);
+                }
+            }
         }
         if mode == "high" {
             game.key(6, true);

@@ -56,6 +56,8 @@ pub struct Renderer {
     shadow: Target,
     view: Target,
     mirror: Target,
+    sea: crate::sea::Sea,
+    bay: Target,
     shadow_pos: Vec3,
     light: Mat4,
     quality: i32,
@@ -177,6 +179,8 @@ impl Renderer {
                 shadow: Target::new(true),
                 view: Target::new(false),
                 mirror: Target::new(false),
+                sea: crate::sea::Sea::new(),
+                bay: Target::new(false),
                 shadow_pos: Vec3::splat(1e5),
                 light: Mat4::IDENTITY,
                 quality: -1,
@@ -186,7 +190,7 @@ impl Renderer {
             }
         }
     }
-    unsafe fn draw_map(&mut self, cam: &Camera, aspect: f32, depth: bool, reflection: bool) {
+    unsafe fn draw_map(&mut self, cam: &Camera, aspect: f32, depth: bool, pass: u32) {
         self.map.bind();
         let vertical = (cam.fov * 0.5).tan();
         let limit = (vertical * (1. + aspect * aspect).sqrt()).atan();
@@ -194,11 +198,19 @@ impl Renderer {
         for tile in &self.tiles {
             let delta = tile.center - cam.pos;
             let dist = delta.length();
-            if reflection && (tile.radius > 500. || dist > tile.radius + 105.) {
+            if pass == 2 && tile.range < 1000. && (dist > tile.radius + 316. || tile.range < 160.) {
+                continue;
+            }
+            // Only the sea-facing fringe and far peaks can reach the bay mirror.
+            if pass == 2 && tile.range < 1000. && tile.center.x < 151. && tile.center.z.abs() < 277.
+            {
+                continue;
+            }
+            if pass == 1 && (tile.range > 1000. || dist > tile.radius + 105.) {
                 continue;
             }
             if depth {
-                if tile.radius > 500. || dist > tile.radius + 118. {
+                if tile.range > 1000. || dist > tile.radius + 118. {
                     continue;
                 }
             } else {
@@ -262,10 +274,26 @@ impl Renderer {
                 glClear(0x0100);
                 self.depth.bind();
                 mat(self.depth.loc(c"light"), self.light);
-                self.draw_map(&cam, aspect, true, false);
+                self.draw_map(&cam, aspect, true, 0);
             }
             let wet = g.world.wet;
             let reflected = wet && quality > 0;
+            // Keep the road and sea reflection planes independent. Inland and Eco
+            // use the sky panorama instead of a second off-screen scene.
+            let coast_view =
+                quality > 0 && (cam.pos.x > 118. || cam.pos.z.abs() > 252.) && cam.pos.y > 0.3;
+            if coast_view {
+                let div = if quality == 1 { 4 } else { 3 };
+                self.bay.resize((w / div).max(1), (h / div).max(1));
+            }
+            let flip = Mat4::from_scale(vec3(1., -1., 1.));
+            let sea_cam = Camera {
+                pos: flip.transform_point3(cam.pos),
+                dir: flip.transform_vector3(cam.dir),
+                vp: cam.vp * flip,
+                body: cam.body,
+                fov: cam.fov,
+            };
             let f = forward(g.car.yaw);
             let l = sun.extend(if quality == 0 { 1. } else { quality as f32 });
             if reflected {
@@ -315,9 +343,15 @@ impl Renderer {
             glUniform4fv(self.scene.p.loc(c"lamps[0]"), 4, lamps.as_ptr().cast());
             vec(self.scene.sun, l);
             vec(self.scene.car, vec4(g.car.pos.x, g.car.pos.y, f.x, f.y));
-            for pass in (0..=u32::from(reflected)).rev() {
-                let reflection = pass == 1;
-                let camera = if reflection {
+            for pass in [2, 1, 0] {
+                if (pass == 2 && !coast_view) || (pass == 1 && !reflected) {
+                    continue;
+                }
+                let reflection = pass != 0;
+                let camera = if pass == 2 {
+                    self.bay.begin();
+                    &sea_cam
+                } else if reflection {
                     self.mirror.begin();
                     &mirrored
                 } else {
@@ -344,24 +378,26 @@ impl Renderer {
                 mat(self.scene.vp, camera.vp);
                 vec(self.scene.eye, eye);
                 vec(self.scene.dyns, dyns);
-                mat(self.scene.model, cam.body);
-                self.body.all();
-                for (i, (x, y)) in AXLES.iter().copied().enumerate() {
-                    let steer = if i < 2 { -g.car.steer } else { 0. };
-                    let height = g.car.ride.wheel_bottom(i) + 0.028 + RADIUS;
-                    let wheel = Mat4::from_translation(lift(g.car.pos, height))
-                        * Mat4::from_rotation_y(-g.car.yaw)
-                        * Mat4::from_translation(vec3(x, 0., -y))
-                        * Mat4::from_rotation_z(g.car.ride.roll.atan() * 0.60)
-                        * Mat4::from_rotation_y(steer)
-                        * Mat4::from_rotation_x(-g.car.wheels[i].angle)
-                        * Mat4::from_scale(vec3(x.signum(), 1., 1.));
-                    mat(self.scene.model, wheel);
-                    self.tire.all();
+                if pass != 2 {
+                    mat(self.scene.model, cam.body);
+                    self.body.all();
+                    for (i, (x, y)) in AXLES.iter().copied().enumerate() {
+                        let steer = if i < 2 { -g.car.steer } else { 0. };
+                        let height = g.car.ride.wheel_bottom(i) + 0.028 + RADIUS;
+                        let wheel = Mat4::from_translation(lift(g.car.pos, height))
+                            * Mat4::from_rotation_y(-g.car.yaw)
+                            * Mat4::from_translation(vec3(x, 0., -y))
+                            * Mat4::from_rotation_z(g.car.ride.roll.atan() * 0.60)
+                            * Mat4::from_rotation_y(steer)
+                            * Mat4::from_rotation_x(-g.car.wheels[i].angle)
+                            * Mat4::from_scale(vec3(x.signum(), 1., 1.));
+                        mat(self.scene.model, wheel);
+                        self.tire.all();
+                    }
                 }
                 mat(self.scene.model, Mat4::IDENTITY);
 
-                self.draw_map(camera, aspect, false, reflection);
+                self.draw_map(camera, aspect, false, pass);
                 self.sky.bind();
                 mat(self.sky.loc(c"inv_vp"), camera.vp.inverse());
                 vec(self.sky.loc(c"eye"), eye);
@@ -370,8 +406,19 @@ impl Renderer {
                 glBindVertexArray(self.empty);
                 glDrawArrays(4, 0, 3);
             }
+            self.sea.draw(
+                &g.world,
+                cam.vp,
+                cam.pos.extend(g.clock),
+                l,
+                coast_view.then_some(self.bay.color),
+            );
+            self.draws += 1;
+            self.triangles += self.sea.mesh_count() / 3;
             g.effects.mesh(cam.dir);
             if !g.effects.mesh.0.is_empty() {
+                bind(0, self.noise);
+                bind(1, self.shadow.depth);
                 self.scene.p.bind();
                 glDepthMask(0);
                 glEnable(BLEND);

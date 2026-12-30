@@ -1,0 +1,132 @@
+use crate::{
+    gl::*,
+    mesh::{Mesh, Rng, WATER},
+    road::*,
+};
+use glam::{vec2, vec3};
+use std::f32::consts::TAU;
+
+// The animated surface has its own grid, independent of the road and shadow map.
+fn surface() -> Mesh {
+    let mut mesh = Mesh::default();
+    // Concentrate vertices beside the driveable coast and widen cells offshore.
+    let xs: Vec<_> = [-1900., -480.]
+        .into_iter()
+        .chain((-20..10).map(|i| i as f32 * 18.))
+        .chain((30..=62).map(|i| i as f32 * 6.))
+        .chain([396., 432., 480., 1900.])
+        .collect();
+    let zs: Vec<_> = [-1900., -480., -432.]
+        .into_iter()
+        .chain((-68..=68).map(|i| i as f32 * 6.))
+        .chain([432., 480., 1900.])
+        .collect();
+    for zz in zs.windows(2) {
+        for xx in xs.windows(2) {
+            if xx[1] <= 180. && xx[0] >= -360. && zz[0] >= -318. && zz[1] <= 318. {
+                continue;
+            }
+            let v = |i, j| vec3(xx[i], 0., zz[j]);
+            mesh.quad(v(0, 0), v(0, 1), v(1, 1), v(1, 0), WATER);
+        }
+    }
+    mesh
+}
+// Sum integer wave vectors for a seamless periodic wind field. Store two
+// slope components plus crest height, then let mip filtering damp distant ripples.
+fn spectrum() -> Vec<u8> {
+    let mut rng = Rng(8193);
+    let mut field = vec![glam::Vec3::ZERO; 128 * 128];
+    for k in 0..32 {
+        let wavelength = 3. + k as f32 * 1.24;
+        let angle = rng.range(-0.94, 0.86);
+        let axis = (vec2(angle.cos(), angle.sin()) * wavelength).round();
+        let wave = axis.normalize().extend(1.) * 0.049;
+        let phase = rng.range(0., TAU);
+        let lookup: [f32; 128] = std::array::from_fn(|i| (phase + TAU * i as f32 / 128.).sin());
+        for (i, p) in field.iter_mut().enumerate() {
+            let j = (i % 128) as i32 * axis.x as i32 + (i / 128) as i32 * axis.y as i32;
+            *p += wave * lookup[(j & 127) as usize];
+        }
+    }
+    field
+        .into_iter()
+        .flat_map(|v| v.to_array().map(|c| ((c + 0.5) * 255.) as u8))
+        .collect()
+}
+pub struct Sea {
+    program: Program,
+    mesh: Buffer,
+    waves: u32,
+    bed: u32,
+}
+impl Sea {
+    pub fn mesh_count(&self) -> usize {
+        self.mesh.count as usize
+    }
+    pub unsafe fn new() -> Self {
+        let program = Program::new(
+            include_str!("../shaders/sea.vert"),
+            include_str!("../shaders/sea.frag"),
+        );
+        program.sampler(c"waves", 0);
+        program.sampler(c"depthMap", 1);
+        program.sampler(c"surfaceView", 2);
+        program.sampler(c"skyMap", 6);
+        let waves = texture();
+        for axis in [0x2802, 0x2803] {
+            glTexParameteri(TEX, axis, 0x2901);
+        }
+        glTexImage2D(
+            TEX,
+            0,
+            0x8051,
+            128,
+            128,
+            0,
+            0x1907,
+            0x1401,
+            spectrum().as_ptr().cast(),
+        );
+        glGenerateMipmap(TEX);
+        glTexParameteri(TEX, 0x2801, 0x2703);
+        let mut mesh = Buffer::new(false);
+        mesh.set(&surface().0, false);
+        Self {
+            program,
+            mesh,
+            waves,
+            bed: 0,
+        }
+    }
+    pub unsafe fn draw(
+        &mut self,
+        world: &World,
+        cam: glam::Mat4,
+        eye: glam::Vec4,
+        sun: glam::Vec4,
+        reflection: Option<u32>,
+    ) {
+        if self.bed == 0 {
+            let heights: Vec<_> = world.bed.iter().map(|h| ((h + 6.) * 21.25) as u8).collect();
+            self.bed = mono(GRID as i32, GRID as i32, &heights, false);
+        }
+        bind(0, self.waves);
+        bind(1, self.bed);
+        bind(2, reflection.unwrap_or(self.waves));
+        self.program.bind();
+        mat(self.program.loc(c"vp"), cam);
+        vec(self.program.loc(c"eye"), eye);
+        vec(self.program.loc(c"sun"), sun);
+        vec(
+            self.program.loc(c"params"),
+            glam::vec4(
+                world.wet as u8 as f32,
+                reflection.is_some() as u8 as f32,
+                1. / (STEP * GRID as f32),
+                (HALF + STEP * 0.5) / (STEP * GRID as f32),
+            ),
+        );
+        self.mesh.all();
+    }
+}

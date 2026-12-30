@@ -144,7 +144,15 @@ fn cell(x: f32) -> usize {
 fn idx(p: Vec2) -> usize {
     cell(p.x) + cell(p.y) * SIZE
 }
+// Ground vertices, off-road suspension and prop footings share the same triangles.
+pub(crate) const GRID: usize = 288;
+pub(crate) const STEP: f32 = 3.;
+pub(crate) const HALF: f32 = GRID as f32 * STEP * 0.5;
+pub(crate) fn grid_point(i: usize) -> Vec2 {
+    vec2((i % GRID) as f32, (i / GRID) as f32) * STEP - Vec2::splat(HALF)
+}
 pub struct World {
+    pub(crate) bed: Vec<f32>,
     pub wet: bool,
     pub lamps: Vec<Vec3>,
     pub paths: Vec<Vec<Vec3>>,
@@ -185,14 +193,24 @@ impl World {
                 });
             }
         }
-        Self {
+        let mut world = Self {
+            bed: Vec::new(),
             wet: false,
             lamps: Vec::new(),
             paths,
             segments,
             buckets,
             solids: vec![vec![]; SIZE * SIZE],
-        }
+        };
+        world.bed = (0..GRID * GRID)
+            .map(|i| {
+                let p = grid_point(i);
+                let d = world.road_distance(p);
+                // Embed the road without pushing the rest of the landscape down.
+                world.landform(p, d) - 0.105 * (1. - smooth((d - 8.) / 5.))
+            })
+            .collect();
+        world
     }
     pub fn nearest(&self, p: Vec2) -> Nearest {
         let mut hit = Nearest {
@@ -248,17 +266,59 @@ impl World {
         self.terrain_at(p, self.road_distance(p))
     }
     pub fn terrain_at(&self, p: Vec2, d: f32) -> f32 {
-        if d < 7.4 {
+        if d <= 6.8 {
+            return road_y(p);
+        }
+        let ground = self.ground(p);
+        if d >= 8.1 {
+            return ground;
+        }
+        let road = road_y(p);
+        road + (ground - road) * smooth((d - 6.8) / 1.3)
+    }
+    pub fn ground(&self, p: Vec2) -> f32 {
+        let q = ((p + Vec2::splat(HALF)) / STEP).clamp(Vec2::ZERO, Vec2::splat((GRID - 1) as f32));
+        let i = (q.x as usize).min(GRID - 2);
+        let j = (q.y as usize).min(GRID - 2);
+        let k = i + j * GRID;
+        let x = q.x - i as f32;
+        let z = q.y - j as f32;
+        let a = self.bed[k];
+        let b = self.bed[k + GRID];
+        let c = self.bed[k + GRID + 1];
+        let d = self.bed[k + 1];
+        a * (1. - x.max(z)) + c * x.min(z) + b * (z - x).max(0.) + d * (x - z).max(0.)
+    }
+    fn landform(&self, p: Vec2, d: f32) -> f32 {
+        if d < 8. {
             return road_y(p);
         }
         let (x, z) = (p.x, p.y);
+        // The skerry is part of the same height field, including its underwater apron.
+        let local = p - vec2(307., -35.);
+        if local.length_squared() < 45. * 45. {
+            let radius = (local / vec2(22., 25.)).length();
+            let rocks = (x * 0.5 + z * 0.39).sin() + (z * 0.72).cos() + 0.52 * (x * 1.33).cos();
+            return 6.4 - 12.4 * smooth((radius - 0.24 + rocks * 0.064) / 1.16);
+        }
         let rugged = (x * 0.065 + z * 0.052).sin() * 2.2
             + (z * 0.095 - x * 0.021).cos() * 1.6
             + 0.75 * (x * 0.13 - z * 0.17).cos();
-        let land =
-            road_y(p) + smooth((d - 8.) / 31.) * (rugged + (199. - x).clamp(0., 120.) * 0.07 + 2.);
-        let sea = smooth((x - coast(z) + 10.) / 19.).max(smooth((z.abs() - 339.) / 45.));
-        land + (-6. - land) * sea * smooth((d - 7.4) / 8.5)
+        let crags = (0.108 * x + 0.051 * z + 1.4 * (z * 0.075).sin())
+            .cos()
+            .abs()
+            + 0.53 * (z * 0.218 - x * 0.156).sin().abs()
+            + 0.18 * (x * 0.45 + z * 0.52).sin();
+        let upland = smooth((160. - x) / 245.);
+        let land = road_y(p)
+            + smooth((d - 10.) / 13.)
+                * (rugged
+                    + 2.
+                    + upland * (12. - 7. * crags)
+                    + smooth((d - 12.) / 11.) * upland * 6.);
+        let sea =
+            smooth((x - coast(z) + 10. + rugged * 0.71) / 24.).max(smooth((z.abs() - 339.) / 45.));
+        land + (-6. - land) * sea * smooth((d - 8.6) / 12.)
     }
     pub fn obstacle(&mut self, p: Vec2, r: f32) {
         let pad = r + 4.;

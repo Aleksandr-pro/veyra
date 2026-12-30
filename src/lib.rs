@@ -8,6 +8,7 @@ pub mod physics;
 mod render;
 pub mod road;
 pub mod scenery;
+mod sea;
 pub mod suspension;
 pub use render::Renderer;
 #[cfg(target_os = "android")]

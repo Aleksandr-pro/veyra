@@ -38,7 +38,9 @@ void main(){
  int m=int(base.a*255.+.5);
  bool wet=dynamics.y>.5;
  bool mirrored=dynamics.w>.5;
- if(mirrored&&(m==1||m==13||m==2||m==3||dot(clipPlane,vec4(xyz,1.))<.003))discard;
+ if(dynamics.w>1.5){
+    if(xyz.y<0.)discard;
+ }else if(mirrored&&(m==1||m==13||m==2||dot(clipPlane,vec4(xyz,1.))<.003))discard;
  vec3 N=normalize(n),V=eye.xyz-xyz;
  float dist=length(V);V/=max(dist,.01);
  if(dot(N,V)<0.) N=-N;
@@ -51,21 +53,7 @@ void main(){
  float stone=.35, rough=.76, film=0., track=0.;
  vec2 bump=vec2(0.);
  vec3 c=albedo;
- if(m==3){
-    vec2 t=vec2(eye.w*.008,eye.w*.019);
-    float a=tex(uv*vec2(.017,.073)+t)-.5;
-    float b=tex(uv*vec2(.003,.032)-t)-.5;
-    vec2 ripple=texture(pavement,uv*vec2(.018,.069)+t,-.75).rg-.5;
-    a+=ripple.x*.72;
-    b+=ripple.y*.93;
-    N=normalize(vec3(a*.56,1.,b*.78+a*.54));
-    float glitter=max(0.,dot(N,H));
-    c=mix(vec3(.043,.394,.405),vec3(.35,.58,.74),pow(1.-abs(dot(V,N)),4.));
-    c+=vec3(1.,.738,.416)*(pow(glitter,340.)*2.48+pow(glitter,29.)*.135);
-    vec3 R=reflect(-V,N);
-    c=mix(c,reflection(R),.36*pow(1.-clamp(dot(V,N),0.,1.),3.));
-    c+=vec3(.023,.095,.096)*(a+b);
- }else if(m==15){pixel=vec4(.027,.023,.026,base.r);return;}
+ if(m==15){pixel=vec4(.027,.023,.026,base.r);return;}
  else if(m==16){float a=1.-smoothstep(.08,1.,length(n.xy));pixel=vec4(.87,.81,.72,a*base.r*.24);return;}
  else if(m==7||m==8){
     c=(m==7?vec3(1.,.125,.05)+vec3(.31,.45,.31)*dynamics.x:albedo);
@@ -103,17 +91,21 @@ void main(){
         bump=mat2(.964,-.266,.266,.964)*((micro.rg-vec2(.497))*vec2(1.,-1.));
         N=normalize(N+vec3(bump.x,0.,bump.y)*(.76-.64*film));
     }else if(m==2||m==10){
-        float mountain=smoothstep(290.,540.,dist);
+        float mountain=smoothstep(520.,600.,length(xyz.xz));
         vec2 t=uv+xyz.y*vec2(.37,.91);
         vec2 side=vec2(dot(uv,vec2(.72,.68)),-xyz.y);
         float rock=texture(variation,side*mix(.115,.0065,mountain)).b;
         vec3 soil=texture(ground,t*mix(.207,.014,mountain)).rgb;
         float veg=texture(variation,uv*mix(.026,.005,mountain)).b;
         if(m==2) {
-            albedo=soil*mix(vec3(.42,.545,.31),vec3(.914,.855,.63),smoothstep(.19,.72,veg));
+            float exposed=max(1.-smoothstep(.65,.94,N.y+.18*(veg-.5)),1.-smoothstep(1.4,4.8,xyz.y+1.7*veg));
+            vec3 earth=soil*mix(vec3(.4,.53,.31),vec3(.91,.806,.59),smoothstep(.19,.72,veg));
+            vec3 crag=mix(vec3(.24,.238,.226),vec3(.64,.568,.467),rock)*(.66+.69*soil.r);
+            albedo=mix(earth,crag,exposed);
         }else{
             albedo*=mix(.48,1.48,rock)*(.53+.75*soil.g+.2*veg);
         }
+        albedo*=.47+.53*smoothstep(.16,1.3,xyz.y+.32*rock);
         N=normalize(N+vec3(rock-.45,soil.r-.48,veg-.44)*.34);
     }else if(m==9){
         albedo*=.64+.67*tex((uv+xyz.y*vec2(.32,.81))*.16);
@@ -174,9 +166,7 @@ void main(){
     vec2 rel=xyz.xz-car.xy;
     float along=dot(rel,car.zw);
     float across=dot(rel,vec2(-car.w,car.z));
-    if(m==3){
-        c=c*vec3(.29,.39,.64)+vec3(.44,.058,.036)*pow(sunward,23.);
-    }else if(m==7||m==8){
+    if(m==7||m==8){
         c=m==7?vec3(1.,.11,.027)+vec3(0.,.48,.29)*dynamics.x:albedo;
     }else if(m==18){
         float room=fract(sin(dot(floor(xyz.xz*.47)+floor(xyz.yy*.33),vec2(13.13,31.16)))*187.47);
@@ -211,7 +201,7 @@ void main(){
     }else{
         c*=vec3(.331,.376,.592);
     }
-    if(!mirrored && m!=3 && m!=8 && m!=7 && m!=5 && dist<76.){
+    if(!mirrored && m!=8 && m!=7 && m!=5 && dist<76.){
         float road=(m==1||m==13)?1.:0.;
         if(along>2.05 && along<46. && abs(dot(clipPlane,vec4(xyz,1.)))<3.7){
             float spread=1.9+.27*along;

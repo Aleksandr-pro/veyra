@@ -18,7 +18,7 @@ pub struct MapMesh {
 }
 struct Builder {
     cells: Vec<Mesh>,
-    far: Mesh,
+    far: Vec<Mesh>,
 }
 impl Builder {
     fn here(&mut self, p: Vec3, fine: bool) -> &mut Mesh {
@@ -26,16 +26,10 @@ impl Builder {
         &mut self.cells[at(p.x) + 14 * at(p.z) + 196 * fine as usize]
     }
     fn pack(self) -> MapMesh {
-        let mut tiles = vec![Tile {
-            center: Vec3::ZERO,
-            radius: 3000.,
-            begin: 0,
-            count: self.far.0.len() as i32,
-            range: 9999.,
-        }];
-        let mut count = self.far.0.len();
-        let mut blocks = vec![self.far];
-        for (i, b) in self.cells.into_iter().enumerate() {
+        let mut tiles = Vec::new();
+        let mut count = 0;
+        let mut blocks = Vec::new();
+        for (i, b) in self.cells.into_iter().chain(self.far).enumerate() {
             if b.0.is_empty() {
                 continue;
             }
@@ -50,7 +44,13 @@ impl Builder {
                 radius: lo.distance(hi) * 0.5,
                 begin: count as i32,
                 count: b.0.len() as i32,
-                range: if i < 196 { 520. } else { 152. },
+                range: if i < 196 {
+                    520.
+                } else if i < 392 {
+                    152.
+                } else {
+                    2700.
+                },
             });
             count += b.0.len();
             blocks.push(b);
@@ -66,73 +66,79 @@ impl Builder {
 pub fn build(w: &mut World) -> MapMesh {
     let mut b = Builder {
         cells: (0..392).map(|_| Mesh::default()).collect(),
-        far: Mesh::default(),
+        far: (0..72).map(|_| Mesh::default()).collect(),
     };
     let mut rng = Rng(46295);
-    // The coastline is clipped by the water plane. The distant shore uses several overlapping silhouettes.
-    b.far.quad(
-        vec3(-1900., 0., 1900.),
-        vec3(1900., 0., 1900.),
-        vec3(1900., 0., -1900.),
-        vec3(-1900., 0., -1900.),
-        WATER | 0x136878,
-    );
     for layer in 0..3 {
         let radius = 610. + layer as f32 * 395.;
         let at = |j: i32, k: i32| {
-            let a = TAU * j as f32 / 240.;
+            let a = TAU * j.rem_euclid(480) as f32 / 480.;
             let v = vec2(a.cos(), a.sin());
             let f = |freq: f32| (a * freq + layer as f32 * 2.).sin();
-            let peak =
-                (105. + f(9.) * 36. + f(14.) * 14. + f(23.) * 12. + f(39.) * 11. + f(75.) * 5.)
-                    * (1. + 0.60 * layer as f32)
-                    * (1. - smooth((a.cos() - 0.13) * 2.) * 0.84);
-            let t = k as f32 / 9.;
-            let rough = 0.12 * (v.x * 43. + t * 9.).sin() * (v.y * 42. - t * 4.).cos();
+            let peak = (105.
+                + f(9.) * 36.
+                + f(14.) * 14.
+                + f(23.) * 12.
+                + f(39.) * 11.
+                + f(75.) * 5.
+                + f(114.) * 3.1
+                + f(173.) * 2.8)
+                * (1. + 0.60 * layer as f32)
+                * (1. - smooth((a.cos() - 0.13) * 2.) * 0.84);
+            let t = k as f32 / 6.;
+            let rough = 0.049 * (v.x * 43. + t * 9.).sin() * (v.y * 42. - t * 4.).cos();
             lift(
                 v * (radius + (t + rough) * 138.),
                 peak * (t + rough * 0.73) - 12.,
             )
         };
-        for i in 0..240 {
-            for j in 0..9 {
-                let color = if j < 5 { 0x40504c } else { 0x656768 };
-                let a = at(i, j);
-                let d = at(i, j + 1);
-                let c = at(i + 1, j + 1);
-                let p = at(i + 1, j);
-                b.far.tri(a, p, c, ROCK | color);
-                b.far.tri(a, c, d, ROCK | color);
+        let point = |j: i32, k: i32| {
+            let n = (at(j + 1, k) - at(j - 1, k))
+                .cross(at(j, k + 1) - at(j, k - 1))
+                .normalize_or_zero();
+            let col = tint(0x54625e, 0.73 + 0.09 * k as f32);
+            Vertex::new(at(j, k), n, ROCK | col)
+        };
+        let row: Vec<_> = (0..480)
+            .flat_map(|i| (0..7).map(move |k| point(i, k)))
+            .collect();
+        for i in 0..480 {
+            let chunk = &mut b.far[layer * 24 + i / 20];
+            for j in 0..6 {
+                let l = i * 7 + j;
+                let r = (i + 1) % 480 * 7 + j;
+                chunk
+                    .0
+                    .extend([row[l], row[r], row[r + 1], row[l], row[r + 1], row[l + 1]]);
             }
         }
     }
-    const N: i32 = 214;
-    let mut vertices = Vec::new();
-    for k in 0..=N {
-        for i in 0..=N {
-            let p = vec2(i as f32 * 4. - 509., k as f32 * 4. - 426.);
-            let h = w.terrain(p) - 0.21;
-            vertices.push(lift(p, h));
-        }
-    }
-    for k in 0..N {
-        for i in 0..N {
-            let v = |x, z| vertices[((k + z) * (N + 1) + i + x) as usize];
-            let (a, p, c, d) = (v(0, 0), v(0, 1), v(1, 1), v(1, 0));
-            if a.y.max(p.y).max(c.y).max(d.y) < -1. {
+    let normals: Vec<_> = (0..GRID * GRID)
+        .map(|i| {
+            if i < GRID || i >= GRID * (GRID - 1) || i % GRID == 0 || i % GRID == GRID - 1 {
+                return Y;
+            }
+            vec3(
+                w.bed[i - 1] - w.bed[i + 1],
+                2. * STEP,
+                w.bed[i - GRID] - w.bed[i + GRID],
+            )
+            .normalize()
+        })
+        .collect();
+    for k in 0..GRID - 1 {
+        for i in 0..GRID - 1 {
+            let j = k * GRID + i;
+            let corners = [j, j + GRID, j + GRID + 1, j + 1];
+            let pts = corners.map(|n| lift(grid_point(n), w.bed[n]));
+            if pts.iter().all(|p| p.y < -1.) {
                 continue;
             }
-            let steep = (c.y - a.y).abs().max((p.y - d.y).abs());
-            let col = if steep > 2.2 || a.y < 1.9 {
-                ROCK | 0x93816b
-            } else {
-                GRASS | 0x90904e
-            };
-            let m = b.here(a, false);
-            m.tri(a, p, c, col);
-            m.tri(a, c, d, col);
+            let m = b.here(pts[0], false);
+            m.smooth(pts, corners.map(|n| normals[n]), GRASS | 0x90904e);
         }
     }
+    drop(normals);
     for path_id in 0..w.paths.len() {
         let pts = w.paths[path_id].clone();
         let last = pts.len() - 1;
@@ -159,7 +165,7 @@ pub fn build(w: &mut World) -> MapMesh {
                 let pos = |point: Vec3| road_point(point) + h * Y;
                 // Subdivide the asphalt cross section to follow the wheel contact surface.
                 if r - l > 9. {
-                    for (x, y) in [(l, 0.), (0., r)] {
+                    for (x, y) in [(l, l * 0.5), (l * 0.5, 0.), (0., r * 0.5), (r * 0.5, r)] {
                         let start = m.0.len();
                         m.quad(
                             pos(p + x * a),
@@ -196,9 +202,14 @@ pub fn build(w: &mut World) -> MapMesh {
                 ROAD | 0x474851,
             );
             for s in [-1., 1.] {
-                let v = road_point(p + a * (WIDTH + 0.54) * s);
-                let u = road_point(q + c * (WIDTH + 0.54) * s);
-                m.quad(v + 0.02 * Y, u + 0.02 * Y, u - Y, v - Y, 0x4a4543);
+                let verge = |v: Vec3| lift(v.xz(), w.ground(v.xz()) - 0.032);
+                let h = 0.022 - path_id as f32 * 0.004;
+                let v = road_point(p + a * (WIDTH + 0.55) * s) + Y * h;
+                let u = road_point(q + c * (WIDTH + 0.55) * s) + Y * h;
+                let outer = verge(p + a * (WIDTH + 1.97) * s);
+                let next = verge(q + c * (WIDTH + 1.97) * s);
+                m.quad(v, u, next, outer, ROCK | 0x9a886f);
+                m.quad(v, u, u - Y * 0.54, v - Y * 0.54, 0x524e49);
             }
             if other || open {
                 continue;
@@ -215,17 +226,37 @@ pub fn build(w: &mut World) -> MapMesh {
                     0.047,
                     STRIPE | 0xfff6de,
                 );
-                let edge = p + (WIDTH + 0.63) * a * s;
-                let next = q + (WIDTH + 0.63) * c * s;
+                let edge = road_point(p + (WIDTH + 0.63) * a * s);
+                let next = road_point(q + (WIDTH + 0.63) * c * s);
                 let wall = path_id == 0
                     && ((s > 0. && (p.x > 165. || p.z.abs() > 250. || p.x < -210.))
                         || (s < 0. && p.x > 160. && p.z > 40.));
                 if wall {
                     let col = if i % 3 == 0 { 0xb7a98c } else { 0xd5c8ad };
-                    m.beam(edge - Y * 0.096, next - Y * 0.096, 0.64, 0.54, col);
-                    m.beam(edge + Y * 0.54, next + Y * 0.54, 0.16, 0.135, 0x737477);
-                    m.beam(edge + Y * 0.605, next + Y * 0.605, 0.182, 0.039, 0xd7d6cb);
+                    let along = (next - edge).normalize() * 0.022;
+                    m.beam(
+                        edge - along - Y * 0.194,
+                        next + along - Y * 0.194,
+                        0.62,
+                        0.72,
+                        BRICK | col,
+                    );
+                    m.beam(
+                        edge - along + Y * 0.54,
+                        next + along + Y * 0.54,
+                        0.16,
+                        0.135,
+                        0x737477,
+                    );
+                    m.beam(
+                        edge - along + Y * 0.605,
+                        next + along + Y * 0.605,
+                        0.182,
+                        0.039,
+                        0xd7d6cb,
+                    );
                     m.block(edge + Y * 0.30, vec3(0.155, 0.70, 0.155), 0x8c8980);
+                    m.block(next + Y * 0.30, vec3(0.14, 0.70, 0.14), 0x8c8980);
                     if i % 3 == 0 {
                         m.block(edge + Y * 0.69, vec3(0.185, 0.094, 0.185), 0xf29f43);
                     }
@@ -279,6 +310,14 @@ pub fn build(w: &mut World) -> MapMesh {
             center + v * PLAZA_R,
             ROAD | 0x595861,
         );
+        let rim = |v: Vec3| center + v * PLAZA_R;
+        disk.quad(
+            rim(u),
+            rim(v),
+            rim(v) - Y * 0.55,
+            rim(u) - Y * 0.55,
+            0x716458,
+        );
         for r in [11., 23., 35.] {
             if j % 4 < 2 {
                 let p = center + Y * 0.032;
@@ -324,17 +363,33 @@ pub fn build(w: &mut World) -> MapMesh {
         {
             continue;
         }
+        // Probe the footprint rather than extruding every facade down from the centre.
+        let mut low = f32::MAX;
+        let mut high = f32::MIN;
+        for x in -3..=3 {
+            for z in -3..=3 {
+                let ground = w.ground(p + vec2(x as f32 * 2., z as f32 * 1.5));
+                low = low.min(ground);
+                high = high.max(ground);
+            }
+        }
+        if low < 1.25 || high - low > 5.8 {
+            continue;
+        }
         houses.push(p);
-        let pos = lift(p, w.terrain(p));
+        let pos = lift(p, high + 0.22);
         let height = rng.range(4., 12.);
         let col = [0xead9bb, 0xedd6a1, 0xd38c65, 0xd4b390, 0xffeed0, 0xd9997c]
             [(rng.next_f() * 6.) as usize];
         let m = b.here(pos, false);
+        let depth = pos.y - low + 1.6;
         m.block(
-            pos + Y * (height * 0.5 - 3.5),
-            vec3(12., height + 7., 9.),
-            BRICK | col,
+            pos - Y * (depth * 0.5),
+            vec3(12.34, depth, 9.34),
+            ROCK | 0x958774,
         );
+        m.block(pos, vec3(12.49, 0.19, 9.49), BRICK | 0xc5bca6);
+        m.block(pos + Y * (height * 0.5), vec3(12., height, 9.), BRICK | col);
         let top = pos + Y * height;
         m.block(top, vec3(12.7, 0.27, 9.7), 0xf3e3c1);
         let l = top - X * 5. + Y * 2.4;
@@ -418,11 +473,14 @@ pub fn build(w: &mut World) -> MapMesh {
         ));
     }
     for (p, kind) in trees {
-        if w.road_distance(p) < 9. {
+        if w.road_distance(p) < 9.
+            || w.ground(p) < 1.2
+            || houses.iter().any(|q| p.distance(*q) < 8.4)
+        {
             continue;
         }
         let h = rng.range(5., 13.8);
-        let base = lift(p, w.terrain(p) - 0.48);
+        let base = lift(p, w.ground(p) - 0.6);
         let m = b.here(base, false);
         let col = tint(
             if kind < 0.55 { 0x294531 } else { 0x526334 },
@@ -453,7 +511,7 @@ pub fn build(w: &mut World) -> MapMesh {
             for j in 0..4 {
                 let dir = forward(j as f32 * 2. + h);
                 let top = trunk + lift(dir * (h * 0.18), rng.range(-0.06, 0.13) * h);
-                m.pipe(trunk - Y * 1.78, top, 0.112, 0.052, 0x604335, 4);
+                m.pipe(base.lerp(trunk, 0.78), top, 0.112, 0.052, 0x604335, 4);
                 crown(m, top, h * 0.324, h * 0.188, j as f32 + h, col);
             }
         }
@@ -465,7 +523,7 @@ pub fn build(w: &mut World) -> MapMesh {
         if !(7.85..37.).contains(&d) || w.terrain(p) < 0.5 {
             continue;
         }
-        let base = lift(p, w.terrain(p) - 0.26);
+        let base = lift(p, w.ground(p) - 0.14);
         let detail = b.here(base, true);
         let size = rng.range(0.32, 1.15);
         if rng.next_f() > 0.62 {
@@ -473,10 +531,13 @@ pub fn build(w: &mut World) -> MapMesh {
         } else {
             for _ in 0..8 {
                 let offset = lift(forward(rng.range(0., TAU)), 0.) * size;
+                let at = p + offset.xz();
+                let root = |p| lift(p, w.ground(p) - 0.085);
+                let blade = right(offset.xz().normalize()) * 0.16;
                 detail.tri(
-                    base + offset - X * 0.23,
-                    base + offset + X * 0.23,
-                    base + Y * rng.range(0.35, 1.13) * size + offset * 1.37,
+                    root(at - blade),
+                    root(at + blade),
+                    root(at) + Y * rng.range(0.35, 1.13) * size + offset * 0.31,
                     tint(0xa0934c, rng.range(0.79, 1.22)) | LEAF,
                 );
             }
@@ -485,7 +546,24 @@ pub fn build(w: &mut World) -> MapMesh {
     // A striped lighthouse on a separate rocky skerry.
     let base = vec3(307., 0., -35.);
     let m = b.here(base, false);
-    m.oval(base, vec3(22., 6.2, 25.), ROCK | 0x635950, 14);
+    m.pipe(
+        base + Y * 2.5,
+        base + Y * 6.65,
+        5.45,
+        4.98,
+        ROCK | 0x857d74,
+        20,
+    );
+    for i in 0..42 {
+        let p = base.xz() + forward(i as f32 * 2.4) * vec2(18., 21.) * rng.range(0.81, 1.08);
+        let size = rng.range(0.7, 2.3);
+        m.oval(
+            lift(p, w.ground(p) - 0.36),
+            vec3(1.6, 0.85, 1.2) * size,
+            ROCK | 0x6f6961,
+            6,
+        );
+    }
     for i in 0..6 {
         let p = base + Y * (5. + i as f32 * 3.7);
         let r = 3.7 - 0.24 * i as f32;
@@ -522,7 +600,11 @@ pub fn build(w: &mut World) -> MapMesh {
     m.pipe(base + Y * 30.1, base + Y * 31.8, 2.55, 0.12, 0xb3341d, 12);
     for _ in 0..18 {
         let p = vec3(rng.range(302., 543.), 0., rng.range(-308., 350.));
+        if p.xz().distance(base.xz()) < 30. {
+            continue;
+        }
         let m = b.here(p, false);
+        let begin = m.0.len();
         m.oval(p, vec3(3.6, 0.87, 1.24), 0xe7ddce, 8);
         m.pipe(p, p + Y * 9.3, 0.076, 0.04, 0x4a4843, 4);
         m.tri(
@@ -531,6 +613,11 @@ pub fn build(w: &mut World) -> MapMesh {
             p + Y * 1.25 + X * 3.24 + Z,
             0xffefdc,
         );
+        // Every vertex in a sailboat follows the same wave phase.
+        for v in &mut m.0[begin..] {
+            v.c[3] = 20;
+            v.n[3] = ((p.x * 0.25 + p.z * 0.109).sin() * 126.) as i8;
+        }
     }
     b.pack()
 }
