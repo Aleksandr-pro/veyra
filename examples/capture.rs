@@ -197,6 +197,65 @@ fn main() {
             game.key(6, true);
             game.key(6, false);
         }
+        if mode.contains("grove")
+            || mode.contains("field")
+            || mode.contains("bend")
+            || mode == "meadow"
+            || mode == "forest"
+            || mode == "grass"
+        {
+            let (x, z, angle, tilt) = if mode.contains("grove") {
+                (-195., 142., -0.46, 0.112)
+            } else if mode == "grass" {
+                (64., 168., 1.17, 0.092)
+            } else if mode == "forest" || mode == "meadow" {
+                (-237., 68., 0.54, 0.124)
+            } else if mode.contains("field") {
+                (64., 168., 1.12, -0.065)
+            } else {
+                (211., -205., -0.36, 0.09)
+            };
+            let nearest = game.world.nearest(glam::vec2(x, z));
+            let f = nearest.dir;
+            let yaw = road::heading(f);
+            let offset = if mode == "grass" {
+                10.7
+            } else if mode.contains("field") {
+                6.1
+            } else {
+                1.9
+            };
+            game.car =
+                physics::Car::on_surface(&game.world, nearest.pos + road::right(f) * offset, yaw);
+            for _ in 0..180 {
+                game.advance(physics::DT);
+            }
+            if mode == "meadow" {
+                let mut video = std::io::BufWriter::new(std::io::stdout().lock());
+                let mut pixels = vec![0u8; (w * h * 4) as usize];
+                game.frame(&mut renderer, w as u32, h as u32, 0.);
+                let unit = h as f32 / 720.;
+                game.touch(90, 530. * unit, 215. * unit, true);
+                for i in 0..120 {
+                    if i == 15 {
+                        game.key(0, true);
+                    }
+                    if i == 99 {
+                        game.key(0, false);
+                    }
+                    let t = i as f32 / 119.;
+                    let x = 1.12 - 1.33 * t * t * (3. - 2. * t);
+                    game.touch(90, (530. + x / 0.007) * unit, 215. * unit, true);
+                    game.frame(&mut renderer, w as u32, h as u32, 1. / 24.);
+                    glReadPixels(0, 0, w, h, 0x1908, 0x1401, pixels.as_mut_ptr());
+                    assert_eq!(glGetError(), 0);
+                    video.write_all(&pixels).unwrap();
+                }
+                return;
+            }
+            game.touch(91, 788., 278., true);
+            game.touch(91, 788. + angle / 0.007, 278. + tilt / 0.00185, true);
+        }
         if mode == "profiles" {
             for _ in 0..3 {
                 game.pause();

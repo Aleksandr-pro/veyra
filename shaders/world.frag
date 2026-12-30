@@ -5,7 +5,7 @@ in vec3 xyz,n;
 in vec4 base;
 in float lateral;
 in vec2 panelUV;
-uniform sampler2D masonry;
+uniform sampler2D masonry,biome,foliage;
 // Window frame in local panel coordinates, independent of facade orientation.
 float band(float x,float halfWidth,float aa){
  return 1.-smoothstep(halfWidth-aa,halfWidth+aa,abs(x));
@@ -68,7 +68,22 @@ void main(){
  else if(m==7||m==8){
     c=(m==7?vec3(1.,.125,.05)+vec3(.31,.45,.31)*dynamics.x:albedo);
  }else{
-    if(m==17){
+    if(m>=32&&m<=35){
+        vec2 st=(vec2(float(m-32)+.5,1.5)+n.xy*.49)*vec2(.25,.5);
+        // Bound the LOD so neighbouring atlas cells cannot bleed into the silhouette.
+        vec2 dx=dFdx(st),dy=dFdy(st);
+        float mip=clamp(log2(max(length(dx*vec2(1024.,512.)),length(dy*vec2(1024.,512.))))-.42,0.,4.4);
+        vec3 mask=textureLod(foliage,st,mip).rgb;
+        if(mask.r<.46-.18*smoothstep(26.,142.,dist))discard;
+        float lit=mask.g/mask.r;
+        albedo=mix(albedo,vec3(.31,.21,.118),mask.b/mask.r)*(.16+lit*1.55)*(.96+.27*n.y);
+        N=normalize(vec3(n.x,.53+n.y,.32)+vec3(.81,.65,-1.13)*(lit-.53));
+    }else if(m==36){
+        vec2 st=vec2(dot(uv,vec2(.81,.73))*.68,-xyz.y*.255);
+        float bark=texture(biome,st,-.35).r;
+        albedo*=.32+1.29*bark;
+        N=normalize(N+vec3(bark-.5,.05,.5-bark)*.57);
+    }else if(m==17){
         vec2 s=(xyz.xz+vec2(.59,1.31)*xyz.y)*.028;
         float patchy=tex(s), fine=tex(s*5.42),fine2=tex(s*11.5);
         float leaf=patchy*.5+fine*.34+fine2*.16;
@@ -108,8 +123,12 @@ void main(){
         vec3 soil=texture(ground,t*mix(.207,.014,mountain)).rgb;
         float veg=texture(variation,uv*mix(.026,.005,mountain)).b;
         if(m==2) {
-            float exposed=max(1.-smoothstep(.65,.94,N.y+.18*(veg-.5)),1.-smoothstep(1.4,4.8,xyz.y+1.7*veg));
-            vec3 earth=soil*mix(vec3(.4,.53,.31),vec3(.91,.806,.59),smoothstep(.19,.72,veg));
+            float exposed=max(1.-smoothstep(.61,.875,N.y+.18*(veg-.5)),1.-smoothstep(1.4,4.8,xyz.y+1.7*veg));
+            vec2 turf=texture(biome,uv*.235+xyz.y*.054,-.48).gb;
+            float fresh=smoothstep(.03,.95,lateral+.54*(veg-.5)+.24*(turf.r-.5));
+            vec3 earth=mix(vec3(.544,.421,.204)*(.33+turf.g),vec3(.253,.363,.129)*(.37+turf.r),fresh);
+            earth*=.55+.91*soil.g;
+            earth=mix(earth,soil*vec3(.83,.76,.55),smoothstep(.68,.89,veg));
             vec3 crag=mix(vec3(.24,.238,.226),vec3(.64,.568,.467),rock)*(.66+.69*soil.r);
             albedo=mix(earth,crag,exposed);
         }else{
@@ -218,7 +237,7 @@ void main(){
         glass*=.56+.44*edge;
         c=mix(vec3(.074,.066,.056),mix(glass,trim,bars),pane);
     }else if(m==11) c*=.71;
-    else if(m==9||m==17)c+=albedo*vec3(.65,.54,.27)*pow(sunward,5.)*shadeVal;
+    else if(m==9||m==17||(m>=32&&m<=35))c+=albedo*vec3(.65,.54,.27)*pow(sunward,5.)*shadeVal;
  }
  vec3 haze=mix(vec3(.694,.772,.836),vec3(1.,.794,.58),pow(sunward,6.));
  float air=1.-exp(-dist*(.00097+.00063*sunward*sunward));

@@ -71,7 +71,7 @@ for(const k of ["Buffer","Texture","Framebuffer","VertexArray"]){
  env["glGen"+k+"s"]=(n,p)=>store(p,put(gl["create"+k]()));
  if(k!=="VertexArray")env["glBind"+k]=(t,i)=>gl["bind"+k](t,objects[i]);
 }
-for(const k of ["enableVertexAttribArray","vertexAttribPointer","drawArrays","texParameteri","generateMipmap","checkFramebufferStatus","readBuffer","activeTexture","viewport","clear","enable","disable","depthFunc","depthMask","blendFunc"]){
+for(const k of ["enableVertexAttribArray","vertexAttribPointer","drawArrays","drawArraysInstanced","vertexAttribDivisor","texParameteri","generateMipmap","checkFramebufferStatus","readBuffer","activeTexture","viewport","clear","enable","disable","depthFunc","depthMask","blendFunc"]){
  env["gl"+k[0].toUpperCase()+k.slice(1)]=(...args)=>gl[k](...args);
 }
 function unlock(){

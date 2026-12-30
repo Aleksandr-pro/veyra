@@ -26,6 +26,8 @@ impl WorldProgram {
         p.sampler(c"ground", 5);
         p.sampler(c"panorama", 6);
         p.sampler(c"masonry", 7);
+        p.sampler(c"biome", 8);
+        p.sampler(c"foliage", 9);
         Self {
             vp: p.loc(c"vp"),
             model: p.loc(c"model"),
@@ -52,7 +54,12 @@ pub struct Renderer {
     empty: u32,
     tiles: Vec<scenery::Tile>,
     noise: u32,
-    materials: [u32; 5],
+    materials: [u32; 6],
+    foliage: u32,
+    meadow: Vec<scenery::flora::Patch>,
+    visible: Vec<Vertex>,
+    tufts: Buffer,
+    grass: Program,
     atlas: u32,
     shadow: Target,
     view: Target,
@@ -144,7 +151,21 @@ impl Renderer {
                 include_str!("../shaders/hud.frag"),
             );
             ui.sampler(c"atlas", 0);
-            let depth=Program::new("#version 300 es\nlayout(location=0) in vec3 pos; layout(location=1) in vec4 norm;layout(location=2) in vec4 col;out vec3 leaf;uniform mat4 light;void main(){leaf=vec3(norm.xy,col.a);gl_Position=light*vec4(pos,1.);}","#version 300 es\nprecision highp float;in vec3 leaf;void main(){if(abs(leaf.z*255.-17.)<.25 && dot(leaf.xy,leaf.xy)>.62) discard;}");
+            let depth = Program::new(
+                include_str!("../shaders/depth.vert"),
+                include_str!("../shaders/depth.frag"),
+            );
+            depth.sampler(c"foliage", 9);
+            let grass = Program::new(
+                include_str!("../shaders/grass.vert"),
+                include_str!("../shaders/grass.frag"),
+            );
+            grass.sampler(c"shade", 1);
+            grass.sampler(c"foliage", 9);
+            let tufts = Buffer::new(false);
+            for i in 0..3 {
+                glVertexAttribDivisor(i, 1);
+            }
             let mut rng = Rng(39397);
             let noise = mono(
                 256,
@@ -176,6 +197,11 @@ impl Renderer {
                 tiles: vec![],
                 noise,
                 materials: crate::materials::upload(),
+                foliage: crate::foliage::upload(),
+                meadow: vec![],
+                visible: vec![],
+                tufts,
+                grass,
                 atlas,
                 shadow: Target::new(true),
                 view: Target::new(false),
@@ -190,6 +216,64 @@ impl Renderer {
                 res: (0, 0),
             }
         }
+    }
+    unsafe fn draw_grass(
+        &mut self,
+        cam: &Camera,
+        aspect: f32,
+        eye: Vec4,
+        wet: bool,
+        car: Vec4,
+        lamps: &[Vec4; 4],
+    ) {
+        let range = [24., 38., 52.][self.quality as usize];
+        let (s, c) = ((cam.fov * 0.5).tan() * (1. + aspect * aspect).sqrt())
+            .atan()
+            .sin_cos();
+        self.visible.clear();
+        for patch in &self.meadow {
+            let v = patch.center - cam.pos;
+            let sq = v.length_squared();
+            if sq > (range + patch.radius).powi(2) {
+                continue;
+            }
+            let along = cam.dir.dot(v);
+            if along < -patch.radius
+                || (sq - along * along).max(0.).sqrt() * c - along * s > patch.radius
+            {
+                continue;
+            }
+            // Only upload instances that can contribute to the main camera.
+            self.visible
+                .extend(patch.seeds.iter().copied().filter(|seed| {
+                    let d = Vec3::from(seed.p) - cam.pos;
+                    let depth = cam.dir.dot(d);
+                    let sq = d.length_squared();
+                    sq < range * range
+                        && depth > -2.
+                        && (sq - depth * depth) * c * c < (depth * s + 2.).powi(2)
+                }));
+        }
+        if self.visible.is_empty() {
+            return;
+        }
+        self.grass.bind();
+        mat(self.grass.loc(c"vp"), cam.vp);
+        mat(self.grass.loc(c"light"), self.light);
+        vec(self.grass.loc(c"eye"), eye);
+        vec(self.grass.loc(c"car"), car);
+        if wet {
+            glUniform4fv(self.grass.loc(c"lamps[0]"), 4, lamps.as_ptr().cast());
+        }
+        vec(
+            self.grass.loc(c"environment"),
+            vec4(range, wet as i32 as f32, cam.dir.dot(SUN).max(0.), 0.),
+        );
+        self.tufts.bind();
+        self.tufts.set(&self.visible, true);
+        glDrawArraysInstanced(4, 0, 12, self.tufts.count);
+        self.draws += 1;
+        self.triangles += 4 * self.visible.len();
     }
     unsafe fn draw_map(&mut self, cam: &Camera, aspect: f32, depth: bool, pass: u32) {
         self.map.bind();
@@ -247,6 +331,7 @@ impl Renderer {
                     offset += size;
                 }
                 self.tiles = map.tiles;
+                self.meadow = map.meadow;
             }
             let quality = g.quality;
             let aspect = width as f32 / height as f32;
@@ -263,6 +348,7 @@ impl Renderer {
             glDepthFunc(0x0203);
             glDepthMask(1);
             glDisable(BLEND);
+            bind(9, self.foliage);
             if self.quality != quality || self.shadow_pos.distance(cam.pos) > 8. {
                 self.quality = quality;
                 let size = [512, 1024, 1536][quality as usize];
@@ -343,7 +429,8 @@ impl Renderer {
             vec(self.scene.p.loc(c"clipPlane"), plane);
             glUniform4fv(self.scene.p.loc(c"lamps[0]"), 4, lamps.as_ptr().cast());
             vec(self.scene.sun, l);
-            vec(self.scene.car, vec4(g.car.pos.x, g.car.pos.y, f.x, f.y));
+            let car = vec4(g.car.pos.x, g.car.pos.y, f.x, f.y);
+            vec(self.scene.car, car);
             for pass in [2, 1, 0] {
                 if (pass == 2 && !coast_view) || (pass == 1 && !reflected) {
                     continue;
@@ -399,6 +486,9 @@ impl Renderer {
                 mat(self.scene.model, Mat4::IDENTITY);
 
                 self.draw_map(camera, aspect, false, pass);
+                if pass == 0 {
+                    self.draw_grass(camera, aspect, eye, wet, car, &lamps);
+                }
                 self.sky.bind();
                 mat(self.sky.loc(c"inv_vp"), camera.vp.inverse());
                 vec(self.sky.loc(c"eye"), eye);

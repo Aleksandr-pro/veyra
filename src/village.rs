@@ -484,7 +484,7 @@ pub(super) fn build(b: &mut Builder, w: &mut World, p: Vec2, id: usize, coastal:
                         middle - a + h,
                     ],
                     [-X - Y, X - Y, X + Y, -X + Y],
-                    (17 << 24) | 0x304331,
+                    (34 << 24) | 0x3b5835,
                 );
             }
             w.obstacle(tree.xz(), 0.17);

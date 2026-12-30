@@ -34,6 +34,8 @@ extern "C" {
     pub fn glEnableVertexAttribArray(i: u32);
     pub fn glVertexAttribPointer(i: u32, n: i32, ty: u32, norm: u8, stride: i32, p: *const c_void);
     pub fn glDrawArrays(mode: u32, first: i32, count: i32);
+    pub fn glDrawArraysInstanced(mode: u32, first: i32, count: i32, instances: i32);
+    pub fn glVertexAttribDivisor(index: u32, divisor: u32);
     pub fn glGenTextures(n: i32, out: *mut u32);
     pub fn glBindTexture(t: u32, tex: u32);
     pub fn glTexParameteri(t: u32, k: u32, v: i32);

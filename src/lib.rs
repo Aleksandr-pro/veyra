@@ -1,5 +1,6 @@
 pub mod coupe;
 mod effects;
+mod foliage;
 mod gl;
 mod hud;
 mod materials;

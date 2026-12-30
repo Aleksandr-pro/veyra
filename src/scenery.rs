@@ -12,6 +12,7 @@ pub struct Tile {
     pub range: f32,
 }
 pub struct MapMesh {
+    pub(crate) meadow: Vec<flora::Patch>,
     pub blocks: Vec<Mesh>,
     pub tiles: Vec<Tile>,
     pub count: usize,
@@ -26,7 +27,7 @@ impl Builder {
         let at = |x: f32| ((x / 64.).floor() as i32 + 7).clamp(0, 13) as usize;
         &mut self.cells[at(p.x) + 14 * at(p.z) + 196 * fine as usize]
     }
-    fn pack(self) -> MapMesh {
+    fn pack(self, meadow: Vec<flora::Patch>) -> MapMesh {
         let mut tiles = Vec::new();
         let mut count = 0;
         let mut blocks = Vec::new();
@@ -65,6 +66,7 @@ impl Builder {
             blocks.push(b);
         }
         MapMesh {
+            meadow,
             blocks,
             tiles,
             count,
@@ -72,6 +74,8 @@ impl Builder {
     }
 }
 
+#[path = "flora.rs"]
+pub(crate) mod flora;
 #[path = "village.rs"]
 mod village;
 pub fn build(w: &mut World) -> MapMesh {
@@ -147,7 +151,12 @@ pub fn build(w: &mut World) -> MapMesh {
                 continue;
             }
             let m = b.here(pts[0], false);
-            m.smooth(pts, corners.map(|n| normals[n]), GRASS | 0x90904e);
+            for idx in [0, 1, 2, 0, 2, 3] {
+                let p = pts[idx];
+                let mut v = Vertex::new(p, normals[corners[idx]], GRASS | 0x90904e);
+                v.n[3] = (flora::moisture(p.xz()) * 127.) as i8;
+                m.0.push(v);
+            }
         }
     }
     drop(normals);
@@ -422,104 +431,7 @@ pub fn build(w: &mut World) -> MapMesh {
             houses.push(p);
         }
     }
-    let mut trees = vec![];
-    for _ in 0..2200 {
-        let p = vec2(rng.range(-395., 250.), rng.range(-340., 335.));
-        let dist = w.road_distance(p);
-        if dist < 9.7
-            || w.terrain(p) < 2.
-            || houses.iter().any(|q| p.distance(*q) < 10.5)
-            || (p.x > 213. && p.y > -100. && p.x > w.nearest(p).pos.x)
-        {
-            continue;
-        }
-        if dist > 38. && rng.next_f() < 0.43 {
-            continue;
-        }
-        trees.push((p, rng.next_f()));
-    }
-    for i in 0..18 {
-        trees.push((
-            vec2(224. - (i as f32 - 6.).max(0.) * 3.3, 168. - i as f32 * 13.),
-            if i % 3 == 0 { 0.70 } else { 0.07 },
-        ));
-    }
-    for (p, kind) in trees {
-        if (p.x > 219. && p.x < 234. && (47.0..156.).contains(&p.y))
-            || w.road_distance(p) < 9.
-            || w.ground(p) < 1.2
-            || houses.iter().any(|q| p.distance(*q) < 10.5)
-        {
-            continue;
-        }
-        let h = rng.range(5., 13.8);
-        let base = lift(p, w.ground(p) - 0.6);
-        let m = b.here(base, false);
-        let col = tint(
-            if kind < 0.55 { 0x294531 } else { 0x526334 },
-            rng.range(0.78, 1.23),
-        ) | LEAF;
-        let crown = |m: &mut Mesh, center: Vec3, rad: f32, height: f32, theta: f32, color: u32| {
-            for angle in [theta, theta + TAU * 0.3333, theta - TAU * 0.3333] {
-                let x = lift(forward(angle) * rad, 0.);
-                let up = Y * height + lift(forward(angle + TAU * 0.25) * rad * 0.26, 0.);
-                m.smooth(
-                    [
-                        center - x - up,
-                        center + x - up,
-                        center + x + up,
-                        center - x + up,
-                    ],
-                    [-X - Y, X - Y, X + Y, -X + Y],
-                    (color & 0xffffff) | (17 << 24),
-                );
-            }
-        };
-        if kind < 0.55 {
-            m.pipe(base, base + Y * (h * 0.50), 0.16, 0.085, 0x503725, 5);
-            crown(m, base + Y * h * 0.58, h * 0.116, h * 0.55, h, col);
-        } else {
-            let trunk = base + Y * (h * 0.73) + X * 0.56;
-            m.pipe(base, trunk, 0.275, 0.096, 0x543a29, 6);
-            for j in 0..4 {
-                let dir = forward(j as f32 * 2. + h);
-                let top = trunk + lift(dir * (h * 0.18), rng.range(-0.06, 0.13) * h);
-                m.pipe(base.lerp(trunk, 0.78), top, 0.112, 0.052, 0x604335, 4);
-                crown(m, top, h * 0.324, h * 0.188, j as f32 + h, col);
-            }
-        }
-        w.obstacle(p, 0.235);
-    }
-    for _ in 0..3200 {
-        let p = vec2(rng.range(-332., 264.), rng.range(-320., 330.));
-        let d = w.road_distance(p);
-        if !(7.85..37.).contains(&d)
-            || w.terrain(p) < 0.5
-            || houses.iter().any(|q| p.distance(*q) < 9.)
-            || (p.x > 219. && p.x < 234. && (47.0..156.).contains(&p.y))
-        {
-            continue;
-        }
-        let base = lift(p, w.ground(p) - 0.14);
-        let detail = b.here(base, true);
-        let size = rng.range(0.32, 1.15);
-        if rng.next_f() > 0.62 {
-            detail.oval(base, vec3(1.53, 0.84, 1.24) * size, ROCK | 0x837768, 5);
-        } else {
-            for _ in 0..8 {
-                let offset = lift(forward(rng.range(0., TAU)), 0.) * size;
-                let at = p + offset.xz();
-                let root = |p| lift(p, w.ground(p) - 0.085);
-                let blade = right(offset.xz().normalize()) * 0.16;
-                detail.tri(
-                    root(at - blade),
-                    root(at + blade),
-                    root(at) + Y * rng.range(0.35, 1.13) * size + offset * 0.31,
-                    tint(0xa0934c, rng.range(0.79, 1.22)) | LEAF,
-                );
-            }
-        }
-    }
+    flora::populate(&mut b, w, &houses);
     // A striped lighthouse on a separate rocky skerry.
     let base = vec3(307., 0., -35.);
     let m = b.here(base, false);
@@ -596,5 +508,5 @@ pub fn build(w: &mut World) -> MapMesh {
             v.n[3] = ((p.x * 0.25 + p.z * 0.109).sin() * 126.) as i8;
         }
     }
-    b.pack()
+    b.pack(flora::meadow(w, &houses))
 }
