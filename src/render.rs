@@ -1,0 +1,412 @@
+use crate::{coupe, gl::*, mesh::*, physics::*, road::*, scenery, Game};
+use glam::{vec2, vec3, vec4, Mat4, Vec3, Vec4};
+const TRI: &str = include_str!("../shaders/triangle.vert");
+const SUN: Vec3 = Vec3::new(0.367, 0.125, -0.922);
+struct WorldProgram {
+    p: Program,
+    vp: i32,
+    model: i32,
+    eye: i32,
+    sun: i32,
+    car: i32,
+    dyns: i32,
+    light: i32,
+}
+impl WorldProgram {
+    unsafe fn new() -> Self {
+        let p = Program::new(
+            include_str!("../shaders/world.vert"),
+            include_str!("../shaders/world.frag"),
+        );
+        p.sampler(c"grain", 0);
+        p.sampler(c"shade", 1);
+        p.sampler(c"mirror", 2);
+        Self {
+            vp: p.loc(c"vp"),
+            model: p.loc(c"model"),
+            eye: p.loc(c"eye"),
+            sun: p.loc(c"sun"),
+            car: p.loc(c"car"),
+            dyns: p.loc(c"dynamics"),
+            light: p.loc(c"light"),
+            p,
+        }
+    }
+}
+pub struct Renderer {
+    scene: WorldProgram,
+    sky: Program,
+    post: Program,
+    ui: Program,
+    depth: Program,
+    map: Buffer,
+    body: Buffer,
+    tire: Buffer,
+    hud: Buffer,
+    fx: Buffer,
+    empty: u32,
+    tiles: Vec<scenery::Tile>,
+    noise: u32,
+    atlas: u32,
+    shadow: Target,
+    view: Target,
+    mirror: Target,
+    shadow_pos: Vec3,
+    light: Mat4,
+    quality: i32,
+    pub draws: usize,
+    pub triangles: usize,
+    pub res: (i32, i32),
+}
+struct Camera {
+    pos: Vec3,
+    dir: Vec3,
+    vp: Mat4,
+    body: Mat4,
+    fov: f32,
+}
+impl Camera {
+    fn from(g: &Game, aspect: f32) -> Self {
+        let car = &g.car;
+        let pitch = car.ride.pitch.atan();
+        let roll = car.ride.roll.atan();
+        let up = Vec3::Y;
+        let base = lift(car.pos, car.ride.height + 0.028);
+        let body = Mat4::from_translation(base)
+            * Mat4::from_rotation_y(-car.yaw)
+            * Mat4::from_rotation_x(pitch)
+            * Mat4::from_rotation_z(roll);
+        let track = lift(forward(g.view_yaw + g.orbit), 0.);
+        let fast = smooth(car.speed() / 61.);
+        let (back, h, aim, fov) = match g.camera {
+            1 => (8.45, 3.82, 0.01, 54.),
+            2 => (-0.38, 1.158, 1.052, 60.),
+            _ => (
+                6.22 + fast * 0.52,
+                2.08 + fast * 0.26,
+                0.005,
+                51. + fast * 5.,
+            ),
+        };
+        let mut pos = base - track * back + up * (h - back * g.view_pitch * 0.68);
+        if g.camera == 2 {
+            pos = body.transform_point3(vec3(0., 1.175, -0.672));
+        } else {
+            let pos2 = vec2(pos.x, pos.z);
+            pos.y = pos.y.max(g.world.terrain(pos2) + 0.78);
+            // Raise the chase camera slightly when a prop touches the lens.
+            for o in g.world.nearby(pos2) {
+                if pos2.distance_squared(o.center) < (o.radius + 0.29).powi(2) {
+                    pos.y += 0.72;
+                    break;
+                }
+            }
+        }
+        let target = base + track * 3.0 + up * (aim + g.view_pitch * 2.8);
+        let dir = (target - pos).normalize();
+        let horizon = fov.to_radians().max(2. * (0.684 / aspect).atan());
+        let vp = Mat4::perspective_rh_gl(horizon, aspect, 0.102, 2400.)
+            * Mat4::look_at_rh(pos, target, up);
+        Self {
+            pos,
+            dir,
+            vp,
+            body,
+            fov: horizon,
+        }
+    }
+}
+impl Default for Renderer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Renderer {
+    // Render resources are owned by one EGL/WebGL context and reclaimed with that context.
+    pub fn new() -> Self {
+        unsafe {
+            let scene = WorldProgram::new();
+            let sky = Program::new(TRI, include_str!("../shaders/sky.frag"));
+            sky.sampler(c"grain", 0);
+            let post = Program::new(TRI, include_str!("../shaders/present.frag"));
+            post.sampler(c"scene", 0);
+            let ui = Program::new(
+                include_str!("../shaders/hud.vert"),
+                include_str!("../shaders/hud.frag"),
+            );
+            ui.sampler(c"atlas", 0);
+            let depth=Program::new("#version 300 es\nlayout(location=0) in vec3 pos; layout(location=1) in vec4 norm;layout(location=2) in vec4 col;out vec3 leaf;uniform mat4 light;void main(){leaf=vec3(norm.xy,col.a);gl_Position=light*vec4(pos,1.);}","#version 300 es\nprecision highp float;in vec3 leaf;void main(){if(abs(leaf.z*255.-17.)<.25 && dot(leaf.xy,leaf.xy)>.62) discard;}");
+            let mut rng = Rng(39397);
+            let noise = mono(
+                256,
+                256,
+                &(0..65536)
+                    .map(|_| (rng.next_f() * 256.) as u8)
+                    .collect::<Vec<_>>(),
+                true,
+            );
+            let atlas = mono(1024, 384, include_bytes!("../assets/inter.r8"), false);
+            let mut empty = 0;
+            glGenVertexArrays(1, &mut empty);
+            let mut body = Buffer::new(false);
+            body.set(&coupe::body().0, false);
+            let mut tire = Buffer::new(false);
+            tire.set(&coupe::wheel().0, false);
+            Self {
+                scene,
+                sky,
+                post,
+                ui,
+                depth,
+                map: Buffer::new(false),
+                body,
+                tire,
+                hud: Buffer::new(true),
+                fx: Buffer::new(false),
+                empty,
+                tiles: vec![],
+                noise,
+                atlas,
+                shadow: Target::new(true),
+                view: Target::new(false),
+                mirror: Target::new(false),
+                shadow_pos: Vec3::splat(1e5),
+                light: Mat4::IDENTITY,
+                quality: -1,
+                draws: 0,
+                triangles: 0,
+                res: (0, 0),
+            }
+        }
+    }
+    unsafe fn draw_map(&mut self, cam: &Camera, aspect: f32, depth: bool, reflection: bool) {
+        self.map.bind();
+        let vertical = (cam.fov * 0.5).tan();
+        let limit = (vertical * (1. + aspect * aspect).sqrt()).atan();
+        let (s, c) = limit.sin_cos();
+        for tile in &self.tiles {
+            let delta = tile.center - cam.pos;
+            let dist = delta.length();
+            if reflection && (tile.radius > 500. || dist > tile.radius + 105.) {
+                continue;
+            }
+            if depth {
+                if tile.radius > 500. || dist > tile.radius + 118. {
+                    continue;
+                }
+            } else {
+                let dot = cam.dir.dot(delta);
+                let lateral = (delta.length_squared() - dot * dot).max(0.).sqrt();
+                if dist > tile.range + tile.radius
+                    || dot < -tile.radius
+                    || lateral * c - dot * s > tile.radius
+                {
+                    continue;
+                }
+            }
+            glDrawArrays(4, tile.begin, tile.count);
+            self.draws += 1;
+            self.triangles += tile.count as usize / 3;
+        }
+    }
+    pub fn render(&mut self, g: &mut Game, width: i32, height: i32) {
+        unsafe {
+            if self.tiles.is_empty() {
+                let map = if let Some(stored) = g.first_map.take() {
+                    stored
+                } else {
+                    scenery::build(&mut World::new())
+                };
+                self.map.count = map.count as i32;
+                glBindBuffer(0x8892, self.map.vbo);
+                glBufferData(0x8892, (map.count * 20) as isize, std::ptr::null(), 0x88e4);
+                let mut offset = 0;
+                for block in map.blocks {
+                    let size = (block.0.len() * 20) as isize;
+                    glBufferSubData(0x8892, offset, size, block.0.as_ptr().cast());
+                    offset += size;
+                }
+                self.tiles = map.tiles;
+            }
+            let quality = g.quality;
+            let aspect = width as f32 / height as f32;
+            let max_h = [540., 810., 1080.][quality as usize] * g.scale;
+            let h = (height as f32).min(max_h).round() as i32;
+            let w = (h as f32 * aspect).round() as i32;
+            self.view.resize(w, h);
+            self.res = (w, h);
+            let cam = Camera::from(g, aspect);
+            let sun = SUN.normalize();
+            self.draws = 0;
+            self.triangles = 0;
+            glEnable(DEPTH);
+            glDepthFunc(0x0203);
+            glDepthMask(1);
+            glDisable(BLEND);
+            if self.quality != quality || self.shadow_pos.distance(cam.pos) > 8. {
+                self.quality = quality;
+                let size = [512, 1024, 1536][quality as usize];
+                self.shadow.resize(size, size);
+                self.shadow_pos = cam.pos;
+                let focus = cam.pos;
+                self.light = Mat4::orthographic_rh_gl(-63., 63., -63., 63., 0.5, 282.)
+                    * Mat4::look_at_rh(focus + sun * 139., focus, Vec3::Y);
+                self.shadow.begin();
+                glClear(0x0100);
+                self.depth.bind();
+                mat(self.depth.loc(c"light"), self.light);
+                self.draw_map(&cam, aspect, true, false);
+            }
+            let wet = g.world.wet;
+            let reflected = wet && quality > 0;
+            let f = forward(g.car.yaw);
+            let l = sun.extend(if quality == 0 { 1. } else { quality as f32 });
+            if reflected {
+                let div = if quality == 1 { 3 } else { 2 };
+                self.mirror.resize((w / div).max(1), (h / div).max(1));
+            }
+            // Reflect the view about the local road tangent. The approximation
+            // fades out before distant terrain diverges too far from that plane.
+            let slope = crate::suspension::Suspension::plane(g.car.ride.ground);
+            let normal = lift(-f * slope.y - right(f) * slope.z, 1.).normalize();
+            let plane = normal.extend(-normal.dot(lift(g.car.pos, slope.x + 0.022)));
+            let col = |v: Vec4| v - normal.extend(0.) * (2. * plane.dot(v));
+            let mirror_mat =
+                Mat4::from_cols(col(Vec4::X), col(Vec4::Y), col(Vec4::Z), col(Vec4::W));
+            let mirrored = Camera {
+                pos: mirror_mat.transform_point3(cam.pos),
+                dir: mirror_mat.transform_vector3(cam.dir),
+                vp: cam.vp * mirror_mat,
+                body: cam.body,
+                fov: cam.fov,
+            };
+            let mut lamps = [Vec4::ZERO; 4];
+            if wet {
+                let mut distances = [f32::MAX; 4];
+                for &lamp in &g.world.lamps {
+                    let d = lamp.distance_squared(cam.pos);
+                    let index = distances.partition_point(|&a| a < d);
+                    if index < 4 {
+                        for j in (index + 1..4).rev() {
+                            lamps[j] = lamps[j - 1];
+                            distances[j] = distances[j - 1];
+                        }
+                        lamps[index] = lamp.extend(1.);
+                        distances[index] = d;
+                    }
+                }
+            }
+            bind(0, self.noise);
+            bind(1, self.shadow.depth);
+            self.scene.p.bind();
+            mat(self.scene.light, self.light);
+            mat(self.scene.p.loc(c"mirroredVP"), mirrored.vp);
+            vec(self.scene.p.loc(c"clipPlane"), plane);
+            glUniform4fv(self.scene.p.loc(c"lamps[0]"), 4, lamps.as_ptr().cast());
+            vec(self.scene.sun, l);
+            vec(self.scene.car, vec4(g.car.pos.x, g.car.pos.y, f.x, f.y));
+            for pass in (0..=u32::from(reflected)).rev() {
+                let reflection = pass == 1;
+                let camera = if reflection {
+                    self.mirror.begin();
+                    &mirrored
+                } else {
+                    self.view.begin();
+                    &cam
+                };
+                bind(
+                    2,
+                    if reflected && !reflection {
+                        self.mirror.color
+                    } else {
+                        self.noise
+                    },
+                );
+                glClear(0x4100);
+                self.scene.p.bind();
+                let eye = camera.pos.extend(g.clock);
+                let dyns = vec4(
+                    g.car.brake.max(g.input.hand as i32 as f32),
+                    wet as i32 as f32,
+                    reflected as i32 as f32,
+                    pass as f32,
+                );
+                mat(self.scene.vp, camera.vp);
+                vec(self.scene.eye, eye);
+                vec(self.scene.dyns, dyns);
+                mat(self.scene.model, cam.body);
+                self.body.all();
+                for (i, (x, y)) in AXLES.iter().copied().enumerate() {
+                    let steer = if i < 2 { -g.car.steer } else { 0. };
+                    let height = g.car.ride.wheel_bottom(i) + 0.028 + RADIUS;
+                    let wheel = Mat4::from_translation(lift(g.car.pos, height))
+                        * Mat4::from_rotation_y(-g.car.yaw)
+                        * Mat4::from_translation(vec3(x, 0., -y))
+                        * Mat4::from_rotation_z(g.car.ride.roll.atan() * 0.60)
+                        * Mat4::from_rotation_y(steer)
+                        * Mat4::from_rotation_x(-g.car.wheels[i].angle)
+                        * Mat4::from_scale(vec3(x.signum(), 1., 1.));
+                    mat(self.scene.model, wheel);
+                    self.tire.all();
+                }
+                mat(self.scene.model, Mat4::IDENTITY);
+
+                self.draw_map(camera, aspect, false, reflection);
+                self.sky.bind();
+                mat(self.sky.loc(c"inv_vp"), camera.vp.inverse());
+                vec(self.sky.loc(c"eye"), eye);
+                vec(self.sky.loc(c"sun"), l);
+                vec(self.sky.loc(c"dynamics"), dyns);
+                glBindVertexArray(self.empty);
+                glDrawArrays(4, 0, 3);
+            }
+            g.effects.mesh(cam.dir);
+            if !g.effects.mesh.0.is_empty() {
+                self.scene.p.bind();
+                glDepthMask(0);
+                glEnable(BLEND);
+                glBlendFunc(0x0302, 0x0303);
+                self.fx.set(&g.effects.mesh.0, true);
+                self.fx.all();
+                glDisable(BLEND);
+                glDepthMask(1);
+            }
+            glDisable(DEPTH);
+            glBindFramebuffer(FB, 0);
+            glViewport(0, 0, width, height);
+            self.post.bind();
+            bind(0, self.view.color);
+            glBindVertexArray(self.empty);
+            let spot = cam.vp * sun.extend(0.);
+            let sun_uv = vec2(spot.x, spot.y) / spot.w.max(0.001) * 0.5 + 0.5;
+            let visible = smooth((spot.w - 0.42) * 4.)
+                * smooth((1.08 - sun_uv.x) * 6.)
+                * smooth((sun_uv.x + 0.08) * 6.)
+                * smooth((1.07 - sun_uv.y) * 5.);
+            vec(
+                self.post.loc(c"glow"),
+                vec4(sun_uv.x, sun_uv.y, visible, wet as i32 as f32),
+            );
+            vec(
+                self.post.loc(c"viewport"),
+                vec4(1. / w as f32, 1. / h as f32, aspect, quality as f32),
+            );
+            glDrawArrays(4, 0, 3);
+            let mut hud = std::mem::take(&mut g.hud);
+            hud.draw(g, self.res);
+            self.ui.bind();
+            glEnable(BLEND);
+            glBlendFunc(0x0302, 0x0303);
+            bind(0, self.atlas);
+            vec(
+                self.ui.loc(c"screen"),
+                Vec4::new(2. / g.layout.x, -2. / g.layout.y, 0., 0.),
+            );
+            self.hud.set(&hud.0, true);
+            self.hud.all();
+            g.hud = hud;
+            glDisable(BLEND);
+        }
+    }
+}

@@ -1,0 +1,268 @@
+// The same narrow GLES 3 API is imported by the optional WebGL 2 host.
+#![allow(non_snake_case)]
+use glam::{Mat4, Vec4};
+use std::ffi::{c_char, c_void};
+use std::ptr::null;
+#[cfg_attr(target_os = "android", link(name = "GLESv3"))]
+#[cfg_attr(
+    target_os = "linux",
+    link(name = "libGLESv2.so.2", kind = "dylib", modifiers = "+verbatim")
+)]
+extern "C" {
+    pub fn glCreateShader(kind: u32) -> u32;
+    pub fn glShaderSource(s: u32, count: i32, src: *const *const u8, len: *const i32);
+    pub fn glCompileShader(s: u32);
+    pub fn glGetShaderiv(s: u32, k: u32, v: *mut i32);
+    pub fn glGetShaderInfoLog(s: u32, n: i32, len: *mut i32, data: *mut u8);
+    pub fn glCreateProgram() -> u32;
+    pub fn glAttachShader(p: u32, s: u32);
+    pub fn glLinkProgram(p: u32);
+    pub fn glGetProgramiv(p: u32, k: u32, v: *mut i32);
+    pub fn glGetProgramInfoLog(p: u32, n: i32, len: *mut i32, data: *mut u8);
+    pub fn glUseProgram(p: u32);
+    pub fn glDeleteShader(s: u32);
+    pub fn glGetUniformLocation(p: u32, k: *const c_char) -> i32;
+    pub fn glUniformMatrix4fv(l: i32, count: i32, tr: u8, v: *const f32);
+    pub fn glUniform4fv(l: i32, count: i32, v: *const f32);
+    pub fn glUniform1i(l: i32, v: i32);
+    pub fn glGenVertexArrays(n: i32, out: *mut u32);
+    pub fn glBindVertexArray(v: u32);
+    pub fn glGenBuffers(n: i32, out: *mut u32);
+    pub fn glBindBuffer(t: u32, b: u32);
+    pub fn glBufferData(t: u32, n: isize, p: *const c_void, usage: u32);
+    pub fn glBufferSubData(t: u32, offset: isize, n: isize, p: *const c_void);
+    pub fn glEnableVertexAttribArray(i: u32);
+    pub fn glVertexAttribPointer(i: u32, n: i32, ty: u32, norm: u8, stride: i32, p: *const c_void);
+    pub fn glDrawArrays(mode: u32, first: i32, count: i32);
+    pub fn glGenTextures(n: i32, out: *mut u32);
+    pub fn glBindTexture(t: u32, tex: u32);
+    pub fn glTexParameteri(t: u32, k: u32, v: i32);
+    pub fn glTexImage2D(
+        t: u32,
+        level: i32,
+        internal: i32,
+        w: i32,
+        h: i32,
+        border: i32,
+        format: u32,
+        ty: u32,
+        data: *const c_void,
+    );
+    pub fn glGenerateMipmap(t: u32);
+    pub fn glGenFramebuffers(n: i32, out: *mut u32);
+    pub fn glBindFramebuffer(t: u32, f: u32);
+    pub fn glFramebufferTexture2D(t: u32, a: u32, target: u32, tex: u32, level: i32);
+    pub fn glCheckFramebufferStatus(t: u32) -> u32;
+    pub fn glDrawBuffers(n: i32, mode: *const u32);
+    pub fn glReadBuffer(mode: u32);
+    pub fn glActiveTexture(t: u32);
+    pub fn glViewport(x: i32, y: i32, w: i32, h: i32);
+    pub fn glClear(mask: u32);
+    pub fn glEnable(t: u32);
+    pub fn glDisable(t: u32);
+    pub fn glDepthFunc(t: u32);
+    pub fn glDepthMask(on: u8);
+    pub fn glBlendFunc(a: u32, b: u32);
+}
+pub const FB: u32 = 0x8d40;
+pub const TEX: u32 = 0x0de1;
+pub const DEPTH: u32 = 0x0b71;
+pub const BLEND: u32 = 0x0be2;
+pub struct Program(pub u32);
+impl Program {
+    pub unsafe fn new(v: &str, f: &str) -> Self {
+        let p = glCreateProgram();
+        for (kind, code) in [(0x8b31, v), (0x8b30, f)] {
+            let s = glCreateShader(kind);
+            glShaderSource(s, 1, &code.as_ptr(), &(code.len() as i32));
+            glCompileShader(s);
+            let mut ok = 0;
+            glGetShaderiv(s, 0x8b81, &mut ok);
+            if ok == 0 {
+                let mut buf = [0; 2048];
+                let mut n = 0;
+                glGetShaderInfoLog(s, 2048, &mut n, buf.as_mut_ptr());
+                panic!(
+                    "Shader error {}",
+                    String::from_utf8_lossy(&buf[..n as usize])
+                );
+            }
+            glAttachShader(p, s);
+            glDeleteShader(s);
+        }
+        glLinkProgram(p);
+        let mut ok = 0;
+        glGetProgramiv(p, 0x8b82, &mut ok);
+        if ok == 0 {
+            let mut buf = [0; 2048];
+            let mut n = 0;
+            glGetProgramInfoLog(p, 2048, &mut n, buf.as_mut_ptr());
+            panic!(
+                "Program error {}",
+                String::from_utf8_lossy(&buf[..n as usize])
+            );
+        }
+        glUseProgram(p);
+        Self(p)
+    }
+    pub unsafe fn loc(&self, name: &std::ffi::CStr) -> i32 {
+        glGetUniformLocation(self.0, name.as_ptr())
+    }
+    pub unsafe fn sampler(&self, name: &std::ffi::CStr, unit: i32) {
+        glUniform1i(self.loc(name), unit)
+    }
+    pub unsafe fn bind(&self) {
+        glUseProgram(self.0);
+    }
+}
+pub unsafe fn mat(l: i32, m: Mat4) {
+    glUniformMatrix4fv(l, 1, 0, m.as_ref().as_ptr())
+}
+pub unsafe fn vec(l: i32, v: Vec4) {
+    glUniform4fv(l, 1, v.as_ref().as_ptr())
+}
+pub struct Buffer {
+    pub vao: u32,
+    pub vbo: u32,
+    pub count: i32,
+}
+impl Buffer {
+    pub unsafe fn new(ui: bool) -> Self {
+        let (mut vao, mut vbo) = (0, 0);
+        glGenVertexArrays(1, &mut vao);
+        glBindVertexArray(vao);
+        glGenBuffers(1, &mut vbo);
+        glBindBuffer(0x8892, vbo);
+        let attr = |i, n, t, norm, offset: usize| {
+            glEnableVertexAttribArray(i);
+            glVertexAttribPointer(i, n, t, norm, 20, offset as *const c_void);
+        };
+        if ui {
+            attr(0, 4, 0x1406, 0, 0);
+            attr(1, 4, 0x1401, 1, 16);
+        } else {
+            attr(0, 3, 0x1406, 0, 0);
+            attr(1, 4, 0x1400, 1, 12);
+            attr(2, 4, 0x1401, 1, 16);
+        }
+        Self { vao, vbo, count: 0 }
+    }
+    pub unsafe fn set<T>(&mut self, data: &[T], dynamic: bool) {
+        assert_eq!(size_of::<T>(), 20);
+        self.count = data.len() as i32;
+        glBindBuffer(0x8892, self.vbo);
+        glBufferData(
+            0x8892,
+            std::mem::size_of_val(data) as isize,
+            data.as_ptr().cast(),
+            if dynamic { 0x88e0 } else { 0x88e4 },
+        );
+    }
+    pub unsafe fn bind(&self) {
+        glBindVertexArray(self.vao)
+    }
+    pub unsafe fn all(&self) {
+        self.bind();
+        glDrawArrays(4, 0, self.count);
+    }
+}
+pub unsafe fn bind(unit: u32, t: u32) {
+    glActiveTexture(0x84c0 + unit);
+    glBindTexture(TEX, t)
+}
+pub unsafe fn texture() -> u32 {
+    let mut t = 0;
+    glGenTextures(1, &mut t);
+    glBindTexture(TEX, t);
+    for (k, v) in [
+        (0x2801, 0x2601),
+        (0x2800, 0x2601),
+        (0x2802, 0x812f),
+        (0x2803, 0x812f),
+    ] {
+        glTexParameteri(TEX, k, v);
+    }
+    t
+}
+pub unsafe fn mono(w: i32, h: i32, data: &[u8], repeat: bool) -> u32 {
+    let t = texture();
+    if repeat {
+        glTexParameteri(TEX, 0x2802, 0x2901);
+        glTexParameteri(TEX, 0x2803, 0x2901);
+    }
+    glTexImage2D(
+        TEX,
+        0,
+        0x8229,
+        w,
+        h,
+        0,
+        0x1903,
+        0x1401,
+        data.as_ptr().cast(),
+    );
+    glTexParameteri(TEX, 0x2801, 0x2703);
+    glGenerateMipmap(TEX);
+    t
+}
+pub struct Target {
+    pub fb: u32,
+    pub color: u32,
+    pub depth: u32,
+    pub w: i32,
+    pub h: i32,
+}
+impl Target {
+    pub unsafe fn new(shadow: bool) -> Self {
+        let mut fb = 0;
+        glGenFramebuffers(1, &mut fb);
+        glBindFramebuffer(FB, fb);
+        let color = if shadow {
+            glDrawBuffers(1, &0);
+            glReadBuffer(0);
+            0
+        } else {
+            texture()
+        };
+        let depth = texture();
+        if shadow {
+            glTexParameteri(TEX, 0x884c, 0x884e);
+            glTexParameteri(TEX, 0x884d, 0x0203);
+        } else {
+            glTexParameteri(TEX, 0x2801, 0x2600);
+            glTexParameteri(TEX, 0x2800, 0x2600);
+        }
+        Self {
+            fb,
+            color,
+            depth,
+            w: 0,
+            h: 0,
+        }
+    }
+    pub unsafe fn resize(&mut self, w: i32, h: i32) {
+        if w == self.w && h == self.h {
+            return;
+        }
+        self.w = w;
+        self.h = h;
+        glBindFramebuffer(FB, self.fb);
+        bind(0, self.depth);
+        glTexImage2D(TEX, 0, 0x81a6, w, h, 0, 0x1902, 0x1405, null());
+        glFramebufferTexture2D(FB, 0x8d00, TEX, self.depth, 0);
+        if self.color != 0 {
+            bind(0, self.color);
+            glTexImage2D(TEX, 0, 0x8058, w, h, 0, 0x1908, 0x1401, null());
+            glFramebufferTexture2D(FB, 0x8ce0, TEX, self.color, 0);
+        }
+        assert_eq!(
+            glCheckFramebufferStatus(FB),
+            0x8cd5,
+            "incomplete framebuffer"
+        );
+    }
+    pub unsafe fn begin(&self) {
+        glBindFramebuffer(FB, self.fb);
+        glViewport(0, 0, self.w, self.h);
+    }
+}

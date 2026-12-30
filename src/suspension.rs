@@ -1,0 +1,88 @@
+// A small-angle sprung rigid body. The state holds height above sea level,
+// forward rise per metre and rightward rise per metre. Springs carry static
+// preload at design ride height. Each strut can only push against the road.
+use crate::physics::{AXLES, DT, FRONT, MASS, REAR};
+use glam::{vec3, Vec2, Vec3};
+
+#[derive(Clone, Default)]
+pub struct Suspension {
+    pub height: f32,
+    pub pitch: f32,
+    pub roll: f32,
+    pub travel: [f32; 4],
+    pub loads: [f32; 4],
+    pub ground: [f32; 4],
+    pub velocity: Vec3,
+    ready: bool,
+}
+const GRAVITY: f32 = 9.81;
+const WHEELBASE: f32 = FRONT + REAR;
+const INERTIA: Vec3 = Vec3::new(MASS, 2350., 645.);
+const DROOP: f32 = 0.107;
+const BUMP: f32 = 0.075;
+impl Suspension {
+    pub fn plane(h: [f32; 4]) -> Vec3 {
+        let f = (h[0] + h[1]) * 0.5;
+        let b = (h[2] + h[3]) * 0.5;
+        vec3(
+            (f * REAR + b * FRONT) / WHEELBASE,
+            (f - b) / WHEELBASE,
+            ((h[1] - h[0]) / AXLES[1].0 + (h[3] - h[2]) / AXLES[3].0) * 0.25,
+        )
+    }
+    pub fn initialize(&mut self, h: [f32; 4]) {
+        let state = Self::plane(h);
+        self.height = state.x;
+        self.pitch = state.y.clamp(-0.48, 0.48);
+        self.roll = state.z.clamp(-0.48, 0.48);
+        self.ground = h;
+        self.velocity = Vec3::ZERO;
+        self.ready = true;
+    }
+    pub fn wheel_bottom(&self, i: usize) -> f32 {
+        let (x, y) = AXLES[i];
+        let neutral = self.height + self.pitch * y + self.roll * x;
+        self.ground[i].clamp(neutral - DROOP, neutral + BUMP + 0.035)
+    }
+    pub fn step(&mut self, surface: [f32; 4], acceleration: Vec2, speed: f32) {
+        if !self.ready {
+            self.initialize(surface);
+        }
+        let mut force = vec3(
+            -MASS * GRAVITY - speed * speed * 0.96,
+            acceleration.y * MASS * 0.49,
+            acceleration.x * MASS * 0.49,
+        );
+        let mut rates = [0.; 4];
+        for (i, &(x, y)) in AXLES.iter().enumerate() {
+            self.travel[i] = surface[i] - (self.height + self.pitch * y + self.roll * x);
+            let road_velocity = ((surface[i] - self.ground[i]) / DT).clamp(-7., 7.);
+            rates[i] = road_velocity - self.velocity.dot(vec3(1., y, x));
+        }
+        for (i, &(x, y)) in AXLES.iter().enumerate() {
+            let front = i < 2;
+            let preload = MASS * GRAVITY * (if front { REAR } else { FRONT }) / (2. * WHEELBASE);
+            let k = if front { 37800. } else { 44800. };
+            let c = if rates[i] < 0. { 4220. } else { 3080. };
+            let travel = self.travel[i];
+            let compression = (travel - BUMP).max(0.);
+            let spring = preload + k * travel + compression * 155000.;
+            let bar = (travel - self.travel[i ^ 1]) * if front { 7300. } else { 4700. };
+            let load = if travel < -DROOP {
+                0.
+            } else {
+                (spring + bar + rates[i] * c).clamp(0., 26500.)
+            };
+            self.loads[i] = load;
+            force += vec3(1., y, x) * load;
+        }
+        self.ground = surface;
+        self.velocity += force / INERTIA * DT;
+        self.velocity = self
+            .velocity
+            .clamp(vec3(-22., -2.8, -2.8), vec3(22., 2.8, 2.8));
+        self.height += self.velocity.x * DT;
+        self.pitch = (self.pitch + self.velocity.y * DT).clamp(-0.54, 0.54);
+        self.roll = (self.roll + self.velocity.z * DT).clamp(-0.54, 0.54);
+    }
+}

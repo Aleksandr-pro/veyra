@@ -1,0 +1,175 @@
+// Linux EGL pbuffer smoke test and offscreen capture. Writes binary RGB PPM.
+use std::ffi::c_void;
+use std::io::Write;
+use std::ptr::null;
+use veyra::*;
+type Ptr = *mut c_void;
+#[link(name = "libEGL.so.1", kind = "dylib", modifiers = "+verbatim")]
+extern "C" {
+    fn eglGetDisplay(p: Ptr) -> Ptr;
+    fn eglInitialize(d: Ptr, m: *mut i32, n: *mut i32) -> i32;
+    fn eglChooseConfig(d: Ptr, a: *const i32, c: *mut Ptr, n: i32, b: *mut i32) -> i32;
+    fn eglCreatePbufferSurface(d: Ptr, c: Ptr, a: *const i32) -> Ptr;
+    fn eglCreateContext(d: Ptr, c: Ptr, s: Ptr, a: *const i32) -> Ptr;
+    fn eglMakeCurrent(d: Ptr, r: Ptr, w: Ptr, c: Ptr) -> i32;
+    fn glReadPixels(x: i32, y: i32, w: i32, h: i32, format: u32, t: u32, p: *mut u8);
+    fn glGetError() -> u32;
+}
+fn main() {
+    let args = std::env::args().collect::<Vec<_>>();
+    let w = args.get(1).and_then(|x| x.parse().ok()).unwrap_or(1440);
+    let h = args.get(2).and_then(|x| x.parse().ok()).unwrap_or(720);
+    let mode = args.get(3).map_or("start", |s| s.as_str());
+    unsafe {
+        std::env::set_var("EGL_PLATFORM", "surfaceless");
+        let d = eglGetDisplay(null::<u8>() as Ptr);
+        let mut n = 0;
+        let mut cfg = std::ptr::null_mut();
+        assert_ne!(eglInitialize(d, &mut n, &mut 0), 0);
+        let attr = [
+            0x3033, 1, 0x3040, 0x40, 0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3038,
+        ];
+        assert_ne!(eglChooseConfig(d, attr.as_ptr(), &mut cfg, 1, &mut n), 0);
+        assert!(n > 0);
+        let surface = eglCreatePbufferSurface(d, cfg, [0x3057, w, 0x3056, h, 0x3038].as_ptr());
+        let ctx = eglCreateContext(d, cfg, std::ptr::null_mut(), [0x3098, 3, 0x3038].as_ptr());
+        assert_ne!(eglMakeCurrent(d, surface, surface, ctx), 0);
+        let t = std::time::Instant::now();
+        let mut game = Game::new();
+        eprintln!("Map {:?}", t.elapsed());
+        let mut renderer = Renderer::new();
+        if mode.starts_with("wet") || mode == "film" {
+            game.key(13, true);
+        }
+        if mode == "wetpad" {
+            game.key(11, true);
+        }
+        if mode == "wetmenu" {
+            game.pause();
+        }
+        if mode == "wethood" {
+            for _ in 0..2 {
+                game.key(6, true);
+                game.key(6, false);
+            }
+        }
+        if mode == "film" {
+            let mut mix = sound::Synth::default();
+            let mut audio = std::io::BufWriter::new(std::fs::File::create("synth.f32").unwrap());
+            let mut video = std::io::BufWriter::new(std::io::stdout().lock());
+            let mut pixels = vec![0u8; (w * h * 4) as usize];
+            let mut chunk = [0f32; 2000];
+            for i in 0..264 {
+                if i < 32 {
+                    let x = (1.0 - i as f32 / 32.).powi(2) * 0.98;
+                    if i == 0 {
+                        game.touch(99, 520., 214., true);
+                    }
+                    game.touch(99, 520. + x / 0.007 * h as f32 / 720., 214., true);
+                    if i == 31 {
+                        game.touch(99, 520., 214., false);
+                    }
+                }
+                match i {
+                    22 => game.key(0, true),
+                    102 => game.key(2, true),
+                    110 => game.key(4, true),
+                    117 => game.key(4, false),
+                    119 => game.key(0, false),
+                    124 => game.key(2, false),
+                    158 => {
+                        game.key(11, true);
+                        game.key(8, true);
+                        game.key(0, true);
+                        game.key(6, true);
+                    }
+                    193 => game.key(3, true),
+                    201 => game.key(4, true),
+                    208 => game.key(4, false),
+                    227 => game.key(3, false),
+                    243 => game.key(0, false),
+                    _ => (),
+                }
+                game.frame(&mut renderer, w as u32, h as u32, 1. / 24.);
+                glReadPixels(0, 0, w, h, 0x1908, 0x1401, pixels.as_mut_ptr());
+                assert_eq!(glGetError(), 0);
+                video.write_all(&pixels).unwrap();
+                mix.fill(&mut chunk, 48000.);
+                for s in chunk {
+                    audio.write_all(&s.to_le_bytes()).unwrap();
+                }
+                if i % 24 == 0 {
+                    eprintln!(
+                        "Frame {i}: speed {:.0}, slip {:.0}, position {:?}",
+                        game.car.speed() * 3.6,
+                        game.car.slide.to_degrees(),
+                        game.car.pos
+                    );
+                }
+            }
+            return;
+        }
+        if mode == "drift" || mode == "speed" {
+            game.key(0, true);
+            if mode == "drift" {
+                game.key(8, true);
+            }
+            for i in 0..548 {
+                if i == 400 {
+                    game.key(2, true);
+                }
+                if i == 438 && mode == "drift" {
+                    game.key(4, true);
+                }
+                if i == 473 {
+                    game.key(4, false);
+                }
+                if i == 500 {
+                    game.key(2, false);
+                }
+                game.advance(physics::DT);
+            }
+        }
+        if mode == "map" {
+            game.key(12, true);
+        }
+        if mode == "pause" {
+            game.pause();
+        }
+        if mode == "pad" {
+            game.key(11, true);
+        }
+        if mode == "hood" {
+            game.key(6, true);
+            game.key(6, false);
+            game.key(6, true);
+        }
+        if mode == "side" {
+            game.touch(0, 600., 300., true);
+            game.touch(0, 780., 300., true);
+        }
+        if mode == "high" {
+            game.key(6, true);
+        }
+        game.frame(&mut renderer, w as u32, h as u32, 0.);
+        assert_eq!(glGetError(), 0);
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        glReadPixels(0, 0, w, h, 0x1908, 0x1401, pixels.as_mut_ptr());
+        assert_eq!(glGetError(), 0);
+        eprintln!(
+            "Image {:?}, {} map draws, {} tris",
+            t.elapsed(),
+            renderer.draws,
+            renderer.triangles
+        );
+        let mut file = std::fs::File::create(format!("{mode}.ppm")).unwrap();
+        write!(file, "P6\n{w} {h}\n255\n").unwrap();
+        for row in pixels.chunks_exact(w as usize * 4).rev() {
+            let rgb = row
+                .chunks_exact(4)
+                .flat_map(|px| px[..3].iter().copied())
+                .collect::<Vec<_>>();
+            file.write_all(&rgb).unwrap();
+        }
+    }
+}

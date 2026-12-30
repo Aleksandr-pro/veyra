@@ -1,0 +1,57 @@
+#version 300 es
+precision highp float;
+in vec2 uv;
+out vec4 pixel;
+uniform sampler2D scene;
+uniform vec4 viewport,glow;
+const vec3 lum=vec3(.299,.587,.114);
+vec3 antialias(vec3 mid,vec2 p){
+ vec3 a=texture(scene,uv+vec2(-p.x,-p.y)).rgb;
+ vec3 b=texture(scene,uv+vec2( p.x,-p.y)).rgb;
+ vec3 c=texture(scene,uv+vec2(-p.x, p.y)).rgb;
+ vec3 d=texture(scene,uv+p).rgb;
+ vec4 l=vec4(dot(a,lum),dot(b,lum),dot(c,lum),dot(d,lum));
+ float lo=min(min(l.x,l.y),min(l.z,l.w)), hi=max(max(l.x,l.y),max(l.z,l.w));
+ float lm=dot(mid,lum);
+ lo=min(lo,lm);hi=max(hi,lm);
+ if(hi-lo<max(.037,hi*.104)) return mid;
+ vec2 dir=vec2(l.z+l.w-l.x-l.y,l.x+l.z-l.y-l.w);
+ vec2 stepUV=p*clamp(dir/(min(abs(dir.x),abs(dir.y))+.024*dot(l,vec4(1.))+.007),vec2(-6.),vec2(6.));
+ vec3 small=.5*(texture(scene,uv+stepUV*.167).rgb+texture(scene,uv-stepUV*.167).rgb);
+ vec3 large=.5*small+.25*(texture(scene,uv+stepUV*.5).rgb+texture(scene,uv-stepUV*.5).rgb);
+ float v=dot(large,lum);
+ return mix(mid,(v<lo||v>hi)?small:large,.86);
+}
+void main(){
+ vec4 sample0=texture(scene,uv);
+ vec3 c=antialias(sample0.rgb,viewport.xy);
+ vec2 delta=glow.xy-uv;
+ float distanceToSun=length(delta*vec2(viewport.z,1.));
+ if(glow.z>0.&&distanceToSun<1.03) {
+    float occ=0.;
+    float jitter=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))));
+    if(viewport.w>0.5) {
+        for(int i=0;i<10;i++) {
+            vec2 p=uv+delta*(float(i)+jitter)*.095;
+            occ+=texture(scene,p).a;
+        }
+    }
+    c+=vec3(1.,.684,.374)*glow.z*(occ*.019+.039)*max(0.,1.-distanceToSun);
+ }
+ if(glow.w>.5){
+    vec3 bloom=vec3(0.);
+    if(viewport.w>.5)for(int i=0;i<8;i++){
+        float a=float(i)*2.4;
+        vec3 tap=texture(scene,uv+vec2(cos(a),sin(a))*viewport.xy*(2.3+float(i)*1.24)).rgb;
+        bloom+=max(tap-.67,vec3(0.));
+    }
+    c+=bloom*.113;
+    c+=vec3(.039,.009,.005)*glow.z*max(0.,1.-distanceToSun);
+ }
+ c=(c-.41)*1.092+.416;
+ c=mix(vec3(dot(c,lum)),c,1.078);
+ c+=vec3(.011,.008,.023)*(1.-c);
+ vec2 off=uv-.5;
+ c*=1.04-.46*dot(off,off);
+ pixel=vec4(c,1.);
+}

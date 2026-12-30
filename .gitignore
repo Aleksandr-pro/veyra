@@ -1,0 +1,9 @@
+**/target/
+/target/
+/dist/
+*.keystore
+*.apk
+*.idsig
+.DS_Store
+*.ppm
+*.f32

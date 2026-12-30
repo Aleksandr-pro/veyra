@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Build and sign a local test APK. Pass a prebuilt libveyra.so to skip Cargo.
+set -euo pipefail
+export LC_ALL=C
+root=$(cd "$(dirname "$0")/.." && pwd)
+sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
+: "${sdk:?Set ANDROID_HOME to the Android SDK path}"
+bt="$sdk/build-tools/${BUILD_TOOLS_VERSION:-35.0.0}"
+platform="$sdk/platforms/android-35/android.jar"
+[[ -f "$platform" && -x "$bt/aapt2" ]] || {
+    echo "Missing SDK platform 35 or build tools in $bt" >&2
+    exit 1
+}
+target="${CARGO_TARGET_DIR:-$root/target}"
+output="$target/android"
+mkdir -p "$output"
+tmp=$(mktemp -d "$output/.build.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+if (( $# == 0 )); then
+    ndk=${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}
+    : "${ndk:?Set ANDROID_NDK_HOME or pass a prebuilt libveyra.so}"
+    case $(uname -s) in
+        Linux) host=linux-x86_64 ;;
+        Darwin) host=darwin-x86_64 ;;
+        *) echo "Use Linux or macOS for this script." >&2; exit 1 ;;
+    esac
+    llvm="$ndk/toolchains/llvm/prebuilt/$host/bin"
+    export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$llvm/aarch64-linux-android26-clang"
+    export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
+    cargo build --manifest-path "$root/Cargo.toml" --target-dir "$target" \
+        --lib --locked --release --target aarch64-linux-android
+    so="$target/aarch64-linux-android/release/libveyra.so"
+    reader="$llvm/llvm-readelf"
+elif (( $# == 1 )); then
+    so=$1
+    reader=${READELF:-readelf}
+else
+    echo "Usage: $0 [path/to/libveyra.so]" >&2
+    exit 2
+fi
+
+# A 16 KiB aligned ZIP entry cannot fix 4 KiB aligned ELF load segments.
+"$reader" -h -l -W --dyn-syms "$so" > "$tmp/elf"
+awk '
+    /Machine:.*AArch64/ { arch=1 }
+    /Type:.*DYN/ { shared=1 }
+    /GLOBAL +DEFAULT +[0-9]+ +ANativeActivity_onCreate$/ { activity=1 }
+    $1=="LOAD" { loads++; if ($NF !~ /^0x(4000|8000|10000|20000|40000|80000|100000|200000)$/) invalid=1 }
+    END { exit !(arch && shared && activity && loads && !invalid) }
+' "$tmp/elf" || {
+    echo "Expected an ARM64 shared library exporting ANativeActivity_onCreate with 16 KiB or higher alignment." >&2
+    exit 1
+}
+
+"$bt/aapt2" compile --dir "$root/android/res" -o "$tmp/res.zip"
+"$bt/aapt2" link -I "$platform" --manifest "$root/android/AndroidManifest.xml" \
+    -o "$tmp/base.apk" "$tmp/res.zip"
+mkdir -p "$tmp/lib/arm64-v8a"
+cp "$so" "$tmp/lib/arm64-v8a/libveyra.so"
+(cd "$tmp" && zip -q -0 -X base.apk lib/arm64-v8a/libveyra.so)
+"$bt/zipalign" -P 16 4 "$tmp/base.apk" "$tmp/aligned.apk"
+
+# Public debug password. Never use this test key for distribution builds.
+keystore="${XDG_CONFIG_HOME:-$HOME/.config}/veyra/debug.p12"
+if [[ ! -f "$keystore" ]]; then
+    (umask 077
+     mkdir -p "$(dirname "$keystore")"
+     keytool -genkeypair -keystore "$keystore" -storetype PKCS12 -storepass android \
+        -keypass android -alias veyra -keyalg RSA -keysize 2048 -validity 10000 \
+        -dname "CN=Veyra Test, O=Local Development")
+fi
+"$bt/apksigner" sign --ks "$keystore" --ks-key-alias veyra --ks-pass pass:android \
+    --v4-signing-enabled false --out "$tmp/signed.apk" "$tmp/aligned.apk"
+"$bt/zipalign" -c -P 16 4 "$tmp/signed.apk"
+"$bt/apksigner" verify --verbose "$tmp/signed.apk"
+mv "$tmp/signed.apk" "$output/veyra-arm64.apk"
+echo "APK: $output/veyra-arm64.apk"
