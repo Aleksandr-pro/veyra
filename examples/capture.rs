@@ -714,13 +714,16 @@ fn main() {
         if mode.starts_with("meridian-") {
             game.key(14,true);
             let preset=match mode{
-                "meridian-morning"=>1,"meridian-sunset"=>3,"meridian-night"=>4,
-                "meridian-rain"=>5,"meridian-cloud"=>6,_=>2,
+                "meridian-morning"=>1,"meridian-sunset"=>3,"meridian-night"|"meridian-street-night"=>4,
+                "meridian-rain"|"meridian-street-rain"=>5,"meridian-cloud"=>6,_=>2,
             };
             game.climate.preset(preset);
             game.world.city_wet=game.climate.film;
             let (x,z,yaw)=match mode{
                 "meridian-bridge"=>(103.5,-732.,0.),
+                "meridian-street-detail"|"meridian-street-night"|"meridian-street-rain"=>(107.,-1899.,0.68),
+                "meridian-shelter"=>(172.,-1924.,std::f32::consts::PI),
+                "meridian-shelter-close"=>(172.,-1920.,std::f32::consts::PI),
                 "meridian-costa"=>(102.7,-328.,0.),
                 "meridian-tunnel"=>(104.,-2465.,0.),
                 "meridian-ramp"=>(-490.,-2492.,std::f32::consts::FRAC_PI_2),
@@ -731,6 +734,7 @@ fn main() {
             game.car=physics::Car::on_surface(&game.world,glam::vec2(x,z),yaw);
             if mode=="meridian-ramp"{game.car.ride.initialize([14.;4]);}
             for _ in 0..170{game.advance(physics::DT);}
+            if mode=="meridian-shelter-close"{for _ in 0..3{game.key(6,true);game.key(6,false);}}
             if mode=="meridian-series" {
                 // A single fixed camera, pose, traffic phase and clock. Only
                 // the same climate selector used by the pause menu changes.

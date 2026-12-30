@@ -184,10 +184,38 @@ pub(super) fn buildings(site: &Site, lod: u8, m: &mut Mesh) {
                 let blade = o + u * (width - 1.24) + Y * h + n * 0.98;
                 m.obb(blade, n * 2.10, Y * 5.4, u * 0.28, FRAME);
                 for side in [-1., 1.] {
-                    let p = blade + u * side * 0.16;
-                    panel(m, p, n * 0.88, Y * 2.51, accent);
-                    for (top, len) in [(1.1, 0.4), (0.4, 0.58), (-0.3, 0.23), (-1., 0.52)] {
-                        panel(m, p + u * side * 0.015 + Y * top, n * len, Y * 0.185, FRAME);
+                    let p=blade+u*side*0.16;
+                    // Rotated original advertising art, not generic block glyphs.
+                    sign_panel(m,p,Y*(2.45*side),n*0.84,((k>>6)%12)as u8);
+                }
+            }
+            if !housing && (front||long_side) {
+                // Ground floor glazing is broken into actual shopfront bays,
+                // rather than a continuous anonymous strip.
+                let step=4.55;
+                let bays=((width-1.4)/step).floor() as i32;
+                for j in -bays..=bays{
+                    let offset=j as f32*step;
+                    if offset.abs()<3.1{continue}
+                    let q=o+u*offset+n*0.13;
+                    let seed=lot.seed.rotate_left(((j+bays) as u32*3)%32);
+                    let frame=if seed&1==0{ALU}else{FRAME};
+                    let glass=(136<<24)|[0x8caaa7,0x597886,0x9fada2,0x5a737b][((seed>>4)&3) as usize];
+                    panel(m,q+Y*(lobby*0.51),u*1.86,Y*(lobby*0.39),glass);
+                    for side in [-1.,1.]{
+                        // Single visible mullion face and narrow return. Avoid
+                        // six hidden cube faces for every glass-frame strip.
+                        let a=q+u*side*1.91+Y*lobby*0.51+n*0.077;
+                        panel(m,a,u*0.056,Y*lobby*0.41,frame);
+                        panel(m,a-u*side*0.056-n*0.038,n*0.039,Y*lobby*0.41,frame);
+                    }
+                    panel(m,q+Y*0.27+n*0.10,u*1.93,Y*0.19,STONE|0x868884);
+                    panel(m,q+Y*0.46+n*0.05,u*1.93,n*0.05,STONE|0xb6b5b0);
+                    panel(m,q+Y*(lobby*0.91)+n*0.09,u*1.93,Y*0.06,frame);
+                    panel(m,q+Y*(lobby*0.68)+n*0.062,u*1.87,Y*0.029,frame);
+                    if seed%5==0{
+                       // Compact graphic on selected shop-window transoms.
+                       sign_panel(m,q+Y*(lobby*0.86)+n*0.018,u*1.36,Y*0.24,(seed%12)as u8);
                     }
                 }
             }
@@ -256,91 +284,8 @@ fn vents(m: &mut Mesh, p: Vec3, x: Vec3, z: Vec3) {
     }
 }
 
-// Small single-line type cut from luminous strips. Each bit selects a
-// segment rather than allocating an extra atlas or text draw per sign.
-fn sign(m: &mut Mesh, word: &str, center: Vec3, x: Vec3, color: u32) {
-    let h = Y * 0.78;
-    for (i, ch) in word.chars().enumerate() {
-        let at = center + x * (i as f32 - (word.len() - 1) as f32 * 0.5) * 1.58;
-        let left = at - x * 0.53;
-        let right = at + x * 0.53;
-        let lines = match ch {
-            'A' => 0b1110111,
-            'B' => 0b1111100,
-            'C' => 0b0111001,
-            'D' => 0b1011110,
-            'E' => 0b1111001,
-            'F' => 0b1110001,
-            'G' => 0b0111101,
-            'H' => 0b1110110,
-            'I' => 0b0000110,
-            'L' => 0b0111000,
-            'O' => 0b0111111,
-            'P' => 0b1110011,
-            'S' => 0b1101101,
-            'U' => 0b0111110,
-            '2' => 0b1011011,
-            '7' => 0b0000111,
-            _ => 0,
-        };
-        for (bit, (a, b)) in [
-            (left + h, right + h),
-            (right + h, right),
-            (right, right - h),
-            (right - h, left - h),
-            (left - h, left),
-            (left, left + h),
-            (left, right),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if lines & (1 << bit) == 0 {
-                continue;
-            }
-            let side = if (a - b).y == 0. { Y } else { x };
-            panel(m, (a + b) * 0.5, (b - a) * 0.48, side * 0.077, color);
-        }
-        if matches!(ch, 'N' | 'X' | 'V' | 'M') {
-            let middle = if ch == 'N' {
-                right - h
-            } else if ch == 'X' {
-                right - h
-            } else if ch == 'V' {
-                at - h
-            } else {
-                at
-            };
-            panel(
-                m,
-                (left + h + middle) * 0.5,
-                (middle - left - h) * 0.5,
-                x * 0.085,
-                color,
-            );
-            if ch != 'N' {
-                let end = if ch == 'X' { left - h } else { middle };
-                panel(
-                    m,
-                    (right + h + end) * 0.5,
-                    (end - right - h) * 0.5,
-                    x * 0.085,
-                    color,
-                );
-            }
-            if ch == 'N' || ch == 'M' {
-                for a in [left, right] {
-                    panel(m, a, h, x * 0.075, color);
-                }
-            }
-        }
-    }
-}
 fn entrance(m: &mut Mesh, o: Vec3, u: Vec3, n: Vec3, w: f32, h: f32, accent: u32, label: usize) {
-    let store = [
-        "NOVA", "CAFE", "LUX", "OIL", "VELO", "SOLA", "HUB", "FOOD", "PIXA", "OCEAN", "MUSE", "BOX",
-    ];
-    let word = store[label % store.len()];
+    let store=label%12;
     // Portal, double doors and inset panels.
     m.obb(
         o + n * 0.105 + Y * 1.46,
@@ -351,7 +296,7 @@ fn entrance(m: &mut Mesh, o: Vec3, u: Vec3, n: Vec3, w: f32, h: f32, accent: u32
     );
     for s in [-1., 1.] {
         let door = o + u * s * 0.825 + n * 0.27;
-        panel(m, door + Y * 1.4, u * 0.77, Y * 1.37, SHOP | 0x324551);
+        panel(m, door + Y * 1.4, u * 0.77, Y * 1.37, (136<<24) | 0x324551);
         m.obb(
             door - u * s * 0.59 + Y * 1.22 + n * 0.12,
             u * 0.069,
@@ -371,15 +316,25 @@ fn entrance(m: &mut Mesh, o: Vec3, u: Vec3, n: Vec3, w: f32, h: f32, accent: u32
     let span = w.min(8. + (label % 6) as f32);
     m.obb(canopy, u * (span * 1.9), Y * 0.39, n * 1.93, FRAME);
     panel(m, canopy + n * 0.986, u * span * 0.935, Y * 0.048, accent);
-    let board = o + Y * (h + 1.37) + n * 0.23;
-    m.obb(
-        board,
-        u * (word.len() as f32 * 1.58 + 1.62),
-        Y * 2.25,
-        n * 0.51,
-        METAL | 0x161e2a,
-    );
-    sign(m, word, board + n * 0.301, u, accent);
+    let board=o+Y*(h+0.94)+n*0.24;
+    let sign_width=(span*1.16).clamp(3.4,7.0);
+    m.obb(board,u*sign_width,Y*1.46,n*0.29,METAL|0x263039);
+    sign_panel(m,board+n*0.152,u*(sign_width*0.47),Y*0.65,store as u8);
+    // Purposeful construction details: narrow fascia, stone plinth,
+    // real metal mullions and recessed door threshold.
+    m.obb(o+n*0.16+Y*0.12,u*3.73,Y*0.23,n*0.47,STONE|0xa9a5a0);
+    m.obb(o+n*0.35+Y*0.021,u*3.5,Y*0.042,n*0.62,ALU);
+    for s in [-1.,1.]{
+        let door=o+u*s*0.825+n*0.29;
+        m.obb(door+Y*2.73,u*1.54,Y*0.095,n*0.09,ALU);
+        m.obb(door+Y*0.16,u*1.54,Y*0.19,n*0.077,ALU);
+        m.obb(door+u*s*0.68+Y*1.4,u*0.09,Y*2.70,n*0.08,ALU);
+    }
+    // Canopy segmented construction, warm recessed LED downlights.
+    for k in -1..=1 {
+        let q=canopy+u*k as f32*(span/2.0)-Y*0.204;
+        panel(m,q,u*0.078,n*0.078,(119<<24)|0xffdfb7);
+    }
 }
 fn balconies(m: &mut Mesh, o: Vec3, u: Vec3, n: Vec3, width: f32, height: f32) {
     let span = (width * 0.32).min(5.4);

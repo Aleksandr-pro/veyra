@@ -894,6 +894,10 @@ impl Renderer {
                 vec(self.sky.loc(c"urbanSky"),vec4(urban,city_light.x,city_light.y,city_light.z));
                 glBindVertexArray(self.empty);
                 glDrawArrays(4, 0, 3);
+                if pass==0 {
+                    let (calls,tris)=self.metro.glazing(camera.vp);
+                    self.draws+=calls;self.triangles+=tris;
+                }
                 if pass==1 {self.draw_glass(camera,eye,l,wet,None);}
                 if pass!=0{glInvalidateFramebuffer(FB,1,&0x8d00);}
             }

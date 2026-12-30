@@ -167,6 +167,19 @@ pub(crate) fn populate(w: &mut World) {
     coast::solids(w);
     interchange::solids(w);
 }
+// UVs are stored in the otherwise-unused RGB channels of sign-only
+// vertices. A flat atlas index in B identifies the original graphic.
+const SIGN: u8=132;
+const SHELTER_GLASS:u8=130;
+fn sign_panel(m:&mut Mesh,p:Vec3,u:Vec3,v:Vec3,id:u8){
+    let n=u.cross(v).normalize_or_zero();
+    let points=[p-u-v,p+u-v,p+u+v,p-u+v];
+    let uv=[[0,0],[255,0],[255,255],[0,255]];
+    for i in [0,1,2,0,2,3]{
+        let mut vert=Vertex::new(points[i],n,0);
+        vert.c=[uv[i][0],uv[i][1],id,SIGN];m.0.push(vert);
+    }
+}
 const SECTORS: usize = 196 + 13;
 fn center(id: usize) -> Vec2 {
     if id < 196 {
@@ -203,6 +216,12 @@ fn sector(id: usize, lod: u8) -> Mesh {
             (127 << 24) | 0xb0aca0,
         );
         if lod == 2 {
+            // Flush tactile paving on the four corners, with separate
+            // surface material. No raised obstacles on the driving lane.
+            for sx in [-1.,1.]{for sz in [-1.,1.]{
+                let q=vec3(if sx<0.{u.x+0.79}else{v.x-0.79},6.184,if sz<0.{u.y+0.79}else{v.y-0.79});
+                m.quad(q-X*0.46-Z*0.46,q+X*0.46-Z*0.46,q+X*0.46+Z*0.46,q-X*0.46+Z*0.46,(133<<24)|0xcab16d);
+            }}
             for axis in [X, Z] {
                 let t = Y.cross(axis);
                 let d = lift(v - u, 0.);
@@ -213,7 +232,7 @@ fn sector(id: usize, lod: u8) -> Mesh {
                         axis * 0.31,
                         Y * 0.09,
                         t * (d.dot(t).abs() - 0.32),
-                        (112 << 24) | 0xd6d3c7,
+                        (131 << 24) | 0xd6d3c7,
                     );
                     for k in [-22., 22.] {
                         let q = p - axis * 0.39 * side + t * k - Y * 0.142;
@@ -242,4 +261,46 @@ fn sector(id: usize, lod: u8) -> Mesh {
         coast::build(&s, lod, &mut m);
     }
     m
+}
+
+#[cfg(test)]
+mod street_detail_tests {
+    use super::*;
+
+    #[test]
+    fn detail_tiers_keep_real_signals_and_separate_glazing(){
+        // Central retail block with deterministic shelters and storefronts.
+        let id=(3+7)*14+(0+7);
+        let near=sector(id,2);
+        let middle=sector(id,1);
+        let far=sector(id,0);
+        let count=|m:&Mesh,material:u8|m.0.iter().filter(|v|v.c[3]==material).count();
+        for k in 120..=125 {
+            assert!(count(&near,k)>0&&count(&middle,k)>0,"signal lens must remain at medium distance");
+        }
+        assert!(count(&near,SHELTER_GLASS)>0&&count(&middle,SHELTER_GLASS)>0);
+        assert_eq!(count(&far,SHELTER_GLASS),0);
+        assert!(count(&near,SIGN)>0&&count(&near,131)>0&&count(&near,133)>0);
+        for tri in near.0.chunks_exact(3){
+            assert!(tri.iter().all(|v|v.p.iter().all(|x|x.is_finite())));
+            if tri[0].c[3]==SIGN{
+                assert!(tri.iter().all(|v|v.c[3]==SIGN&&v.c[2]==tri[0].c[2]&&v.c[2]<16));
+            }
+            if tri[0].c[3]==SHELTER_GLASS{
+                assert!(tri.iter().all(|v|v.c[3]==SHELTER_GLASS));
+                assert!((Vec3::from(tri[1].p)-Vec3::from(tri[0].p)).cross(Vec3::from(tri[2].p)-Vec3::from(tri[0].p)).length_squared()>0.001);
+            }
+        }
+        eprintln!("Meridian retail vertices near/mid/far: {}/{}/{}",near.0.len(),middle.0.len(),far.0.len());
+        assert!(near.0.len()<125_000&&middle.0.len()<16_000&&far.0.len()<6_000);
+    }
+
+    #[test]
+    fn meridian_original_sign_atlas_decodes(){
+        let mut d=jpeg_decoder::Decoder::new(&include_bytes!("../../assets/meridian/street_signs.jpg")[..]);
+        let pixels=d.decode().unwrap();
+        assert_eq!(pixels.len(),1024*512*3);
+        let info=d.info().unwrap();
+        assert_eq!((info.width,info.height),(1024,512));
+    }
 }

@@ -7,7 +7,7 @@ flat in highp int matID;
 out vec4 pixel;
 uniform vec4 eye,sun,car,clipPlane,lamps[4],dyn,weather;
 uniform mat4 light,mirroredVP;
-uniform sampler2D grain,mirror,pavement,variation,groundMap,panorama,masonry,foliage;
+uniform sampler2D grain,mirror,pavement,variation,groundMap,panorama,masonry,foliage,streetSigns;
 uniform sampler2DArray scans,normalMap;
 uniform sampler2DShadow shade;
 float hash(vec2 p){
@@ -78,6 +78,16 @@ void main(){
  float day=weather.x,gold=weather.y,over=weather.z;
  float dusk=clamp((1.-day)*1.6+gold*.42+over*.15,0.,1.);
  vec3 haze=horizon(day,gold,over),albedo=base,emission=vec3(0.);
+ if(m==130){
+    float fres=pow(1.-clamp(abs(dot(N,V)),0.,1.),4.);
+    vec3 refl=env(reflect(-V,N),day,gold,over);
+    float dust=.03+texture(variation,xyz.xz*.137+xyz.y*.17).r*.06;
+    float streak=texture(grain,vec2(xyz.x+xyz.z,xyz.y*.17)).r;
+    float weathered=dyn.y*streak*.055;
+    vec3 color=mix(vec3(.13,.27,.29)*(.5+.5*day),refl,.44+.48*fres);
+    float opacity=clamp(.145+fres*.52+dust+weathered,.14,.76);
+    pixel=vec4(color,opacity);return;
+ }
  float rough=.72,metal=.025,ao=1.,pane=0.,film=0.;
  float tunnel=step(abs(xyz.x-100.),15.)*step(xyz.y,12.33)*(1.-smoothstep(42.,51.,abs(xyz.z+2496.)));
  float wet=dyn.y*(1.-tunnel);
@@ -121,8 +131,59 @@ void main(){
     float lit=mask.g/mask.r;
     albedo=mix(base,vec3(.31,.21,.118),mask.b/mask.r)*(.27+lit*1.48)*(.96+.27*n.y);
     N=normalize(vec3(n.x,.53+n.y,.32)+vec3(.81,.65,-1.13)*(lit-.53));
- }else if(m==110||m==111||m==114||m==129||m==5){
-    bool home=m==111,shop=m==114;
+ }else if(m==132){
+    float id=floor(base.b*255.+.5);
+    vec2 tile=vec2(mod(id,4.),floor(id/4.));
+    vec2 texUV=(tile+vec2(mix(.012,.988,base.r),mix(.988,.012,base.g)))*.25;
+    vec3 ink=texture(streetSigns,texUV).rgb;
+    albedo=ink*.85;
+    rough=.62;
+    emission=ink*(id<12.?(.13+.54*dusk):(.055+.16*dusk));
+ }else if(m==127&&up){
+    vec2 coord=uv/1.8;
+    vec3 stone=texture(scans,vec3(coord,10.)).rgb;
+    vec3 pbr=texture(normalMap,vec3(coord,10.)).rgb;
+    vec2 relief=(pbr.xy*2.-1.)*.49;
+    float slabTone=texture(variation,uv*.033).r;
+    albedo=stone*mix(.94,1.11,slabTone)*vec3(1.13,1.14,1.17);
+    film=wet*.39*smoothstep(.18,.68,slabTone);
+    rough=mix(clamp(pbr.b,.43,.97),.14,film);
+    N=normalize(N+vec3(relief.x,0.,relief.y));
+    ao=.87+.13*texture(variation,uv*.58).g;
+    albedo*=1.-.17*film;
+ }else if(m==131){
+    // Individual chamfered concrete kerbstones and mortar expansion joints.
+    vec2 tex=wall*.81;
+    vec3 stone=texture(scans,vec3(tex,6.)).rgb;
+    vec3 bump=texture(normalMap,vec3(tex,6.)).rgb;
+    vec2 grid=abs((uv-vec2(100.,-2304.))/vec2(144.,128.)-round((uv-vec2(100.,-2304.))/vec2(144.,128.)));
+    float along=grid.x*144.<grid.y*128.?uv.y:uv.x;
+    float seam=1.-smoothstep(.012,.026+fp,abs(fract((up?along:wall.x)/.82)-.5));
+    // At horizontal edges use dominant curb axis from projected tile seams.
+    float variation=.90+.13*hash(floor(wall*1.21));
+    albedo*=variation*(.73+.32*dot(stone,vec3(.22,.66,.12)))*(1.-.30*seam);
+    N=normalize(N+vec3((bump.x-.5)*.23,(bump.z-.5)*.12,(bump.y-.5)*.23));
+    rough=.87;ao=1.-seam*.21;
+ }else if(m==133){
+    // Tactile raised domes are represented by a filtered high-frequency
+    // normal/height response entirely on the pedestrian surface.
+    vec2 dotUV=fract(uv/.065)-.5;
+    float dome=1.-smoothstep(.27,.44,length(dotUV));
+    float fade=1.-smoothstep(.035,.12,fp);
+    albedo*=.89+.12*dome*fade;
+    N=normalize(N+vec3(dotUV.x,0.,dotUV.y)*dome*fade*.88);
+    rough=.74;ao=1.-.13*dome*fade;
+ }else if(m==134){
+    albedo*=.84+.19*texture(grain,wall*3.6).r;
+    rough=.79;metal=.015;
+ }else if(m==135){
+    vec3 wood=texture(scans,vec3(wall*.51,9.)).rgb;
+    vec3 bump=texture(normalMap,vec3(wall*.51,9.)).rgb;
+    albedo=mix(base,wood,.46)*(.78+.27*texture(grain,wall*.54).r);
+    N=normalize(N+vec3((bump.x-.5)*.22,(bump.y-.5)*.12,(bump.y-.5)*.22));
+    rough=.66;metal=.005;
+ }else if(m==110||m==111||m==114||m==129||m==136||m==5){
+    bool home=m==111,shop=m==114||m==136;
     vec2 module=home?vec2(3.1,3.2):(shop?vec2(2.5,3.47):vec2(2.4,3.6));
     vec2 grid=wall/module;
     vec2 cell=floor(grid);
@@ -132,9 +193,9 @@ void main(){
     float aa=clamp(fp*.27,.004,.17);
     vec2 wide=home?vec2(.307,.306):(shop?vec2(.481,.45):vec2(.479,.402));
     pane=mark(r.x,wide.x,aa)*mark(r.y,wide.y,aa);
-    if(m==129||m==5)pane=1.;
+    if(m==129||m==136||m==5)pane=1.;
     float post=mark(r.x,.009,aa)*step(1.,float(home||shop));
-    pane*=1.-post*.82;
+    pane*=1.-post*.82*float(m!=136);
     float band=mark(r.y+.445,.038,aa);
     albedo*=home?.94:(.39+.40*band);
     ao*=.75+.25*smoothstep(-.5,-.32,r.y);
@@ -155,6 +216,14 @@ void main(){
     vec3 lampsColor=mix(vec3(1.,.628,.32),vec3(.63,.86,1.),hash(vec2(side,cell.y))*.83);
     float on=shop?(.21+.33*seed+.47*dusk):occupied*(.055+.79*dusk);
     vec3 roomLight=lampsColor*on*(.38+.42*blind+floorLight*.65)*(.62+.48*hash(cell.yx));
+    if(shop&&dist<75.){
+        vec2 depthRoom=r+vec2(R.x+R.z,R.y)*.19;
+        float shelving=mark(fract((depthRoom.y+.52)*3.1)-.5,.06,aa);
+        float stock=step(.42,hash(vec2(floor(depthRoom.x*11.),floor(depthRoom.y*3.1))+cell))*step(-.36,depthRoom.y)*step(depthRoom.y,.18);
+        float shelfFade=1.-smoothstep(28.,75.,dist);
+        roomLight*=1.-shelfFade*(.29*shelving+.13*stock);
+        roomLight+=vec3(.12,.093,.055)*stock*shelfFade*(.22+.4*dusk);
+    }
     float fres=pow(1.-abs(dot(N,V)),4.);
     vec3 tint=glass*(.76+.18*seed+.31*fres)+base*.088*day;
     emission=pane*(tint+roomLight);
@@ -166,8 +235,12 @@ void main(){
         // Both directions see red for one second between phases.
         float t=mod(eye.w+(m>=123?16.:0.),32.);
         int activeLens=t<12.?2:(t<15.?1:0);
-        on=activeLens==((m-120)%3)?2.6:.009;
-        albedo*=.085;
+        float live=activeLens==((m-120)%3)?1.:0.;
+        vec2 led=fract(wall*44.)-.5;
+        float grid=1.-smoothstep(.25,.47,length(led));
+        float detail=1.-smoothstep(.010,.045,fp);
+        on=mix(.025,2.45+grid*.28*detail,live);
+        albedo*=.11+.1*live;rough=.28;metal=.018;
     }
     emission=base*on;
  }else if(m==126){

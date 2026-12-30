@@ -9,6 +9,9 @@ const LINE: u32 = (128 << 24) | 0xe4e1cb;
 const BULB: u32 = (119 << 24) | 0xffeac4;
 const STRIP: u32 = (115 << 24) | 0x5de9ef;
 const INK: u32 = 0x171e24;
+const RUBBERIZED:u32=(134<<24)|0x252b30;
+const WOOD:u32=(135<<24)|0x9a7049;
+const SHELTER:u32=(SHELTER_GLASS as u32)<<24|0x789b9f;
 
 struct Street<'a> {
     mesh: Option<&'a mut Mesh>,
@@ -176,8 +179,15 @@ impl Street<'_> {
                         );
                     }
                     let q = edge - n * 2.5 + t * 6.;
-                    m.pipe(q, q + Y * 0.85, 0.24, 0.27, IRON, 6);
-                    panel(m, q + Y * 0.861, X * 0.13, Z * 0.10, INK);
+                    m.pipe(q+Y*0.016,q+Y*0.72,0.205,0.24,IRON,12);
+                    m.pipe(q+Y*0.72,q+Y*0.80,0.254,0.254,SILVER,12);
+                    m.pipe(q+Y*0.80,q+Y*0.85,0.254,0.235,RUBBERIZED,12);
+                    panel(m,q+Y*0.854,X*0.13,Z*0.10,INK);
+                    for j in 0..10{
+                        let a=j as f32*TAU/10.;
+                        let v=(X*a.cos()+Z*a.sin())*0.228;
+                        m.pipe(q+v+Y*0.12,q+v*1.055+Y*0.69,0.011,0.011,IRON,4);
+                    }
                 }
             }
             if parking {
@@ -239,55 +249,112 @@ impl Street<'_> {
     }
     fn signal(&mut self, p: Vec3, n: Vec3, t: Vec3, half: f32, base: u32) {
         self.post(p, 0.128, Material::Post);
-        let Some(m) = &mut self.mesh else { return };
-        if !self.close {
-            return;
+        let Some(m)=&mut self.mesh else{return};
+        let pole=p+Y*6.55;
+        let arm=pole+t*(1.38+half*0.49);
+        let q=arm-Y*0.66;
+        // A tapered galvanized mast, base flange, bolted access panel
+        // and separate horizontal cantilever. Preserve exact lamp positions.
+        let sides=if self.close{12}else{5};
+        if self.close {
+            m.pipe(p+Y*0.025,pole,0.132,0.086,IRON,sides);
+            m.pipe(p+Y*0.018,p+Y*0.105,0.178,0.156,IRON,sides);
+            m.pipe(pole,arm+t*0.19,0.085,0.060,IRON,sides);
+        }else{
+            panel(m,p+Y*3.27,t*0.114,Y*3.27,IRON);
+            panel(m,p+Y*3.27,n*0.114,Y*3.27,IRON);
+            panel(m,(pole+arm)*0.5,(arm-pole)*0.52,Y*0.074,IRON);
         }
-        let pole = p + Y * 6.55;
-        let arm = pole + t * (1.38 + half * 0.49);
-        m.pipe(p, pole, 0.135, 0.088, IRON, 5);
-        m.beam(pole, arm + t * 0.19, 0.137, 0.145, IRON);
-        let q = arm - Y * 0.66;
-        m.obb(q, t * 0.463, n * 0.245, Y * 1.41, INK);
-        for (i, rgb) in [0xff241c, 0xffad1b, 0x41ff89].into_iter().enumerate() {
-            let face = q + n * 0.131 + Y * (0.43 - 0.43 * i as f32);
-            let paint = ((base + i as u32) << 24) | rgb;
-            for j in 0..8 {
-                let spoke = |j: i32| {
-                    let (s, c) = (TAU * j as f32 / 8.).sin_cos();
-                    face + (t * c + Y * s) * 0.178
-                };
-                m.tri(face, spoke(j), spoke(j + 1), paint);
+        if self.close{
+            m.pipe(pole-Y*0.44,pole+t*0.48,0.035,0.032,IRON,6);
+            panel(m,p+Y*1.01-n*0.128,t*0.075,Y*0.18,SILVER);
+            // Rear mounting brackets, cable gland and junction seams.
+            for y in [-0.43,0.43]{
+                m.obb(q-n*0.18+Y*y,t*0.24,Y*0.065,n*0.17,IRON);
             }
-            panel(m, face + n * 0.094 + Y * 0.19, t * 0.19, n * 0.12, IRON);
+            for angle in [0.,TAU/4.,TAU/2.,TAU*0.75]{
+                let v=(t*angle.cos()+n*angle.sin())*0.139;
+                m.pipe(p+v+Y*0.106,p+v+Y*0.136,0.021,0.021,SILVER,6);
+            }
+        }
+        m.obb(q,t*0.47,n*0.27,Y*1.39,RUBBERIZED);
+        let count=if self.close{12}else{6};
+        for (i,rgb) in [0xff2518,0xffb822,0x35f37a].into_iter().enumerate(){
+            let face=q+n*0.143+Y*(0.437-0.437*i as f32);
+            let paint=((base+i as u32)<<24)|rgb;
+            // Real convex lens with inner and outer annular bezel.
+            let ring=|j:u32,r:f32|{let a=TAU*j as f32/count as f32; (t*a.cos()+Y*a.sin())*r};
+            for j in 0..count{
+                let a=face+n*0.058+ring(j,0.167);
+                let b=face+n*0.058+ring(j+1,0.167);
+                let crown=face+n*0.081;
+                if self.close{
+                    // Outer ring and beveled front without hidden end caps.
+                    let o0=face+n*0.041+ring(j,0.202);
+                    let o1=face+n*0.041+ring(j+1,0.202);
+                    m.quad(o0,o1,b,a,RUBBERIZED);
+                }
+                m.tri(crown,a,b,paint);
+                if self.close{
+                    // Hood spans only upper arc; open lower half drains rain.
+                    let a0=TAU*j as f32/count as f32;
+                    let a1=TAU*(j+1)as f32/count as f32;
+                    if a0.sin()>=-0.18&&a1.sin()>=-0.18{
+                        let x=face+n*0.04+ring(j,0.202);
+                        let z=face+n*0.04+ring(j+1,0.202);
+                        let extension=0.12+0.14*a0.sin().max(0.);
+                        let extension2=0.12+0.14*a1.sin().max(0.);
+                        m.quad(x,z,z+n*extension2,x+n*extension,RUBBERIZED);
+                        m.quad(x-n*0.001+ring(j,0.011),x+n*extension+ring(j,0.011),z+n*extension2+ring(j+1,0.011),z+ring(j+1,0.011),RUBBERIZED);
+                    }
+                }
+            }
+        }
+        if self.close{
+            // Pedestrian push-button mounted on the same mast.
+            let button=p+Y*1.12+n*0.17;
+            m.obb(button,t*0.24,Y*0.31,n*0.13,RUBBERIZED);
+            m.pipe(button+n*0.07,button+n*0.105,0.047,0.047,SILVER,10);
         }
     }
-    fn lamp(&mut self, p: Vec3, n: Vec3, h: f32, active: bool) {
-        let top = p + Y * h;
-        let lens = top + n * 2.63 + Y * 0.61;
-        self.post(p, 0.147, Material::Post);
-        if active {
-            if let Some(w) = &mut self.world {
-                w.lamps.push(lens);
-            }
-        }
-        let Some(m) = &mut self.mesh else { return };
-        let t = Y.cross(n);
-        if !self.close {
-            panel(m, p + Y * (0.5 * h), t * 0.108, Y * (0.5 * h), IRON);
-            panel(
-                m,
-                (top + lens) * 0.5 + n * 0.14,
-                (lens - top) * 0.55,
-                Y * 0.098,
-                BULB,
-            );
+    fn lamp(&mut self,p:Vec3,n:Vec3,h:f32,active:bool){
+        let top=p+Y*h;
+        let lens=top+n*2.63+Y*0.61;
+        self.post(p,0.147,Material::Post);
+        if active{if let Some(w)=&mut self.world{w.lamps.push(lens);}}
+        let Some(m)=&mut self.mesh else{return};
+        let t=Y.cross(n);
+        if !self.close{
+            panel(m,p+Y*(0.5*h),t*0.108,Y*(0.5*h),IRON);
+            panel(m,(top+lens)*0.5+n*0.14,(lens-top)*0.55,Y*0.098,BULB);
             return;
         }
-        m.pipe(p, top, 0.142, 0.064, IRON, 5);
-        m.beam(top - Y * 0.05, lens - n * 0.31, 0.126, 0.127, IRON);
-        m.obb(lens, t * 0.465, n * 1.14, Y * 0.18, SILVER);
-        panel(m, lens - Y * 0.105, t * 0.193, n * 0.49, BULB);
+        m.pipe(p+Y*0.05,top,0.142,0.064,IRON,12);
+        m.pipe(p+Y*0.018,p+Y*0.115,0.21,0.169,IRON,12);
+        for a in [0.,TAU/4.,TAU/2.,TAU*0.75]{
+            let v=(t*a.cos()+n*a.sin())*0.171;
+            m.pipe(p+v+Y*0.116,p+v+Y*0.157,0.026,0.025,SILVER,6);
+        }
+        panel(m,p+Y*1.09-n*0.138,t*0.093,Y*0.22,SILVER);
+        // Short swept neck, a four-segment curve not a squared beam.
+        let points=[top-Y*0.17,top+n*0.28+Y*0.23,top+n*0.82+Y*0.46,top+n*1.56+Y*0.58,lens-n*0.44];
+        for j in 0..points.len()-1{m.pipe(points[j],points[j+1],0.066-j as f32*0.005,0.061-j as f32*0.005,IRON,10);}
+        // Chamfered cast-aluminium luminaire housing, sealed glass underside.
+        let a=lens+n*0.48;let b=lens-n*0.52;
+        let rings=[(a,0.13,0.056),(lens+n*0.24,0.235,0.09),(lens-n*0.34,0.226,0.078),(b,0.11,0.047)];
+        for pair in rings.windows(2){
+            let (p0,w0,h0)=pair[0];let(p1,w1,h1)=pair[1];
+            let r0=[p0+t*w0+Y*h0,p0-t*w0+Y*h0,p0-t*w0-Y*h0,p0+t*w0-Y*h0];
+            let r1=[p1+t*w1+Y*h1,p1-t*w1+Y*h1,p1-t*w1-Y*h1,p1+t*w1-Y*h1];
+            for i in 0..4{m.quad(r0[i],r1[i],r1[(i+1)%4],r0[(i+1)%4],SILVER);}
+        }
+        m.obb(lens-Y*0.045,t*0.398,n*0.86,Y*0.058,RUBBERIZED);
+        for r in [-1.,1.]{
+            panel(m,lens-Y*0.078+t*r*0.102,t*0.088,n*0.396,BULB);
+        }
+        for j in -3..=3{
+            m.obb(lens+Y*0.096+n*(j as f32*0.082),t*0.34,n*0.022,Y*0.034,IRON);
+        }
     }
     fn tree(&mut self, p: Vec3, h: f32, phase: f32, grate: bool) {
         self.post(p, 0.18, Material::Wood);
@@ -331,55 +398,73 @@ impl Street<'_> {
             }
         }
     }
-    fn bench(&mut self, p: Vec3, n: Vec3, t: Vec3) {
-        self.walls(p, t * 1.35, n * 0.28);
-        let Some(m) = &mut self.mesh else { return };
-        for b in [-1., 1.] {
-            m.obb(p + t * b + Y * 0.21, t * 0.11, Y * 0.42, n * 0.54, IRON);
+    fn bench(&mut self,p:Vec3,n:Vec3,t:Vec3){
+        self.walls(p,t*1.35,n*0.28);
+        let Some(m)=&mut self.mesh else{return};
+        for b in [-1.,1.]{
+            let q=p+t*b;
+            m.obb(q+Y*0.21,t*0.085,Y*0.42,n*0.50,IRON);
+            m.pipe(q-n*0.22+Y*0.05,q-n*0.28+Y*0.91,0.034,0.034,IRON,6);
+            m.pipe(q+n*0.21+Y*0.47,q+n*0.21+Y*0.68,0.033,0.033,IRON,6);
+            m.pipe(q+n*0.21+Y*0.68,q-n*0.24+Y*0.69,0.033,0.033,IRON,6);
         }
-        m.obb(p + Y * 0.45, t * 2.82, Y * 0.095, n * 0.61, 0x96562c);
-        m.obb(
-            p + Y * 0.678 - n * 0.257,
-            t * 2.82,
-            Y * 0.422,
-            n * 0.093,
-            0x844528,
-        );
+        for j in -2..=2{
+            m.obb(p+Y*0.445+n*j as f32*0.108,t*2.69,Y*0.068,n*0.097,WOOD);
+        }
+        for j in 0..3{
+            m.obb(p+Y*(0.59+j as f32*0.103)-n*(0.245+j as f32*0.017),t*2.69,Y*0.091,n*0.058,WOOD);
+        }
     }
-    fn shelter(&mut self, p: Vec3, n: Vec3, t: Vec3) {
-        self.walls(p, t * 3.77, n * 1.16);
-        let Some(m) = &mut self.mesh else { return };
-        let top = p + Y * 3.22;
-        m.obb(top, t * 7.74, n * 2.43, Y * 0.212, IRON);
-        panel(m, top + n * 1.22, t * 3.796, Y * 0.048, STRIP);
-        let back = p - n * 1.07;
-        panel(m, back + Y * 1.57, t * 3.57, Y * 1.57, GLASS);
-        if !self.close {
-            return;
+    fn shelter(&mut self,p:Vec3,n:Vec3,t:Vec3){
+        self.walls(p,t*3.77,n*1.16);
+        let Some(m)=&mut self.mesh else{return};
+        let top=p+Y*3.22;
+        // Slim aluminium canopy with real drip edge, soffit and fascia.
+        m.obb(top,t*7.74,n*2.43,Y*0.14,IRON);
+        m.obb(top+Y*0.095,t*7.65,n*2.32,Y*0.07,SILVER);
+        m.obb(top+n*1.19,t*7.74,Y*0.18,n*0.065,IRON);
+        panel(m,top+n*1.23,t*3.75,Y*0.043,STRIP);
+        let back=p-n*1.07;
+        for j in -2..=2{
+            let at=back+t*(j as f32*1.79);
+            m.obb(at+Y*1.57,n*0.088,t*0.098,Y*3.15,SILVER);
+            if self.close{
+                m.obb(at+Y*0.045,n*0.22,t*0.19,Y*0.09,IRON);
+            }
+            if j<2{
+                let panel_center=at+t*0.895+Y*1.64;
+                panel(m,panel_center,t*0.839,Y*1.37,SHELTER);
+            }
         }
-        for i in -2..=2 {
-            m.obb(
-                back + t * (1.791 * i as f32) + Y * 1.58,
-                n * 0.104,
-                t * 0.112,
-                Y * 3.16,
-                SILVER,
-            );
+        m.obb(back+Y*0.24,t*7.18,Y*0.09,n*0.09,SILVER);
+        m.obb(back+Y*3.035,t*7.18,Y*0.08,n*0.09,SILVER);
+        for side in [-1.,1.]{
+            let end=p+t*3.58*side;
+            m.obb(end+n*1.055+Y*1.57,n*0.094,t*0.11,Y*3.14,SILVER);
+            panel(m,end+Y*1.64,n*0.99,Y*1.37,SHELTER);
+            m.obb(end+Y*0.25,n*2.13,t*0.086,Y*0.085,SILVER);
+            m.obb(end+Y*3.035,n*2.13,t*0.086,Y*0.085,SILVER);
         }
-        for side in [-1., 1.] {
-            let bay = p + t * 3.57 * side + Y * 1.57;
-            panel(m, bay, n * 1.08, Y * 1.57, GLASS);
-            m.obb(bay + n * 1.058, n * 0.108, t * 0.112, Y * 3.16, SILVER);
+        panel(m,top-Y*0.079,t*3.36,n*0.055,BULB);
+        let sign=back+t*2.60+Y*1.66+n*0.074;
+        m.obb(sign,t*1.38,Y*2.54,n*0.12,IRON);
+        // Both faces of the timetable are printed. Offset beyond the
+        // aluminium case by 3 cm to remain unambiguous at oblique camera
+        // angles and at the large world coordinates.
+        sign_panel(m,sign+n*0.09,t*0.64,Y*1.20,12);
+        sign_panel(m,sign-n*0.09,-t*0.64,Y*1.20,12);
+        let flag=top+t*3.44+Y*0.39+n*0.93;
+        m.obb(flag,t*0.71,Y*0.71,n*0.11,IRON);
+        sign_panel(m,flag+n*0.083,t*0.325,Y*0.325,13);
+        sign_panel(m,flag-n*0.083,-t*0.325,Y*0.325,13);
+        if self.close{
+            // Safety stripes and support brackets on transparent panes.
+            for j in -2..2{
+                let q=back+t*(j as f32*1.79+0.895)+Y*1.1+n*0.018;
+                for k in -5..=5{panel(m,q+t*k as f32*0.142,t*0.039,Y*0.038,LINE);}
+            }
+            self.bench(p-t*0.75-n*0.52,n,t);
         }
-        panel(m, top - Y * 0.111, t * 3.55, n * 0.39, BULB);
-        let sign = back + t * 2.67 + Y * 1.61 + n * 0.075;
-        panel(m, sign, t * 0.78, Y * 1.235, (115 << 24) | 0x1672a1);
-        for i in 0..9 {
-            let line = sign + n * 0.012 - Y * (i as f32 * 0.146 - 0.355);
-            panel(m, line, t * 0.55, Y * 0.033, LINE);
-        }
-        panel(m, sign + n * 0.018 + Y * 0.836, t * 0.59, Y * 0.159, STRIP);
-        self.bench(p - t * 0.75 - n * 0.52, n, t);
     }
     fn park(&mut self, p: Vec3, rng: &mut Rng) {
         for a in [-1., 1.] {

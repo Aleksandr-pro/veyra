@@ -9,6 +9,7 @@ use crate::{
 use glam::{vec4, Mat4, Vec4, Vec4Swizzles};
 struct Cell {
     mesh: Option<Buffer>,
+    glass: Option<Buffer>,
     bounds: Bounds,
     lod: i8,
     d: f32,
@@ -18,6 +19,7 @@ pub(crate) struct Metro {
     cells: Vec<Cell>,
     order: Vec<usize>,
     shader: Program,
+    sign_atlas:u32,
     studs: Buffer,
     vehicles: [Buffer; 6],
     pub shadow_sun: Vec3,
@@ -57,9 +59,16 @@ impl Metro {
             (c"foliage", 9),
             (c"scans", 12),
             (c"normalMap", 13),
+            (c"streetSigns",14),
         ] {
             shader.sampler(name, unit);
         }
+        let sign_atlas=texture();
+        let mut decoder=jpeg_decoder::Decoder::new(&include_bytes!("../../assets/meridian/street_signs.jpg")[..]);
+        let signs=decoder.decode().expect("Meridian original signage JPEG");
+        assert_eq!(signs.len(),1024*512*3);
+        glTexImage2D(TEX,0,0x8051,1024,512,0,0x1907,0x1401,signs.as_ptr().cast());
+        glGenerateMipmap(TEX);glTexParameteri(TEX,0x2801,0x2703);
         let mut studs = Buffer::new(false);
         let mut detail = Mesh::default();
         detail.block(
@@ -81,10 +90,11 @@ impl Metro {
             v
         });
         Self {
-            vehicles,
+            vehicles,sign_atlas,
             cells: (0..SECTORS)
                 .map(|_| Cell {
                     mesh: None,
+                    glass:None,
                     bounds: Bounds::empty(),
                     lod: -1,
                     d: 0.,
@@ -138,7 +148,8 @@ impl Metro {
                 continue;
             }
             let gpu = c.mesh.get_or_insert_with(|| Buffer::new(false));
-            self.bytes -= gpu.count as usize * 20;
+            self.bytes -= gpu.count as usize * 20+c.glass.as_ref().map_or(0,|g|g.count as usize*20);
+            if let Some(g)=&mut c.glass{g.set::<Vertex>(&[],true);}
             c.lod = desired;
             c.walls.clear();
             if desired < 0 {
@@ -173,8 +184,17 @@ impl Metro {
                     }
                 }
             }
-            gpu.set(&mesh.0, true);
-            self.bytes += mesh.0.len() * 20;
+            // Transparent shelter panes have their own late color pass.
+            // They never write opaque depth or cast solid shadow rectangles.
+            let mut opaque=Vec::with_capacity(mesh.0.len());
+            let mut glazing=Vec::new();
+            for tri in mesh.0.chunks_exact(3){
+                if tri[0].c[3]==SHELTER_GLASS {glazing.extend_from_slice(tri);}
+                else{opaque.extend_from_slice(tri);}
+            }
+            gpu.set(&opaque,true);
+            if !glazing.is_empty(){c.glass.get_or_insert_with(||Buffer::new(false)).set(&glazing,true);}
+            self.bytes+=(opaque.len()+glazing.len())*20;
         }
         rebuild_shadow
     }
@@ -248,6 +268,7 @@ impl Metro {
         }
         let p = &self.shader;
         p.bind();
+        bind(14,self.sign_atlas);
         mat(p.loc(c"vp"), vp);
         mat(p.loc(c"light"), light);
         mat(p.loc(c"mirroredVP"), mirror);
@@ -271,5 +292,19 @@ impl Metro {
             tris += self.vehicles[id].count as usize / 3;
         }
         (calls, tris)
+    }
+    pub unsafe fn glazing(&self,vp:Mat4)->(usize,usize){
+        if !self.active{return (0,0)}
+        let f=Frustum::from_matrix(vp);
+        let p=&self.shader;p.bind();vec(p.loc(c"instance"),Vec4::ZERO);
+        glEnable(BLEND);glBlendFunc(0x0302,0x0303);glDepthMask(0);
+        let(mut calls,mut tris)=(0,0);
+        for &i in self.order.iter().rev(){
+            let c=&self.cells[i];
+            if c.lod<1||c.d>430.||f.classify(c.bounds)==Visibility::Outside{continue}
+            if let Some(g)=&c.glass{if g.count>0{g.all();calls+=1;tris+=g.count as usize/3;}}
+        }
+        glDepthMask(1);glDisable(BLEND);
+        (calls,tris)
     }
 }
