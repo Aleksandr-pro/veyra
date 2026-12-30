@@ -1,0 +1,80 @@
+name: Build and publish VEYRA 0.8.0 Meridian Preview
+on:
+  push:
+    branches: [world/meridian-080]
+    paths: [.github/workflows/publish-meridian-080-preview.yml]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_SHA: "3f8e9f31508d6dea57e2f9347269fb4711e7968b"
+      LIBGL_ALWAYS_SOFTWARE: "1"
+    steps:
+      - name: Checkout pinned game source
+        run: |
+          set -euo pipefail
+          git init game
+          git -C game remote add origin https://github.com/Aleksandr-pro/veyra.git
+          git -C game fetch --depth=1 origin "$SOURCE_SHA"
+          git -C game checkout --detach FETCH_HEAD
+          test "$(git -C game rev-parse HEAD)" = "$SOURCE_SHA"
+      - name: Install pinned Rust toolchain
+        working-directory: game
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal --target aarch64-linux-android
+          rustup override set 1.85.1
+      - name: Verify all physics and old-world regressions
+        working-directory: game
+        run: |
+          set -euo pipefail
+          if ! ldconfig -p | grep -F 'libGLESv2.so.2' >/dev/null || ! ldconfig -p | grep -F 'libEGL.so.1' >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y libgles2 libegl1 libgl1-mesa-dri
+          fi
+          cargo test --locked --release -- --test-threads=2 --nocapture
+      - name: Verify city weather and previous world EGL rendering
+        working-directory: game
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --example capture
+          target/release/examples/capture 1040 520 meridian-series
+          target/release/examples/capture 800 400 meridian-sweep
+          target/release/examples/capture 1040 720 winter-reference
+      - name: Build signed Android preview
+        working-directory: game
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?Android SDK missing}"
+          ndk="$sdk/ndk/27.3.13750724"
+          if [[ ! -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" || ! -x "$sdk/build-tools/35.0.0/aapt2" || ! -f "$sdk/platforms/android-35/android.jar" ]]; then
+            set +o pipefail
+            yes | sdkmanager --licenses >/dev/null
+            set -o pipefail
+            sdkmanager --install "ndk;27.3.13750724" "build-tools;35.0.0" "platforms;android-35"
+          fi
+          export ANDROID_NDK_HOME="$ndk"
+          export CARGO_TARGET_DIR="$PWD/target/android-build"
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/veyra-config"
+          VEYRA_SIDE_BY_SIDE=1 VEYRA_COMPRESSED_NATIVE=1 bash tools/android.sh
+          mkdir -p "$RUNNER_TEMP/veyra-release"
+          apk="$RUNNER_TEMP/veyra-release/VEYRA-0.8.0-preview-arm64.apk"
+          cp "$CARGO_TARGET_DIR/android/veyra-preview-arm64.apk" "$apk"
+          "$sdk/build-tools/35.0.0/aapt2" dump badging "$apk" | tee "$RUNNER_TEMP/veyra-badging.txt"
+          grep -F "name='kz.veyra.drive.preview.v080' versionCode='28' versionName='0.8.0'" "$RUNNER_TEMP/veyra-badging.txt"
+          "$sdk/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk"
+          "$sdk/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
+          unzip -tq "$apk"
+          cd "$RUNNER_TEMP/veyra-release"
+          sha256sum VEYRA-0.8.0-preview-arm64.apk | tee SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Publish separately installable preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/veyra-release"
+          sha256sum -c SHA256SUMS
+          gh release create veyra-v0.8.0-preview VEYRA-0.8.0-preview-arm64.apk SHA256SUMS --repo Aleksandr-pro/veyra --target "$SOURCE_SHA" --prerelease --latest=false --title "VEYRA 0.8.0 Preview — Nordvik Meridian" --notes "New Meridian island with 196 city blocks, cable-stayed bridge, linked multi-level roads, tunnel, parking, port and traffic. Dynamic day/night and wet weather. Previous islands preserved. Iterative preview; graphics and performance on physical Android are not yet verified. ARM64 Android 8+, separate preview. All automated tests and real EGL smoke renders pass; handset FPS not yet measured."
