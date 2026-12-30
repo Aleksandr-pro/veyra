@@ -3,6 +3,7 @@
 mod architecture;
 mod warehouse;
 mod containers;
+mod crane;
 mod stream_mesh;
 mod facades;
 #[allow(dead_code)]

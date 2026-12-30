@@ -30,6 +30,7 @@ pub(crate) struct Metro {
     traffic_atlas:u32,
     parked:Vec<street::Parked>,
     dock_lamps:Vec<(Vec3,Vec3)>,
+    crane_lamps:Vec<Vec3>,
     contact:Buffer,
     pub shadow_sun: Vec3,
     pub bytes: usize,
@@ -122,9 +123,10 @@ impl Metro {
         let parked=(0..196).flat_map(|i|street::parking(&address(i))).collect();
         let mut dock_lamps=Vec::new();for i in 0..196{architecture::freight_lamps(&address(i),&mut dock_lamps);}
 
+        let crane_lamps=coast::crane_lamps();
         let car_bytes=vehicles.iter().flatten().map(IndexedBuffer::bytes).sum::<usize>()+contact.count as usize*20;
         Self {
-            vehicles,parked,contact,sign_atlas,canopy_atlas,traffic_atlas,warehouse_relief,dock_lamps,
+            vehicles,parked,contact,sign_atlas,canopy_atlas,traffic_atlas,warehouse_relief,dock_lamps,crane_lamps,
             cells: (0..SECTORS)
                 .map(|_| Cell {
                     mesh: None,
@@ -342,6 +344,24 @@ impl Metro {
             }
         }
         glUniform4fv(p.loc(c"dockLamps[0]"),8,dock.as_ptr().cast());
+        // Distinct small budget for crane-mounted floodlights; warehouses
+        // retain their original light selection. No global nearest-light
+        // displacement and no allocations per frame.
+        let mut cranes=[Vec4::ZERO;4];
+        if weather.x<0.99||weather.y>0.01||weather.z>0.01{
+            let mut scores=[110.*110.;4];let f=Frustum::from_matrix(vp);
+            for &pos in &self.crane_lamps{
+                if !f.sphere(pos,21.){continue}
+                let d=pos.xz().distance_squared(eye.xz());
+                let i=scores.partition_point(|&v|v<d);
+                if i<4{
+                    for j in (i+1..4).rev(){scores[j]=scores[j-1];cranes[j]=cranes[j-1];}
+                    scores[i]=d;cranes[i]=pos.extend(1.-((d.sqrt()-82.)/28.).clamp(0.,1.));
+                }
+            }
+        }
+        glUniform4fv(p.loc(c"craneLamps[0]"),4,cranes.as_ptr().cast());
+
 
         let (mut calls, mut tris) = self.draw(vp, eye, pass, (pass==1).then_some(plane));
         let frustum=Frustum::from_matrix(vp);

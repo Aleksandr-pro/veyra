@@ -12,7 +12,7 @@ flat in highp float facadeSeed;
 uniform vec4 carPaint;
 out vec4 pixel;
 uniform vec4 eye,sun,car,clipPlane,lamps[4],dyn,weather;
-uniform vec4 dockLamps[8];
+uniform vec4 dockLamps[8],craneLamps[4];
 uniform mat4 light,mirroredVP;
 uniform sampler2D grain,mirror,pavement,variation,groundMap,panorama,masonry,foliage,streetSigns,canopyAtlas,warehouseRelief;
 uniform sampler2DArray scans,normalMap,trafficAtlas;
@@ -511,6 +511,54 @@ void main(){
     rough=mix(clamp(.43+.43*bump.b+.24*rust,.40,.91),.29,wet*.68);
     metal=m==182?.18:.36;
     albedo*=1.-wet*.12;
+ }else if(m==185||m==186||m==188||m==189){
+    // Real painted structural steel, galvanised mechanical parts and
+    // grated walkways. Reuse the existing CC0 scans; no added texture
+    // allocations, texture resampling or changes to other materials.
+    vec2 metric=up?uv:vec2(abs(N.x)>.7?xyz.z:xyz.x,xyz.y-6.);
+    float layer=m==186?8.:3.;
+    vec3 scan=texture(scans,vec3(metric/1.5,layer)).rgb;
+    vec3 bump=texture(normalMap,vec3(metric/1.5,layer)).rgb;
+    float value=dot(scan,vec3(.22,.68,.10));
+    float broad=texture(variation,metric*vec2(.14,.28)).r;
+    float runs=texture(variation,metric*vec2(1.1,.12)).b;
+    float rust=smoothstep(.46,.73,value*.58+broad*.45+runs*.16);
+    float fading=.87+.29*broad;
+    albedo=base*fading*(.80+.58*value);
+    if(m==185||m==188)albedo=mix(albedo,vec3(.37,.20,.095),rust*.31);
+    if(m==186)albedo=mix(albedo,scan*.88,.22);
+    albedo*=1.-smoothstep(.62,.85,runs)*.20;
+    vec2 micro=(bump.xy*2.-1.)*(m==186?.12:.25);
+    vec3 u=up?vec3(1.,0.,0.):normalize(vec3(-N.z,0.,N.x)+vec3(.00001));
+    vec3 v=normalize(cross(N,u));N=normalize(N+u*micro.x+v*micro.y);
+    metal=m==186?.55:.19;
+    rough=mix(clamp(.44+.34*bump.b+rust*.15,.36,.94),.29,wet*.56);
+    if(m==188){
+        float stripe=fract((metric.x+metric.y)*1.85);
+        float aa=clamp(fp*1.85,.015,.32);
+        float black=smoothstep(.04-aa,.04+aa,stripe)*(1.-smoothstep(.49-aa,.49+aa,stripe));
+        albedo=mix(albedo,vec3(.10,.12,.13)*(.70+.3*value),black*(1.-smoothstep(.15,.38,fp)));
+        rough=.61;metal=.08;
+    }
+    if(m==189){
+        vec2 g=abs(fract(metric*vec2(12.,3.8))-.5);
+        float hole=(1.-smoothstep(.22,.36,g.x))*(1.-smoothstep(.32,.44,g.y))*(1.-smoothstep(.014,.09,fp));
+        albedo*=1.-.68*hole;rough=.73;ao=.90;
+    }
+    albedo*=1.-.13*wet;
+ }else if(m==187){
+    // Recessed cabin glass has a tinted interior and a sky reflection
+    // response that changes with the view angle and rain.
+    float facing=clamp(abs(dot(N,V)),0.,1.);
+    float fres=pow(1.-facing,4.);
+    vec3 R=reflect(-V,N);
+    vec3 reflected=env(R,day,gold,over);
+    reflected=mix(reflected,vec3(.11,.15,.18)*(.34+.66*day),smoothstep(.02,.65,-R.y));
+    float dirt=texture(variation,wall*vec2(.66,.23)).r;
+    albedo=base*(.19+.16*dirt);
+    emission=mix(vec3(.07,.18,.20)*(.25+.75*day),reflected,.46+.46*fres)*vec3(.78,.94,1.)*(.57+.43*day);
+    emission+=vec3(.24,.17,.085)*dusk*.23*(1.-fres);
+    rough=mix(.26,.13,wet*.62);metal=.12;
  }else if(m==184){
     // Contour-matched weathered paint, not lit text or a decal billboard.
     albedo=base*(.83+.19*texture(variation,wall*3.2).r);
@@ -836,6 +884,19 @@ void main(){
         float fall=(1.-smoothstep(8.,16.,r))*min(1.,10./(r2+1.5));
         float facing=max(0.,dot(N,q)/r);
         c+=vec3(1.,.82,.57)*albedo*(dockLamps[i].w*dusk*fall*cone*facing*4.8*(1.-smoothstep(105.,130.,dist)));
+    }
+ }
+ // Floodlights share actual model fixture coordinates. Limit light
+ // to crane materials and adjacent concrete quay; old world and buildings
+ // never evaluate the new loop.
+ if((m>=185&&m<=189||m==112)&&dusk>.02&&dist<132.){
+    for(int i=0;i<4;i++){
+        if(craneLamps[i].w<=0.)continue;
+        vec3 q=craneLamps[i].xyz-xyz;
+        float r2=dot(q,q),r=sqrt(max(.001,r2));
+        float cone=smoothstep(.22,.71,q.y/r);
+        float fall=(1.-smoothstep(12.,23.,r))*min(1.,35./(r2+2.));
+        c+=vec3(1.,.87,.66)*albedo*(craneLamps[i].w*dusk*fall*cone*max(0.,dot(N,q)/r)*3.9);
     }
  }
  if(film>.002&&dyn.w<.5){

@@ -56,6 +56,20 @@ pub(super) fn solids(w: &mut World) {
     }
 }
 
+pub(super) fn crane_lamps()->Vec<Vec3>{
+    let mut lights=Vec::new();
+    for i in -7..=6{for j in -7..=6{
+        spans(i,j,|q|{
+            let port=(q.n == -X && q.idx<=0)||(q.n == -Z && q.idx<=-4);
+            if port&&q.idx%2==0{
+                let t=(q.b-q.a).normalize();
+                lights.extend(crane::floodlights(q.a.lerp(q.b,0.48)+q.n*32.,t,q.n));
+            }
+        });
+    }}
+    lights
+}
+
 fn fascia(m: &mut Mesh, a: Vec3, b: Vec3, lod: u8) {
     m.quad(a - Y * 8., b - Y * 8., b, a, tint(STONE, 0.58));
     if lod > 0 {
@@ -274,68 +288,8 @@ fn lighthouse(m: &mut Mesh, p: Vec3, lod: u8) {
 
 // Ship-to-shore gantry with a cantilever and twin cable stays.
 fn terminal(m: &mut Mesh, o: Vec3, n: Vec3, t: Vec3, lod: u8, index: i32) {
-    let anchor = o + n * 32.;
-    let roof = anchor + Y * 31.;
-    let peak = roof + Y * 20. + n * 9.;
     if index % 2 == 0 {
-        for side in [-1., 1.] {
-            let offset = t * side * 7.;
-            for sign in [-1., 1.] {
-                let base = anchor + offset + n * sign * 12.;
-                let foot = roof + offset + n * sign * 8.;
-                let axis = foot - base;
-                m.obb(
-                    (foot + base) * 0.5,
-                    axis,
-                    t * 2.1,
-                    axis.cross(t).normalize() * 2.,
-                    RED,
-                );
-                if lod > 0 {
-                    m.obb(base + Y * 1.2, t * 8., Y * 2.4, n * 3.6, IRON);
-                }
-            }
-            let apex = peak + offset;
-            m.block(apex - Y * 10., vec3(1.4, 20., 1.4), RED);
-            if lod > 0 {
-                let stay = |x| roof + offset + n * x;
-                for d in [-19., 38., 63.] {
-                    m.beam(stay(d), apex, 0.19, 0.25, IRON);
-                }
-                m.beam(stay(-24.), stay(66.), 0.92, 2., RED);
-                m.beam(stay(-7.), apex, 0.95, 2.03, RED);
-                m.block(apex, vec3(0.58, 0.77, 0.58), FLASH);
-                m.beam(
-                    anchor + offset - n * 11. + Y * 9.,
-                    anchor + offset + n * 11. + Y * 9.,
-                    1.3,
-                    1.03,
-                    RED,
-                );
-            }
-        }
-        m.obb(roof + n * 21., t * 14., Y * 1.84, n * 90., RED);
-        m.obb(peak, t * 15.4, Y * 1.4, n * 1.4, RED);
-        m.obb(roof - n * 17. + Y * 4., t * 10., Y * 6.34, n * 12., WHITE);
-        if lod > 0 {
-            let trolley = roof + n * 38.;
-            m.obb(trolley - Y * 2., t * 14., Y * 2.3, n * 5., IRON);
-            m.obb(
-                trolley - Y * 4.44 + t * 5.,
-                t * 2.94,
-                Y * 2.68,
-                n * 4.,
-                (129 << 24) | 0x387784,
-            );
-            for sign in [-1., 1.] {
-                m.block(
-                    trolley + t * sign * 4. - Y * 9.,
-                    vec3(0.12, 12., 0.12),
-                    IRON,
-                );
-            }
-            m.obb(trolley - Y * 15., t * 12., Y * 0.91, n * 2.7, 0xf7bc20);
-        }
+        crane::build(m,o+n*32.,t,n,lod,index);
     }
     let colors = [0x92382d, 0x1b6378, 0x986135, 0x4f7a6c, 0xd1c8ba, 0x384756];
     for side in [-1., 1.] {

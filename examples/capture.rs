@@ -714,8 +714,8 @@ fn main() {
         if mode.starts_with("meridian-") {
             game.key(14,true);
             let preset=match mode{
-                "meridian-morning"=>1,"meridian-sunset"|"meridian-park-sunset"=>3,"meridian-night"|"meridian-street-night"|"meridian-park-night"|"meridian-car-night"|"meridian-architecture-night"|"meridian-residential-night"|"meridian-warehouse-night"|"meridian-container-night"=>4,
-                "meridian-rain"|"meridian-street-rain"|"meridian-park-rain"|"meridian-car-rain"|"meridian-architecture-rain"|"meridian-warehouse-rain"|"meridian-container-rain"=>5,"meridian-cloud"=>6,_=>2,
+                "meridian-morning"=>1,"meridian-sunset"|"meridian-park-sunset"|"meridian-crane-sunset"=>3,"meridian-night"|"meridian-street-night"|"meridian-park-night"|"meridian-car-night"|"meridian-architecture-night"|"meridian-residential-night"|"meridian-warehouse-night"|"meridian-container-night"|"meridian-crane-night"=>4,
+                "meridian-rain"|"meridian-street-rain"|"meridian-park-rain"|"meridian-car-rain"|"meridian-architecture-rain"|"meridian-warehouse-rain"|"meridian-container-rain"|"meridian-crane-rain"=>5,"meridian-cloud"=>6,_=>2,
             };
             game.climate.preset(preset);
             game.world.city_wet=game.climate.film;
@@ -747,6 +747,8 @@ fn main() {
                     let (p,y)=meridian::warehouse_preview(i,mode=="meridian-warehouse-close");(p.x,p.y,y)
                 },
                 "meridian-port"=>(-903.,-2355.,0.),
+                "meridian-crane"|"meridian-crane-night"|"meridian-crane-rain"|"meridian-crane-sunset"=>(-905.,-2315.,-2.59),
+                "meridian-crane-detail"|"meridian-crane-base"=>(-909.,-2263.,-2.04),
                 "meridian-container"|"meridian-container-night"|"meridian-container-rain"=>(-910.,-2344.,-1.80),
                 "meridian-container-end"=>(-909.,-2331.,-2.10),
                 _=>(meridian::PIN.x,meridian::PIN.y,0.)
@@ -754,7 +756,15 @@ fn main() {
             game.car=physics::Car::on_surface(&game.world,glam::vec2(x,z),yaw);
             if mode=="meridian-ramp"{game.car.ride.initialize([14.;4]);}
             for _ in 0..170{game.advance(physics::DT);}
-            if mode.starts_with("meridian-container") || mode=="meridian-warehouse-close" || mode=="meridian-shelter-close" || mode=="meridian-park" || mode.starts_with("meridian-park-") || mode.starts_with("meridian-car-") || (mode=="meridian-facade-close" || mode=="meridian-residential-balcony"){for _ in 0..3{game.key(6,true);game.key(6,false);}}
+            if (mode=="meridian-crane-detail"||mode=="meridian-crane-base") || mode.starts_with("meridian-container") || mode=="meridian-warehouse-close" || mode=="meridian-shelter-close" || mode=="meridian-park" || mode.starts_with("meridian-park-") || mode.starts_with("meridian-car-") || (mode=="meridian-facade-close" || mode=="meridian-residential-balcony"){for _ in 0..3{game.key(6,true);game.key(6,false);}}
+            if mode.starts_with("meridian-crane")&&mode!="meridian-crane-base"{
+                // Use the actual game's look gesture to frame the tall crane.
+                // No camera modifications or post-render compositing.
+                game.frame(&mut renderer,w as u32,h as u32,0.);
+                let x=w as f32*0.49;let y=h as f32*0.18;
+                game.touch(31,x,y,true);
+                game.touch_move(31,x,y+h as f32*0.40);
+            }
             if mode=="meridian-series" {
                 // A single fixed camera, pose, traffic phase and clock. Only
                 // the same climate selector used by the pause menu changes.

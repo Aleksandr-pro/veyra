@@ -33,3 +33,6 @@ Original 1K diffuse, AO, normal GL, roughness and displacement maps. The mobile 
 
 ## Port containers (0.8.8)
 Original native folded-sheet intermodal container models, fictional operator names, original stencil and serial artwork. Reuses the existing [Rusty Metal](https://polyhaven.com/a/rusty_metal) photo scan by Rob Tuytel / Poly Haven (CC0, 1.5 m repeat) for paint wear, roughness and micro-normal variation; there are no external model downloads or additional texture arrays.
+
+## Port cranes (0.8.9)
+Original native ship-to-shore crane geometry and industrial signage, inspired by generic STS structural forms; no manufacturer geometry, commercial logos or third-party models are shipped. Reuses existing [Rusty Metal](https://polyhaven.com/a/rusty_metal) (Rob Tuytel / Poly Haven, CC0) and existing workshop brushed steel photo material; see [workshop attribution](../workshop/ATTRIBUTION.md). No additional texture layers.
