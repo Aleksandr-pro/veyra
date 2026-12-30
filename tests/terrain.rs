@@ -5,8 +5,8 @@ fn measured_geometry_matches_contact_and_is_bounded(){
     let mut w=World::new();let map=scenery::build(&mut w);
     let mut total=0;let(mut min,mut max)=(0f32,0f32);
     for v in map.blocks.iter().flat_map(|m|m.0.iter()).filter(|v|v.c[3]==40){
-        let p=Vec3::from(v.p);let pos=p.xz();let h=w.terrain(pos);
-        assert!((p.y-h-0.018).abs()<0.0015,"terrain mismatch {pos} mesh {} physics {}",p.y,h);
+        let p=Vec3::from(v.p);let pos=p.xz();let h=w.dirt_mesh_height(pos);
+        assert!((p.y-h).abs()<0.0015,"terrain mismatch {pos} mesh {} physics {}",p.y,h);
         assert!(v.n[1]>0,"ground normal {:?}",v.n);
         let delta=w.road_relief(pos).height;
         min=min.min(delta);max=max.max(delta);
@@ -86,4 +86,44 @@ fn earth_lod_pairs_cover_same_tiles_with_fewer_vertices(){
     }
     eprintln!("earthen LOD triangles high {} low {}",high/3,low/3);
     assert!(high>100000&&low>0&&low<high/4);
+}
+#[test]
+fn canonical_road_skin_does_not_duplicate_or_mix_materials(){
+    use std::collections::HashSet;
+    let mut w=World::new();let map=scenery::build(&mut w);
+    let mut all=[HashSet::new(),HashSet::new()];
+    let mut num=[0usize;2];
+    for (tile,block) in map.tiles.iter().zip(&map.blocks){
+        if tile.lod==0 {continue;}
+        let index=(tile.lod-1)as usize;
+        for tri in block.0.chunks_exact(3){
+            assert!(tri.iter().all(|v|v.c[3]==40&&v.n[3]>=0),"road material IDs or unsigned distance vary incorrectly in a triangle");
+            let mut key=tri.iter().map(|v|((v.p[0]*4.).round()as i32,(v.p[2]*4.).round()as i32)).collect::<Vec<_>>();
+            key.sort_unstable();
+            assert_ne!(key[0],key[1]);assert_ne!(key[1],key[2]);
+            assert!(all[index].insert([key[0],key[1],key[2]]),"duplicate road triangle {key:?}");
+            num[index]+=1;
+        }
+    }
+    eprintln!("canonical road triangles high/low {num:?}");
+    assert!(num[0]>100000&&num[1]>0);
+}
+#[test]
+fn quarry_fine_ground_and_material_selector_agree(){
+    use std::collections::HashSet;
+    let mut w=World::new();let map=scenery::build(&mut w);
+    let mut high=HashSet::new();
+    for (tile,block) in map.tiles.iter().zip(&map.blocks){
+        if tile.lod!=0{continue;}
+        for tri in block.0.chunks_exact(3){
+            if ![90,91,2].contains(&tri[0].c[3]){continue}
+            assert!(tri.iter().all(|v|v.c[3]==tri[0].c[3]),"mixed material ID on terrain at {:?}",tri[0].p);
+            let pos=(Vec3::from(tri[0].p)+Vec3::from(tri[1].p)+Vec3::from(tri[2].p))/3.;
+            assert!((w.ground(pos.xz())-pos.y).abs()<0.003,"ground geometry mismatch {pos}");
+            if pos.x>1254.&&pos.x<1644.&&pos.z>36.&&pos.z<384.{
+                high.insert(((pos.x*2.).round()as i32,(pos.z*2.).round()as i32));
+            }
+        }
+    }
+    assert!(high.len()>50000,"fine quarry cells {}",high.len());
 }

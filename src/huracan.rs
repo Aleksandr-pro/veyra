@@ -37,14 +37,34 @@ fn decode(compressed: &[u8]) -> Option<Mesh> {
             unique.push(Vertex { p: [pos(0), pos(2), pos(4)], n, c: [s[9], s[10], s[11], s[12]] });
         }
     }
-    let mut triangles = Vec::with_capacity(indices);
-    for s in data[offset..].chunks_exact(stride) {
-        let i = if stride == 4 {
-            u32::from_le_bytes(s.try_into().ok()?) as usize
-        } else {
-            u16::from_le_bytes(s.try_into().ok()?) as usize
-        };
-        triangles.push(*unique.get(i)?);
+    // The imported quantized mesh contains some exactly coincident
+    // faces (not just shared edges) and zero-area triangles. Keep one
+    // geometrical face independent of winding. This removes real Z-fighting
+    // without remeshing, changing the source silhouettes, or moving parts.
+    let mut triangles:Vec<Vertex> = Vec::with_capacity(indices);
+    let mut faces=std::collections::HashMap::<[[i32;3];3],usize>::new();
+    let priority=|m:u8|if m==7||m==8{3}else if m==5||m==14{2}else{1};
+    for s in data[offset..].chunks_exact(3*stride) {
+        let mut vertices=[unique[0];3];let mut key=[[0i32;3];3];
+        for (j,v) in s.chunks_exact(stride).enumerate(){
+            let i=if stride==4{u32::from_le_bytes(v.try_into().ok()?) as usize}else{u16::from_le_bytes(v.try_into().ok()?) as usize};
+            vertices[j]=*unique.get(i)?;
+            key[j]=vertices[j].p.map(|x|(x*1000.).round()as i32);
+        }
+        let a=std::array::from_fn::<i64,3,_>(|j|(key[1][j]-key[0][j])as i64);
+        let b=std::array::from_fn::<i64,3,_>(|j|(key[2][j]-key[0][j])as i64);
+        if a[1]*b[2]==a[2]*b[1]&&a[2]*b[0]==a[0]*b[2]&&a[0]*b[1]==a[1]*b[0]{continue;}
+        key.sort_unstable();
+        if let Some(&offset)=faces.get(&key){
+            // Two coincident trim/lighting faces in the original cabin:
+            // retain its intended emissive material instead of fighting it.
+            if priority(vertices[0].c[3])>priority(triangles[offset].c[3]){
+                triangles[offset..offset+3].copy_from_slice(&vertices);
+            }
+        }else{
+            faces.insert(key,triangles.len());
+            triangles.extend(vertices);
+        }
     }
     Some(Mesh(triangles))
 }
@@ -103,10 +123,25 @@ pub fn steering_transform(steer: f32) -> glam::Mat4 {
 mod tests {
     use super::*;
     #[test]
+    fn imported_faces_are_unique_and_nonzero_area(){
+        for data in [BODY,WHEEL,CALIPER,COCKPIT,STEERING]{
+            let mesh=decode(data).unwrap();
+            let mut seen=std::collections::HashSet::new();
+            for t in mesh.0.chunks_exact(3){
+                let mut key=t.iter().map(|v|v.p.map(|p|(p*1000.).round()as i32)).collect::<Vec<_>>();
+                key.sort_unstable();
+                assert!(seen.insert([key[0],key[1],key[2]]));
+                let a=glam::Vec3::from(t[1].p)-glam::Vec3::from(t[0].p);
+                let b=glam::Vec3::from(t[2].p)-glam::Vec3::from(t[0].p);
+                assert!(a.cross(b).length_squared()>0.);
+            }
+        }
+    }
+    #[test]
     fn authentic_cockpit_and_steering_geometry() {
         let cabin = cockpit();
         let steering = steering_wheel();
-        assert_eq!(cabin.0.len(), 72079 * 3);
+        assert_eq!(cabin.0.len(), 71836 * 3);
         assert_eq!(steering.0.len(), 808 * 3);
         for v in cabin.0.iter().chain(&steering.0) {
             assert!(v.p.iter().all(|x| x.is_finite()));
@@ -132,8 +167,8 @@ mod tests {
         let body = body();
         let wheel = wheel();
         let caliper = caliper();
-        assert_eq!(body.0.len(), 51487 * 3);
-        assert_eq!(wheel.0.len(), 8598 * 3);
+        assert_eq!(body.0.len(), 50963 * 3);
+        assert_eq!(wheel.0.len(), 8560 * 3);
         assert_eq!(caliper.0.len(), 1000 * 3);
         for v in body.0.iter().chain(&wheel.0).chain(&caliper.0) {
             assert!(v.p.iter().all(|x| x.is_finite()));

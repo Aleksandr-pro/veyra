@@ -16,20 +16,22 @@ fn deck(p:Vec3)->Vec3 { lift(p.xz(),road_y(p.xz())) }
 // landform, there is a genuine channel and supported bridge underneath.
 pub(super) fn bridge_segment(m:&mut Mesh,w:&mut World,p:Vec3,q:Vec3,a:Vec3,c:Vec3,i:usize) {
     let pt=|p:Vec3,a:Vec3,s:f32|deck(p+a*s);
+    let cement=if p.x>850.{92<<24}else{CEMENT};
+    let steel=if p.x>850.{(93<<24)|0x788b94}else{STEEL};
     let l=pt(p,a,-7.65); let r=pt(p,a,7.65);
     let ll=pt(q,c,-7.65); let rr=pt(q,c,7.65);
-    m.quad(l-Y*0.95,ll-Y*0.95,rr-Y*0.95,r-Y*0.95,CEMENT|0x9fa7a4);
+    m.quad(l-Y*0.95,ll-Y*0.95,rr-Y*0.95,r-Y*0.95,cement|0x9fa7a4);
     for s in [-1.,1.] {
         let u=pt(p,a,s*6.78);let v=pt(q,c,s*6.78);
         let e=pt(p,a,s*7.65);let f=pt(q,c,s*7.65);
-        m.quad(u+Y*0.08,v+Y*0.08,f+Y*0.08,e+Y*0.08,CEMENT|0xb8c0bc);
-        m.quad(e+Y*0.08,f+Y*0.08,f-Y*0.95,e-Y*0.95,CEMENT|0x8c9696);
+        m.quad(u+Y*0.08,v+Y*0.08,f+Y*0.08,e+Y*0.08,cement|0xb8c0bc);
+        m.quad(e+Y*0.08,f+Y*0.08,f-Y*0.95,e-Y*0.95,cement|0x8c9696);
         let rail=pt(p,a,s*7.07);let end=pt(q,c,s*7.07);
-        m.beam(rail+Y*0.22,end+Y*0.22,0.37,0.44,CEMENT|0xafb8b8);
+        m.beam(rail+Y*0.22,end+Y*0.22,0.37,0.44,cement|0xafb8b8);
         for h in [0.55,1.08] {
-            m.beam(rail+Y*h,end+Y*h,0.13,0.11,STEEL);
+            m.beam(rail+Y*h,end+Y*h,0.13,0.11,steel);
         }
-        m.block(rail+Y*0.65,vec3(0.12,1.3,0.12),STEEL);
+        m.block(rail+Y*0.65,vec3(0.12,1.3,0.12),steel);
         w.barrier(rail.xz(),end.xz(),0.22,Material::Rail);
         w.reserve(rail.xz(),0.22);
         // White lane edges, not the golden lines used on Costa Luce.

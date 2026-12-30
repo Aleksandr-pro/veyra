@@ -1,10 +1,20 @@
 # VEYRA · Costa Luce
 
-**Игровая альфа 0.6.0 Preview · Тайга** · Android ARM64, OpenGL ES 3.0
+**Игровая альфа 0.6.1 Preview · Тайга Detail** · Android ARM64, OpenGL ES 3.0
 
-[Скачать 0.6.0 Preview](https://raw.githubusercontent.com/Aleksandr-pro/veyra/world/taiga-island/releases/0.6.0/VEYRA-0.6.0-preview-arm64.apk) · [Стабильная 0.5.2](https://raw.githubusercontent.com/Aleksandr-pro/veyra/main/releases/0.5.2/VEYRA-0.5.2-preview-arm64.apk) · [Контрольные суммы](releases/0.6.0/SHA256SUMS) · [Методика проверки](docs/TAIGA-ISLAND.md)
+[Скачать 0.6.1 Preview](https://raw.githubusercontent.com/Aleksandr-pro/veyra/world/taiga-detail/releases/0.6.1/VEYRA-0.6.1-preview-arm64.apk) · [Предыдущая 0.6.0](https://raw.githubusercontent.com/Aleksandr-pro/veyra/world/taiga-island/releases/0.6.0/VEYRA-0.6.0-preview-arm64.apk) · [Стабильная 0.5.2](https://raw.githubusercontent.com/Aleksandr-pro/veyra/main/releases/0.5.2/VEYRA-0.5.2-preview-arm64.apk) · [Контрольные суммы](releases/0.6.1/SHA256SUMS) · [Методика проверки](docs/TAIGA-DETAIL.md)
 
-**Отдельная версия для тестирования:** этот выпуск только в ветке `world/taiga-island`; стабильная 0.5.2, её APK и ветка экспериментального автопарка не изменены.
+**Отдельная версия для тестирования:** выпуск в ветке `world/taiga-detail`; предыдущая 0.6.0, стабильная 0.5.2 и ветка экспериментального автопарка не изменены.
+
+### 0.6.1 Preview · Доработка моста и материалов
+
+- Перестроен новый арочный мост: сварные коробчатые арки и затяжки, опорные части, 46 подвесов, ригели, связи, опоры, узлы и швы. Полотно и проезд сохраняют прежнюю геометрию.
+- Единая топологическая поверхность всех грунтовых дорог с согласованными стыками LOD. Убраны пересекающиеся дорожные полосы и интерполяция идентификаторов материалов. Карьер с более мелкой физической сеткой 1,5 м.
+- Трипланарные фототекстуры земли и скалы, улучшенные слои мха, хвои и материала гравия; бетон моста с пятнами и швами, текстурированная окрашенная сталь. Точная очистка совпадающих и вырожденных треугольников исходной модели Huracán.
+
+![Новая конструкция моста](docs/detail-bridge.jpg)
+
+[Лесная дорога](docs/detail-forest.jpg) · [Карьер](docs/detail-quarry.jpg) · [Техническая проверка](docs/TAIGA-DETAIL.md).
 
 ### 0.6.0 Preview · Тайга
 
@@ -22,7 +32,7 @@
 
 [Стеллажи и коробки](docs/workshop-storage.jpg) · [Верстак](docs/workshop-bench.jpg) · [Четыре рабочих зоны](docs/workshop-overview.jpg) · [Прозрачное остекление](docs/garage-glass-inside.jpg) · [Карта](docs/my-garage-map.jpg)
 
-Для Android 8.0 и новее, ARM64 и OpenGL ES 3.0 скачай APK и открой его в «Загрузках». **VEYRA 0.6.0 Preview** — отдельный пакет, устанавливаемый рядом со старой версией. Обычный APK обновляется при совпадении подписи. Игра нативная, без браузера.
+Для Android 8.0 и новее, ARM64 и OpenGL ES 3.0 скачай APK и открой его в «Загрузках». **VEYRA 0.6.1 Preview** — отдельный пакет, устанавливаемый рядом со старой версией. Обычный APK обновляется при совпадении подписи. Игра нативная, без браузера.
 
 ### 0.5.2 · Workshop Detail
 

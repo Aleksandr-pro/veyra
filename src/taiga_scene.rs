@@ -2,59 +2,204 @@
 // bridge barriers, cleared tracks and quarry berms. All geometry original.
 use super::*;
 use crate::taiga as t;
-const CEMENT:u32=(24<<24)|0x9ca7a8;
+const CEMENT:u32=(92<<24)|0x9ca7a8;
 const STEEL:u32=(48<<24)|0x51616a;
 const RUST:u32=(48<<24)|0x775d49;
 const WARNING:u32=0xd39b43;
+// Original welded-box tied arch. The existing road strip/deck and collision
+// rails are supplied by russian::bridge_segment; do not duplicate these.
+// The arch thrust is closed by the longitudinal tension ties, not the
+// approach piers. All tall structure is beyond the existing edge barrier.
 fn bridge(b:&mut Builder,w:&mut World){
- // Elegant steel tied arch; each arch and hanger is outside the road envelope.
- // Segment batches keep individual member visibility bounded on mobile.
- for x in [861.,902.,1008.,1047.]{
-  let y=road_y(vec2(x,175.));
-  let m=b.here(vec3(x,y,175.),false);
-  for z in [-5.15,5.15]{let p=vec3(x,-6.5,175.+z);
-   m.pipe(p,p+Y*(y+5.6),1.42,1.0,CEMENT,10);
+ const START:f32=855.; const END:f32=1055.;
+ const SPRING_W:f32=871.; const SPRING_E:f32=1039.;
+ const SPAN:f32=SPRING_E-SPRING_W; const Z0:f32=175.;
+ const EDGE:f32=7.87; // steel projects beyond the concrete fascia
+ const PAINT:u32=(93<<24)|0x6f959f;
+ const JOINT:u32=(93<<24)|0x55717b;
+ const TIE:u32=(93<<24)|0x5a747e;
+ const CABLE:u32=(93<<24)|0xa5b1b5;
+ const BEARING:u32=(93<<24)|0x41494c;
+ const GALV:u32=(93<<24)|0x9aa5a6;
+ const N:usize=56;
+ let deck=|x:f32|road_y(vec2(x,Z0));
+ let axis=|x:f32,s:f32|vec3(x,deck(x)-1.22,Z0+s*EDGE);
+ let arch=|x:f32,s:f32| {
+  let f=((x-SPRING_W)/SPAN).clamp(0.,1.);
+  axis(x,s)+Y*(0.22+4.*f*(1.-f)*33.0)
+ };
+ // Full-depth, octagonal welded box cross-sections. Identical ring at
+ // segment boundaries avoids cap overlap, sharp elbows or cracked seams.
+ let section=|p:Vec3,tangent:Vec3,width:f32,height:f32| {
+  let n=vec3(-tangent.y,tangent.x,0.).normalize();
+  let h=height*0.5;let q=width*0.5; let c=0.095;
+  [(h-c,-q),(h,-q+c),(h,q-c),(h-c,q),(-h+c,q),(-h,q-c),(-h,-q+c),(-h+c,-q)]
+   .map(|(yy,zz)|p+n*yy+Z*zz)
+ };
+ let sweep=|m:&mut Mesh,p:[Vec3;8],q:[Vec3;8],col:u32|{
+  for i in 0..8{let j=(i+1)%8;
+   m.quad(p[i],p[j],q[j],q[i],col);
   }
-  m.block(vec3(x,y-1.6,175.),vec3(3.7,1.6,15.1),CEMENT);
- }
- let a=867.;let d=177.;
- let arch=|x:f32,s:f32|{let f=((x-a)/d).clamp(0.,1.);vec3(x,road_y(vec2(x,175.))+0.8+4.*f*(1.-f)*29.,175.+s*8.4)};
- for s in [-1.,1.]{
-  for j in 0..44{
-   let x=a+d*j as f32/44.;let n=a+d*(j+1) as f32/44.;
-   let p=arch(x,s);let q=arch(n,s);
-   let m=b.here(p,false);m.pipe(p,q,0.63,0.63,0x657f85,8);
-   if j%3==0{
-    let foot=vec3(x,road_y(vec2(x,175.))-0.33,175.+s*7.6);
-    m.pipe(foot,p,0.078,0.078,0xb9c8cd,5);
-    m.block(foot,vec3(0.4,0.75,0.45),STEEL);
-   }
-   if j%6==3&&s<0.{
-    // Cross bracing high above vehicles, actual spans never enter roadway.
-    let r=arch(x,1.);
-    m.pipe(p,r,0.27,0.27,0x849aa1,6);
-    let n=arch(x+d*3./44.,1.);
-    m.pipe(p,n,0.09,0.09,0x849aa1,5);
-   }
+ };
+ let tangent=|x:f32,s:f32,curve:bool| {
+  if curve{(arch(x+0.05,s)-arch(x-0.05,s)).normalize()}
+  else{(axis(x+0.05,s)-axis(x-0.05,s)).normalize()}
+ };
+ // Concrete river piers at true main-span bearings, no false midspan
+ // columns in the navigable channel. Caps transfer load to both bearings;
+ // tapered shafts, plinth, waterline stain and a steel bearing stack.
+ for x in [SPRING_W,SPRING_E]{
+  let y=deck(x);let cap=y-3.12;
+  let m=b.here(vec3(x,y,Z0),false);
+  m.block(vec3(x,cap-0.38,Z0),vec3(4.4,1.55,17.25),CEMENT);
+  for z in [-5.2,5.2]{
+   let p=vec3(x,0.,Z0+z);
+   m.pipe(p-Y*6.8,p+Y*(cap-0.9),1.60,1.15,CEMENT,12);
+   m.pipe(p-Y*1.0,p+Y*0.34,1.39,1.36,(92<<24)|0x717e7c,12);
+   m.block(p-Y*5.85,vec3(4.20,1.15,4.2),CEMENT);
+  }
+  for s in [-1.,1.] {
+   let p=axis(x,s);
+   m.block(vec3(x,cap+0.53,p.z),vec3(2.25,0.30,2.0),CEMENT);
+   m.block(vec3(x,cap+0.83,p.z),vec3(1.73,0.28,1.46),BEARING);
+   m.pipe(vec3(x,cap+0.96,p.z),vec3(x,cap+1.26,p.z),0.60,0.60,GALV,16);
+   m.block(vec3(x,cap+1.34,p.z),vec3(1.67,0.22,1.23),BEARING);
+   // Wide arch spring box transfers compression and tension through
+   // the end diaphragm without protruding into the traffic corridor.
+   m.block(p+Y*0.12,vec3(2.6,1.55,1.32),JOINT);
+   for k in [-1.,1.] {m.block(p+X*k*0.86+Y*0.12,vec3(0.16,1.68,1.40),PAINT);}
   }
  }
- for x in (872..1044).step_by(21){
+ // Continuous side steel ties below the deck. Cross-beams connect both
+ // ties to the supported deck; approaches use shorter girder spans.
+ for s in [-1.,1.] {
+  let tie_ring=|x:f32|section(axis(x,s),tangent(x,s,false),0.76,1.30);
+  for j in 0..100 {
+   let x=START+(END-START)*j as f32/100.;
+   let q=START+(END-START)*(j+1)as f32/100.;
+   let m=b.here(axis((x+q)*0.5,s),false);
+   sweep(m,tie_ring(x),tie_ring(q),TIE);
+  }
+  let rib_ring=|x:f32|{
+   let f=(x-SPRING_W)/SPAN;
+   let depth=1.33+0.30*(2.*f-1.).abs();
+   section(arch(x,s),tangent(x,s,true),1.04,depth)
+  };
+  for j in 0..N{
+   let x=SPRING_W+SPAN*j as f32/N as f32;
+   let q=SPRING_W+SPAN*(j+1)as f32/N as f32;
+   let m=b.here(arch((x+q)*0.5,s),false);
+   sweep(m,rib_ring(x),rib_ring(q),PAINT);
+   if j%4==0&&j>0 {
+    let p=arch(x,s);let n=tangent(x,s,true);
+    // Raised transverse welded-section collar, kept at panel stations.
+    let d=1.52+0.30*(2.*(x-SPRING_W)/SPAN-1.).abs();
+    sweep(m,section(p-n*0.07,n,1.10,d),section(p+n*0.07,n,1.10,d),JOINT);
+   }
+  }
+  // Vertical steel tension hangers at 7 m floor-beam stations.
+  for j in 1..24 {
+   let x=SPRING_W+7.*j as f32;let foot=axis(x,s)+Y*0.52;let top=arch(x,s)-Y*0.51;
+   let m=b.here((foot+top)*0.5,false);
+   m.pipe(foot,top,0.079,0.079,CABLE,8);
+   for (p,dir) in [(foot,1.),(top,-1.)]{
+    m.pipe(p,p+Y*dir*0.68,0.15,0.105,GALV,8);
+    // Clevis ears + transverse pin, fixed to structural end diaphragm.
+    for z in [-0.135,0.135]{
+     m.block(p+Z*z+Y*dir*0.16,vec3(0.40,0.52,0.09),JOINT);
+    }
+    m.pipe(p-Z*0.25+Y*dir*0.17,p+Z*0.25+Y*dir*0.17,0.095,0.095,GALV,8);
+   }
+   let m=b.here(foot,true);
+   for dx in [-0.27,0.27]{for dz in [-0.23,0.23] {
+    m.pipe(foot+vec3(dx,-0.01,dz),foot+vec3(dx,0.075,dz),0.055,0.055,GALV,6);
+   }}
+  }
+ }
+ for j in 0..25 {
+  let x=SPRING_W+7.*j as f32;
+  let y=deck(x)-1.55;let p=vec3(x,y,Z0);
+  let m=b.here(p,false);
+  // Welded transverse I-beam: separate flanges and web without coplanar
+  // surfaces; each extends into the tie rather than ending unsupported.
+  m.block(p+Y*0.42,vec3(0.52,0.16,15.74),TIE);
+  m.block(p,vec3(0.19,0.69,15.74),JOINT);
+  m.block(p-Y*0.42,vec3(0.62,0.16,15.74),PAINT);
   for s in [-1.,1.]{
-   let p=vec3(x as f32,road_y(vec2(x as f32,175.)),175.+s*7.2);
-   let head=p+Y*7.-Z*s*1.5;
-   let m=b.here(p,false);
-   m.pipe(p,p+Y*6.45,0.105,0.055,0x414a50,7);
-   m.pipe(p+Y*6.45,head,0.064,0.048,0x414a50,6);
-   m.block(head,vec3(0.35,0.13,0.72),HEAD|0xffecc4);w.lamps.push(head-Y*0.1);
+   m.block(p+Z*s*7.37,vec3(0.61,1.0,0.11),JOINT);
   }
  }
- // Abutments, expansion joints, and amber markers at the entrance.
- for x in [856.,1054.]{
-  let y=road_y(vec2(x,175.));let c=vec3(x,y-0.62,175.);
-  let m=b.here(c,false);m.block(c-Y*2.,vec3(3.4,4.,16.1),CEMENT);
-  for dz in [-7.4,7.4]{m.block(c+Y*0.83+Z*dz,vec3(0.36,0.5,0.22),HEAD|0xffbb46);}
+ // Three under-deck longitudinal stringers. Sweep their profile, matching
+ // the actual vertical road grade at every joint, no asphalt intersection.
+ for s in [-3.8,0.,3.8]{
+  for j in 0..50{
+   let x=START+4.*j as f32;let q=x+4.;
+   let p=vec3(x,deck(x)-1.32,Z0+s);let r=vec3(q,deck(q)-1.32,Z0+s);
+   let m=b.here((p+r)*0.5,false);
+   m.beam(p,r,0.62,0.69,TIE);
+  }
+ }
+ // High wind frame / K-bracing. Lowest portal lies above ~8 m; every
+ // diaphragm and diagonal is well above vehicle and truck headroom.
+ for j in 0..9{
+  let x=SPRING_W+18.+16.5*j as f32;
+  let p=arch(x,-1.);let q=arch(x,1.);
+  let m=b.here((p+q)*0.5,false);
+  m.beam(p,q,0.74,0.82,PAINT);
+  if j<8 {
+   let u=arch(x+16.5,-1.);let v=arch(x+16.5,1.);
+   let c=(p+q+u+v)*0.25;
+   for a in [p,q,u,v]{
+    m.pipe(a,c,0.135,0.135,JOINT,6);
+   }
+   m.block(c,vec3(0.65,0.22,0.65),JOINT);
+  }
+  for a in [p,q]{m.block(a,vec3(1.00,0.98,1.16),JOINT);}
+ }
+ // Tapered street lights staggered between hanger stations. Low-profile
+ // lamp heads contain actual emissive undersides; poles live BEHIND rails.
+ for (j,x) in [863.,884.,905.,926.,947.,968.,989.,1010.,1023.,1050.].into_iter().enumerate(){
+  let s=if j%2==0{-1.}else{1.};
+  let p=vec3(x,deck(x)+0.09,Z0+s*7.44);
+  let m=b.here(p,false);
+  m.block(p+Y*0.075,vec3(0.32,0.15,0.31),GALV);
+  m.pipe(p+Y*0.14,p+Y*5.8,0.10,0.055,STEEL,8);
+  m.pipe(p+Y*5.8,p+Y*6.6-Z*s*1.10,0.055,0.045,0x566167,8);
+  let h=p+Y*6.6-Z*s*1.32;
+  m.block(h+Y*0.07,vec3(0.32,0.15,0.74),0x4d585d);
+  m.block(h-Y*0.023,vec3(0.25,0.035,0.54),HEAD|0xffecc4);
+  w.lamps.push(h-Y*0.12);
+ }
+ // Expansion joints are integrated in the asphalt material in world.frag.
+ // Do not place narrow coplanar metal planes on top of the highway.
+ // Bank abutments, stepped retaining wings and maintenance catwalk
+ // edge markers. Tops stop at the deck soffit; no change to drivable grade.
+ for (x,dir) in [(856.2,-1.),(1053.8,1.)]{
+  let y=deck(x);let c=vec3(x,y-0.95,Z0);let m=b.here(c,false);
+  let base=w.ground(vec2(x,Z0)).min(y-6.0)-0.9;
+  let h=c.y-base;
+  m.block(vec3(x,base+h*0.5,Z0),vec3(3.40,h,16.16),CEMENT);
+  m.block(c-Y*0.42,vec3(4.0,0.56,16.5),(24<<24)|0xb3b9b4);
+  for s in [-1.,1.]{
+   let p=vec3(x,deck(x)+0.13,Z0+s*7.44);
+   m.block(p+Y*0.40,vec3(0.38,0.8,0.26),0x474f52);
+   m.block(p-X*dir*0.203+Y*0.54,vec3(0.025,0.23,0.19),HEAD|0xffb43e);
+   let a=vec3(x+dir*0.2,y-2.8,Z0+s*7.62);
+   let q=vec3(x+dir*4.2,y-2.8,Z0+s*10.05);
+   m.beam(a,q,0.6,3.1,CEMENT);
+  }
+ }
+ // Small approach and pier navigation reflectors outside collision rails.
+ for x in [SPRING_W,SPRING_E]{
+  for s in [-1.,1.]{
+   let p=vec3(x,deck(x)-2.34,Z0+s*8.30);
+   let m=b.here(p,false);
+   m.block(p,vec3(0.45,0.34,0.17),0x495254);
+   m.block(p+Z*s*0.10,vec3(0.30,0.18,0.035),HEAD|if s>0.{0x6acb94}else{0xff6a52});
+  }
  }
 }
+
 fn tree_simple(b:&mut Builder,w:&mut World,p:Vec2,rng:&mut Rng){
  let spruce=rng.next_f()<0.47;let h=if spruce{rng.range(11.8,20.5)}else{rng.range(14.5,23.5)};
  let root=lift(p,w.ground(p)-0.27);let m=b.here(root,false);

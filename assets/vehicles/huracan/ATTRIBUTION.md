@@ -15,3 +15,6 @@ Compress each generated .vymx file with Python zlib level 9. The format and hash
 
 ## First-person cabin adaptation (0.2.8)
 The first-person cabin and steering wheel use the same original SDC PERFORMANCE source model, not fabricated or substituted geometry. Original cabin components are kept at source detail; exterior is simplified, original opaque windshield/side/rear glazing is omitted only in the driver view, original steering ring/spokes/hub are isolated for animation, and the source graphite/black colors are adapted for the native shader. See cockpit-manifest.json and tools/extract_cockpit.py.
+
+## 0.6.1 mesh sanitation
+At runtime, decoded quantized geometry drops exactly coincident and zero-area triangles; emissive trim takes precedence at two coincident cabin faces. Original compressed assets, model provenance, body envelope and vehicle physics remain unchanged.

@@ -99,107 +99,109 @@ mod village;
 mod russian;
 #[path="taiga_scene.rs"]
 mod taiga_scene;
-// Dense road ribbon for the four dirt routes. Mesh and tire query share
-// World::road_relief. 0.32 m along the route and extra vertices at the two
-// wheel ruts; shoulders feather into existing grass instead of hard seams.
-fn dirt_ribbon(b:&mut Builder,w:&World,pts:&[Vec3]){
-    let old=[-4.55,-3.85,-3.32,-2.80,-2.20,-1.60,-1.22,-0.92,-0.57,0.,
-                           0.57,0.92,1.22,1.60,2.20,2.80,3.32,3.85,4.55];
-    let expanded=[-6.35,-5.35,-4.55,-3.85,-3.32,-2.80,-2.20,-1.60,-1.22,-0.92,-0.57,0.,
-                           0.57,0.92,1.22,1.60,2.20,2.80,3.32,3.85,4.55,5.35,6.35];
-    let new=pts[0].x>1055.;
-    let offsets:&[f32]=if new{&expanded}else{&old};
-    let cols=offsets.len();
-    let mut rows:Vec<(Vec3,Vec<Vertex>)>=vec![];
-    let side=|i:usize|lift(right((pts[(i+1).min(pts.len()-1)]-pts[i.saturating_sub(1)]).xz().normalize()),0.);
-    for (i,seg) in pts.windows(2).enumerate(){
-        let n=(seg[0].distance(seg[1])/if seg[0].x>1055.{0.48}else{0.32}).ceil().max(1.) as usize;
-        for j in 0..n {
-            let t=j as f32/n as f32;
-            let p=seg[0].lerp(seg[1],t);let a=side(i).lerp(side(i+1),t).normalize_or_zero();
-            let row=offsets.iter().map(|&d|{
-                let pos=(p+a*d).xz();let r=w.road_relief(pos);
-                let y=w.terrain(pos)+0.018;
-                let mut v=Vertex::new(lift(pos,y),Y,40<<24);
-                v.n[3]=(d/4.55*127.).round() as i8;
-                v.c=[(r.loose*255.) as u8,(r.pool*255.) as u8,(r.moisture*255.) as u8,40];
-                v
-            }).collect();rows.push((p,row));
-        }
-    }
-    let p=*pts.last().unwrap();let a=side(pts.len()-1);
-    rows.push((p,offsets.iter().map(|&d|{
-        let pos=(p+a*d).xz();let r=w.road_relief(pos);
-        let mut v=Vertex::new(lift(pos,w.terrain(pos)+0.018),Y,40<<24);
-        v.n[3]=(d/4.55*127.).round() as i8;v.c=[(r.loose*255.) as u8,(r.pool*255.) as u8,(r.moisture*255.) as u8,40];v
-    }).collect()));
-    // Central differences on the actual shared vertices. Normal discontinuity
-    // at tile boundaries is eliminated because neighboring rows are global.
-    let mut normals=vec![vec![Y;cols];rows.len()];
-    for i in 0..rows.len(){for j in 0..cols{
-        let at=|i:usize,j:usize|Vec3::from(rows[i].1[j].p);
-        let x=at(i,(j+1).min(cols-1))-at(i,j.saturating_sub(1));
-        let z=at((i+1).min(rows.len()-1),j)-at(i.saturating_sub(1),j);
-        let n=x.cross(z).normalize_or_zero();
-        normals[i][j]=if n.y<0.{-n}else{n};
-    }}
-    for (i,(_,row)) in rows.iter_mut().enumerate(){for j in 0..cols{
-        let n=normals[i][j];row[j].n[0]=(n.x*127.) as i8;row[j].n[1]=(n.y*127.) as i8;row[j].n[2]=(n.z*127.) as i8;
-    }}
-    let mut rng=Rng((pts.len() as u32).wrapping_mul(3727)+12837);
-    for (i,(p,_)) in rows.iter().enumerate().step_by(11){
-        let tangent=(rows[(i+1).min(rows.len()-1)].0-rows[i.saturating_sub(1)].0).xz().normalize_or_zero();
-        let side=right(tangent);
-        for sign in [-1.,1.] {
-            for _ in 0..3 {
-                let q=p.xz()+side*sign*rng.range(2.35,4.12)+tangent*rng.range(-0.95,0.95);
-                if w.gravel_at(q)<0.25{continue;}
-                let base=lift(q,w.terrain(q)+0.015);let m=b.here(base,true);
-                let radius=rng.range(0.025,0.081);let h=radius*rng.range(0.32,0.73);
-                let tip=base+Y*h+lift(forward(rng.range(0.,TAU))*radius*0.18,0.);
+// One canonical skin for dirt paths and intersections. The old ribbon
+// overlays could cross each other and the coarse terrain; a world-aligned
+// cell now has exactly one set of faces in each selected LOD.
+fn terrain_paint(p:Vec2)->u32{
+    if p.x>1060. && crate::taiga::pit_radius(p)<1.10 {(90<<24)|0xc5b49b}
+    else if p.x>1060. && crate::taiga::radius(p)<1.05 {(91<<24)|0x6d7950}
+    else {GRASS|0x90904e}
+}
+fn dirt_vertex(w:&World,p:Vec2,h:f32,n:Vec3)->Vertex{
+    let (road,dirt,lateral,station,route)=w.soil_location(p);
+    let dominance=smooth((road-dirt)/5.);
+    let blend=dominance*(1.-smooth((dirt-DIRT_WIDTH)/1.8));
+    let relief=crate::terrain::relief(p,lateral,station,route,blend);
+    let edge=(dirt/4.55).max((1.-dominance)*0.99).min(1.);
+    let mut v=Vertex::new(lift(p,h),n,40<<24);
+    // Absolute distance: opposing nearest segments cannot interpolate
+    // from -1 to +1 and invent a false tire-track at an intersection.
+    v.n[3]=(127.*edge).round()as i8;
+    v.c=[(relief.loose*255.)as u8,(relief.pool*255.)as u8,(relief.moisture*255.)as u8,40];
+    v
+}
+fn terrain_vertex(w:&World,p:Vec2,paint:u32)->Vertex{
+    let n=vec3(w.ground(p-Vec2::X*0.75)-w.ground(p+Vec2::X*0.75),1.5,
+        w.ground(p-Vec2::Y*0.75)-w.ground(p+Vec2::Y*0.75)).normalize_or_zero();
+    let mut v=Vertex::new(lift(p,w.ground(p)),n,paint);
+    v.n[3]=(flora::moisture(p)*127.)as i8;v
+}
+// A 3m macro cell sampled at the 0.5m shared edge lattice. Low-LOD
+// interior triangles meet all six boundary vertices of a high neighbour.
+// This also avoids visible T junctions when the camera changes LOD.
+fn road_cell(b:&mut Builder,w:&World,origin:Vec2,d:f32){
+    let key=cell_index(lift(origin+1.5,0.));
+    let mut h=[[0f32;9];9];
+    for z in 0..9{for x in 0..9{h[z][x]=w.dirt_mesh_height(origin+vec2(x as f32-1.,z as f32-1.)*0.5);}}
+    let grid:[[Vertex;7];7]=std::array::from_fn(|z|std::array::from_fn(|x|{
+        let p=origin+vec2(x as f32,z as f32)*0.5;
+        let n=vec3(h[z+1][x]-h[z+1][x+2],1.,h[z][x+1]-h[z+2][x+1]).normalize_or_zero();
+        dirt_vertex(w,p,h[z+1][x+1],n)
+    }));
+    let vertex=|x:usize,z:usize|grid[z][x];
+    let build=|m:&mut Mesh,n:usize|{
+        let step=6/n;
+        for bz in 0..n{for bx in 0..n{
+            let (x0,x1,z0,z1)=(bx*step,(bx+1)*step,bz*step,(bz+1)*step);
+            let a=vertex(x0,z0);let bb=vertex(x0,z1);let c=vertex(x1,z1);let dd=vertex(x1,z0);
+            if n==6 {
+                m.0.extend([a,bb,c,a,c,dd]);continue;
+            }
+            // Shared outer edges are always finely sampled, internal edges
+            // use the selected resolution of both adjoining subcells.
+            let mut rim=Vec::with_capacity(25);
+            let stride=|outer:bool,side:Vec2|{
+                if !outer{return step;}
+                if n>1{return 1;}
+                // Only stitch a distant cell at an actual tile boundary.
+                // Inside one LOD tile the neighbour uses the same low edge.
+                let center=origin+1.5;
+                if cell_index(lift(center+side*3.,0.))!=key{1}
+                else if crate::road::quarry_fine(center)||crate::road::quarry_fine(center+side*3.){3}
+                else{6}
+            };
+            let (sl,sb,sr,st)=(stride(bx==0,Vec2::NEG_X),stride(bz+1==n,Vec2::Y),stride(bx+1==n,Vec2::X),stride(bz==0,Vec2::NEG_Y));
+            for z in (z0..z1).step_by(sl){rim.push(vertex(x0,z));}
+            for x in (x0..x1).step_by(sb){rim.push(vertex(x,z1));}
+            for z in ((z0+sr)..=z1).rev().step_by(sr){rim.push(vertex(x1,z));}
+            for x in ((x0+st)..=x1).rev().step_by(st){rim.push(vertex(x,z0));}
+            let p=origin+vec2((x0+x1)as f32,(z0+z1)as f32)*0.25;
+            let n=vec3(w.dirt_mesh_height(p-Vec2::X*0.25)-w.dirt_mesh_height(p+Vec2::X*0.25),0.5,
+                w.dirt_mesh_height(p-Vec2::Y*0.25)-w.dirt_mesh_height(p+Vec2::Y*0.25)).normalize_or_zero();
+            let mid=dirt_vertex(w,p,w.dirt_mesh_height(p),n);
+            for i in 0..rim.len(){m.0.extend([mid,rim[i],rim[(i+1)%rim.len()]]);}
+        }}
+    };
+    let n=if d<5.9{6}else if d<8.5{3}else{2};
+    build(&mut b.earth_high[key],n);
+    build(&mut b.earth_low[key],1);
+}
+fn dirt_details(b:&mut Builder,w:&World,pts:&[Vec3],route:usize){
+    let mut rng=Rng((pts.len()as u32).wrapping_mul(3727)+12837);
+    for i in (1..pts.len()-1).step_by(2){
+        let p=pts[i];let tangent=(pts[i+1]-pts[i-1]).xz().normalize_or_zero();let normal=right(tangent);
+        for sign in [-1.,1.]{
+            for _ in 0..3{
+                let q=p.xz()+normal*sign*rng.range(2.35,4.12)+tangent*rng.range(-0.95,0.95);
+                let (_,_,_,_,owner)=w.soil_location(q);
+                if owner!=route||w.gravel_at(q)<0.25{continue;}
+                let base=lift(q,w.dirt_mesh_height(q)+0.006);
+                let m=b.here(base,true);let radius=rng.range(0.025,0.079);
+                let tip=base+Y*(radius*rng.range(0.32,0.73));
                 let col=ROCK|tint(0x9d927c,rng.range(0.73,1.19));
-                for j in 0..5 {
-                    let a=base+lift(forward(j as f32*TAU/5.)*radius,0.);
-                    let c=base+lift(forward((j+1)as f32*TAU/5.)*radius,0.);
-                    m.tri(a,c,tip,col);
-                }
-                if rng.next_f()>0.55 {
-                    let q=p.xz()+side*sign*rng.range(3.75,4.55)+tangent*rng.range(-0.7,0.7);
-                    let root=lift(q,w.terrain(q)+0.012);
+                for j in 0..5{let a=base+lift(forward(j as f32*TAU/5.)*radius,0.);let c=base+lift(forward((j+1)as f32*TAU/5.)*radius,0.);m.tri(a,c,tip,col);}
+                if rng.next_f()>0.68&&crate::taiga::quarry_weight(q)<0.4{
+                    let q=p.xz()+normal*sign*rng.range(3.75,4.55)+tangent*rng.range(-0.7,0.7);
+                    let root=lift(q,w.dirt_mesh_height(q)+0.005);
                     let m=b.here(root,true);
-                    for _ in 0..4 {
-                        let heading=rng.range(0.,TAU);
-                        let blade=lift(forward(heading)*0.018,0.);
+                    for _ in 0..3{
+                        let heading=rng.range(0.,TAU);let blade=lift(forward(heading)*0.018,0.);
                         let lean=lift(forward(heading)*rng.range(0.025,0.10),rng.range(0.12,0.29));
                         m.tri(root-blade,root+blade,root+lean,tint(0x74823e,rng.range(0.75,1.07)));
                     }
                 }
             }
         }
-    }
-    // The two versions use the SAME tile key and shared boundary rows.
-    // The renderer selects exactly one version per tile, never both.
-    let mut begin=0;
-    while begin+1<rows.len(){
-        let key=cell_index(rows[begin].0);let mut end=begin+1;
-        while end+1<rows.len()&&cell_index(rows[end].0)==key{end+=1;}
-        let hi=&mut b.earth_high[key];
-        for i in begin..end{
-            let(a,c)=(&rows[i].1,&rows[i+1].1);
-            for j in 0..cols-1{hi.0.extend([a[j],a[j+1],c[j+1],a[j],c[j+1],c[j]]);}
-        }
-        let lo=&mut b.earth_low[key];
-        let columns:&[usize]=if new{&[0,1,2,4,6,8,9,11,13,14,16,18,20,21,22]}else{&[0,2,4,6,7,9,11,12,14,16,18]};
-        let mut i=begin;
-        while i<end {
-            let next=(i+5).min(end);
-            let(a,c)=(&rows[i].1,&rows[next].1);
-            for pair in columns.windows(2){
-                let(l,r)=(pair[0],pair[1]);lo.0.extend([a[l],a[r],c[r],a[l],c[r],c[l]]);
-            }
-            i=next;
-        }
-        begin=end;
     }
 }
 pub fn build(w: &mut World) -> MapMesh {
@@ -268,29 +270,40 @@ pub fn build(w: &mut World) -> MapMesh {
             .normalize()
         })
         .collect();
-    for k in 0..GRID_Z - 1 {
-        for i in 0..GRID_X - 1 {
-            let j = k * GRID_X + i;
-            let corners = [j, j + GRID_X, j + GRID_X + 1, j + 1];
-            let pts = corners.map(|n| lift(grid_point(n), w.bed[n]));
-            if pts.iter().all(|p| p.y < -1.) {
-                continue;
-            }
-            let m = b.here(pts[0], false);
-            for idx in [0, 1, 2, 0, 2, 3] {
-                let p = pts[idx];
-                let paint=if p.x>1060. && crate::taiga::pit_radius(p.xz())<1.10 { (90<<24)|0xc5b49b }
-                    else if p.x>1060. && crate::taiga::radius(p.xz())<1.05 { (91<<24)|0x6d7950 } else { GRASS | 0x90904e };
-                let mut v = Vertex::new(p, normals[corners[idx]], paint);
-                v.n[3] = (flora::moisture(p.xz()) * 127.) as i8;
-                m.0.push(v);
-            }
+    for k in 0..GRID_Z-1{for i in 0..GRID_X-1{
+        let j=k*GRID_X+i;
+        let corners=[j,j+GRID_X,j+GRID_X+1,j+1];
+        let origin=grid_point(j);
+        let center=origin+1.5;
+        let pts=corners.map(|n|lift(grid_point(n),w.bed[n]));
+        let (_,dirt,_,_,_)=if center.x>500.{w.soil_location(center)}else{(10000.,10000.,0.,0.,0)};
+        if dirt<10.5{
+            // Replaces coarse ground inside this cell, not an overlay.
+            road_cell(&mut b,w,origin,dirt);
+            continue;
         }
-    }
+        let paint=terrain_paint(center);
+        if crate::road::quarry_fine(center){
+            let m=b.here(lift(origin,w.ground(origin)),false);
+            for z in 0..2{for x in 0..2{
+                let p=origin+vec2(x as f32,z as f32)*1.5;
+                let v=[p,p+Vec2::Y*1.5,p+Vec2::splat(1.5),p+Vec2::X*1.5].map(|p|terrain_vertex(w,p,paint));
+                m.0.extend([v[0],v[1],v[2],v[0],v[2],v[3]]);
+            }}
+            continue;
+        }
+        if pts.iter().all(|p|p.y< -1.){continue;}
+        let m=b.here(pts[0],false);
+        for idx in [0,1,2,0,2,3]{
+            let p=pts[idx];let mut v=Vertex::new(p,normals[corners[idx]],paint);
+            v.n[3]=(flora::moisture(p.xz())*127.)as i8;
+            m.0.push(v);
+        }
+    }}
     drop(normals);
     for path_id in 0..w.paths.len() {
         let pts = w.paths[path_id].clone();
-        if dirt_route(path_id){dirt_ribbon(&mut b,w,&pts);continue;}
+        if dirt_route(path_id){dirt_details(&mut b,w,&pts,path_id);continue;}
         let last = pts.len() - 1;
         let side = |i: usize| {
             let lo = if i == 0 && (path_id == 0 || path_id == 5) {

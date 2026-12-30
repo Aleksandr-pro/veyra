@@ -204,8 +204,19 @@ pub(crate) const HALF: f32 = 432.;
 pub(crate) fn grid_point(i: usize) -> Vec2 {
     vec2((i % GRID_X) as f32, (i / GRID_X) as f32) * STEP - Vec2::splat(HALF)
 }
+// A finer physical heightfield for the open quarry. Its rectangle aligns
+// to the old 3m mesh, with a blended boundary to preserve shared edges.
+pub(crate) const QUARRY_FINE_ORIGIN:Vec2=Vec2::new(1254.,36.);
+pub(crate) const QUARRY_FINE_MAX:Vec2=Vec2::new(1644.,384.);
+const QUARRY_FINE_STEP:f32=1.5;
+const QUARRY_FINE_X:usize=261;
+const QUARRY_FINE_Z:usize=233;
+pub(crate) fn quarry_fine(p:Vec2)->bool{
+ p.x>=QUARRY_FINE_ORIGIN.x&&p.x<=QUARRY_FINE_MAX.x&&p.y>=QUARRY_FINE_ORIGIN.y&&p.y<=QUARRY_FINE_MAX.y
+}
 pub struct World {
     pub(crate) bed: Vec<f32>,
+    quarry_bed: Vec<f32>,
     clearings: Vec<Vec<Obstacle>>,
     pub wet: bool,
     pub garage_open:f32,
@@ -270,6 +281,7 @@ impl World {
         }
         let mut world = Self {
             bed: Vec::new(),
+            quarry_bed: Vec::new(),
             clearings:vec![vec![];SIZE_X*SIZE_Z],
             wet: false,
             garage_open:0.,
@@ -290,6 +302,14 @@ impl World {
                 crate::garage::grade(p,world.landform(p, d) - 0.105 * (1. - smooth((d - 8.) / 5.)) - 0.115*world.gravel_at(p))
             })
             .collect();
+        world.quarry_bed=(0..QUARRY_FINE_X*QUARRY_FINE_Z).map(|i|{
+            let p=QUARRY_FINE_ORIGIN+vec2((i%QUARRY_FINE_X)as f32,(i/QUARRY_FINE_X)as f32)*QUARRY_FINE_STEP;
+            let d=world.road_distance(p);
+            let ground=world.base_ground(p);
+            let exact=world.landform(p,d)-0.105*(1.-smooth((d-8.)/5.))-0.115*world.gravel_at(p);
+            let margin=(p-QUARRY_FINE_ORIGIN).min(QUARRY_FINE_MAX-p).min_element();
+            ground+(exact-ground)*smooth(margin/15.)
+        }).collect();
         world
     }
     /// Controlled straight, level tarmac for headless vehicle calibration.
@@ -365,7 +385,7 @@ impl World {
         let rut=0.;
         (0.0038 + rough * 0.024) * broad + (0.0016 + rough * 0.013) * fine + edge * 0.0045 * rib+rut
     }
-    fn soil_location(&self,p:Vec2)->(f32,f32,f32,f32,usize) {
+    pub(crate) fn soil_location(&self,p:Vec2)->(f32,f32,f32,f32,usize) {
         let mut road:f32=10000.;let mut dirt:f32=10000.;
         let(mut lateral,mut along,mut route)=(0.,0.,6);
         for &i in &self.buckets[idx(p)] {
@@ -418,6 +438,15 @@ impl World {
         }
         Surface::soil(dirt_blend,grass,relief,self.wet)
     }
+    #[doc(hidden)]
+    pub fn dirt_mesh_height(&self,p:Vec2)->f32{
+        let (road,dirt,_,_,_)=self.soil_location(p);
+        if dirt>8.1 || crate::garage::paved_at(p,road.min(dirt)){return self.ground(p);}
+        let ground=self.ground(p);
+        let shown=self.terrain(p);
+        let cover=smooth((road-WIDTH-0.75)/1.6);
+        ground+(shown-ground)*cover
+    }
     pub fn roughness_at(&self,p:Vec2,d:f32)->f32 {
         self.surface_at(p,d).roughness
     }
@@ -466,7 +495,18 @@ impl World {
         road+(ground-road)*smooth((d-6.8)/1.3)
     }
     pub fn ground(&self, p: Vec2) -> f32 {
-        if self.flat_test { return 6.; }
+        if self.flat_test{return 6.;}
+        if quarry_fine(p)&&!self.quarry_bed.is_empty(){
+            let q=(p-QUARRY_FINE_ORIGIN)/QUARRY_FINE_STEP;
+            let i=(q.x as usize).min(QUARRY_FINE_X-2);let j=(q.y as usize).min(QUARRY_FINE_Z-2);
+            let k=i+j*QUARRY_FINE_X;
+            let x=q.x-i as f32;let z=q.y-j as f32;
+            let a=self.quarry_bed[k];let b=self.quarry_bed[k+QUARRY_FINE_X];let c=self.quarry_bed[k+QUARRY_FINE_X+1];let d=self.quarry_bed[k+1];
+            return a*(1.-x.max(z))+c*x.min(z)+b*(z-x).max(0.)+d*(x-z).max(0.);
+        }
+        self.base_ground(p)
+    }
+    fn base_ground(&self,p:Vec2)->f32{
         let q = ((p + Vec2::splat(HALF)) / STEP).clamp(Vec2::ZERO, vec2((GRID_X-1) as f32,(GRID_Z-1) as f32));
         let i = (q.x as usize).min(GRID_X - 2);
         let j = (q.y as usize).min(GRID_Z - 2);
@@ -491,6 +531,27 @@ impl World {
                 let q=self.nearest(p);
                 if q.route>=10 {
                     let shoulder=if q.route==crate::taiga::BRIDGE_ROUTE{smooth((d-9.0)/8.0)}else{smooth((d-4.9)/12.1)};
+                    // A single nearest-route height could jump between two
+                    // graded roads on adjacent quarry benches. Average only
+                    // the shoulder cuts, leaving the drivable center intact.
+                    if q.route!=crate::taiga::BRIDGE_ROUTE && d>5.0{
+                        let mut distance=[f32::MAX;19];let mut height=[0.;19];
+                        for &i in &self.buckets[idx(p)] {
+                            let s=&self.segments[i];if s.route<11||s.route>=19{continue;}
+                            let t=(p-s.a.xz()).dot(s.dir).clamp(0.,s.len);
+                            let d2=p.distance_squared(s.a.xz()+s.dir*t);
+                            if d2<distance[s.route]{distance[s.route]=d2;height[s.route]=s.a.y+(s.b.y-s.a.y)*t/s.len;}
+                        }
+                        let(mut sum,mut weight)=(0.,0.);
+                        for r in 11..19{let d=distance[r].sqrt();if d<18.{
+                            let f=(1.-smooth((d-5.0)/13.))/(d*d+2.);
+                            sum+=height[r]*f;weight+=f;
+                        }}
+                        if weight>1e-6{
+                            let y=q.height+(sum/weight-q.height)*smooth((d-5.)/3.5);
+                            return y+(h-y)*shoulder;
+                        }
+                    }
                     return q.height+(h-q.height)*shoulder;
                 }
             }
