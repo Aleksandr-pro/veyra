@@ -15,5 +15,19 @@ Original game assets and quality presets are retained. Two CC0 photographed diff
 
 Winter terrain has a separate heightfield instead of increasing the original dense height grid through the sea. New geometry is partitioned into BVH tiles; near terrain uses the exact 3 m contact mesh, far terrain retains shared boundary vertices and uses coarse interior triangles. The same snow texture sampling and lighting are used for both. Dedicated constant-material world shader and a BVH for the sea surface. Legacy summer shaders are preserved byte-for-byte and precompiled alongside winter shaders; region switching needs no compilation while driving. Ocean geometry adjacent to existing islands is retained, and only the new sea patch is subdivided; fully hidden interior water under Nordvik is omitted. No drop in existing texture resolution, asset triangles, or effects; original indexed geometry/culling is retained. The mobile Eco/Balance/Ultra and adaptive resolution profiles remain as before. Additional static assets take memory; hardware FPS depends on the device.
 
+## Matched software EGL measurements, release source
+
+Same 1040×720 scene, same camera/preset, synchronized steady 12-frame mean, software rendering. Not physical Android FPS.
+
+| Existing scene | 0.6.5 ms/frame | 0.7.0 ms/frame |
+|---|---:|---:|
+| Start | 115.6 | 118.0 |
+| Taiga forest | 125.0 | 139.0 |
+| Quarry Ultra | 196.7 | 188.1 |
+
+The original town frame was pixel-for-pixel identical (same 225,941 steady triangle submissions). Taiga forest spends about 11% more frame time in this measured condition; the quarry was about 4% faster. Some view-dependent distant sea/bridge draws are new. New island examples: forest 100.7 ms, storm 88.9 ms, bridge 92.0 ms, lake 62.2 ms, snow spray 68.8 ms under this software workload. No guarantee of handset frame rate.
+
+Static geometry: 9,279,378 original vertex references, 3,508,693 distinct indexed vertices, 107,291,372 bytes of map buffers (previous 88,582,296 bytes). New forest 2,148 collision-backed trees. Route following drove the complete new bridge and winter outer circuit without impacts, max tracking deviation 1.93 m and 0.89 m respectively.
+
 ## Release
 [Signed Android Preview APK](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.7.0-preview/VEYRA-0.7.0-preview-arm64.apk), Android 8+, ARM64, OpenGL ES 3.0. Version-specific package `kz.veyra.drive.preview.v070`; install alongside the earlier preview. [Previous version](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.6.5-preview/VEYRA-0.6.5-preview-arm64.apk). Physical handset performance and player handling feedback remain unverified.
