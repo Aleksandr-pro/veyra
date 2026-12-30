@@ -2,7 +2,7 @@
 
 ## Что можно запустить сейчас
 
-Сборка 0.2.9 включает [тестовый Android APK и отдельную Preview для безопасной проверки](releases/0.2.9/). [Контрольные суммы](releases/0.2.9/SHA256SUMS) · [Калибровка Black Panther AWD](docs/BLACK-PANTHER-PHYSICS.md). [Управление и сборка](README.md) · [Результаты проверки](docs/VALIDATION.md).
+Сборка 0.3.0 включает [тестовый Android APK и отдельную Preview для безопасной проверки](releases/0.3.0/). [Контрольные суммы](releases/0.3.0/SHA256SUMS) · [Калибровка Black Panther AWD](docs/BLACK-PANTHER-PHYSICS.md) · [Driving Experience](docs/DRIVING-EXPERIENCE.md). [Управление и сборка](README.md) · [Результаты проверки](docs/VALIDATION.md).
 
 ### 0.1.0 · свободная езда
 

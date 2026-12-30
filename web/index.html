@@ -112,7 +112,9 @@ async function boot(){
         if(evt==="pointerdown"){canvas.setPointerCapture(e.pointerId);unlock();}
         if(evt==="pointermove"&&!canvas.hasPointerCapture(e.pointerId))return;
         const on=evt==="pointerdown"||evt==="pointermove";
-        wasm.touch(e.pointerId,e.clientX*canvas.width/innerWidth,e.clientY*canvas.height/innerHeight,on?1:0);
+        const x=e.clientX*canvas.width/innerWidth,y=e.clientY*canvas.height/innerHeight;
+        if(evt==="pointermove") wasm.touch_move(e.pointerId,x,y);
+        else wasm.touch(e.pointerId,x,y,on?1:0);
     });
  }
  canvas.addEventListener("contextmenu",e=>e.preventDefault());

@@ -90,6 +90,7 @@ fn track_has_no_underwater_gaps() {
 #[test]
 fn fixed_clock_multitouch_and_pause() {
     let mut g = Game::new();
+    g.set_control_preferences(veyra::ControlPreferences{wheel:false,..Default::default()});
     g.touch(32, 1352., 596., true);
     g.touch(21, 249., 615., true);
     g.advance(2. * DT);

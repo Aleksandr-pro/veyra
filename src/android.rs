@@ -4,7 +4,8 @@
 use crate::{Game, Renderer};
 #[path = "haptics.rs"]
 mod haptics;
-use std::ffi::{c_char, c_void, CString};
+use std::ffi::{c_char, c_void, CStr, CString};
+use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::thread::{self, JoinHandle};
@@ -245,7 +246,11 @@ unsafe fn motion(game: &mut Game, e: Handle) -> bool {
         1 | 6 if changed < count => send(game, changed, false),
         2 => {
             for i in 0..count {
-                send(game, i, true);
+                game.touch_move(
+                    AMotionEvent_getPointerId(e, i),
+                    AMotionEvent_getX(e, i),
+                    AMotionEvent_getY(e, i),
+                );
             }
         }
         3 => game.cancel_input(),
@@ -316,8 +321,20 @@ impl Bridge {
     }
 }
 
-unsafe fn render_loop(rx: Receiver<Message>, looper: Handle, haptics: Option<haptics::Haptics>) {
+unsafe fn render_loop(
+    rx: Receiver<Message>,
+    looper: Handle,
+    haptics: Option<haptics::Haptics>,
+    settings_path: Option<PathBuf>,
+) {
     let mut game = Game::new();
+    if let Some(p) = settings_path
+        .as_deref()
+        .and_then(crate::ControlPreferences::load)
+    {
+        game.set_control_preferences(p);
+    }
+    let mut settings_saved = game.control_preferences();
     let mut egl: Option<Egl> = None;
     let (mut queue, mut window): (Handle, Handle) = (null_mut(), null_mut());
     let (mut resumed, mut focused) = (false, false);
@@ -376,6 +393,15 @@ unsafe fn render_loop(rx: Receiver<Message>, looper: Handle, haptics: Option<hap
         let active = resumed && focused && !window.is_null();
         if !queue.is_null() && event == 1 {
             dispatch(&mut game, queue, active);
+        }
+        let now_settings = game.control_preferences();
+        if now_settings != settings_saved {
+            if let Some(path) = settings_path.as_deref() {
+                if now_settings.save(path).is_err() {
+                    error("Could not save control preferences");
+                }
+            }
+            settings_saved = now_settings;
         }
         timeout = -1; // Block on the input looper when paused, no busy-waiting.
         if active {
@@ -463,6 +489,20 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _saved: Handle, _size
     // NativeActivity owns the global Activity reference until destroy joins us.
     let vm = (*a).vm as usize;
     let activity = (*a).clazz as usize;
+    // internalDataPath belongs to Android and is copied before moving to
+    // the render thread. No account, shared storage or extra permission.
+    let settings_path = if (*a).internal_data_path.is_null() {
+        None
+    } else {
+        Some(
+            PathBuf::from(
+                CStr::from_ptr((*a).internal_data_path)
+                    .to_string_lossy()
+                    .into_owned(),
+            )
+            .join("controls.v1"),
+        )
+    };
     let worker = thread::Builder::new()
         .name("VeyraRender".into())
         .spawn(move || {
@@ -476,7 +516,7 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _saved: Handle, _size
                 return;
             }
             let haptics = haptics::Haptics::attach(vm as *mut _, activity as *mut _);
-            render_loop(rx, looper, haptics);
+            render_loop(rx, looper, haptics, settings_path);
         });
     let Ok(worker) = worker else {
         error("Could not start the render thread");

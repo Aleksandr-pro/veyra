@@ -158,6 +158,7 @@ fn reversing_steering_at_walking_speed_is_progressive() {
 #[test]
 fn full_lock_is_available_inside_touch_button() {
     let mut g = veyra::Game::new();
+    g.set_control_preferences(veyra::ControlPreferences{wheel:false,..Default::default()});
     for (x, expected) in [(120., -1.), (178., 0.), (236., 1.)] {
         g.touch(8, x, 604., true);
         for _ in 0..90 {

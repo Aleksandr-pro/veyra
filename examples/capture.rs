@@ -61,15 +61,63 @@ fn main() {
             let yaw = if mode == "leftcabin" { -0.52 } else { 0.52 };
             game.touch(98, x, y, true);
             game.touch(98, x + yaw / 0.007 * unit, y, true);
-            for _ in 0..45 { game.advance(physics::DT); }
+            for _ in 0..45 {
+                game.advance(physics::DT);
+            }
         }
         if mode == "drivecabin" || mode == "brakecabin" {
             game.key(0, true);
-            for _ in 0..350 { game.advance(physics::DT); }
+            for _ in 0..350 {
+                game.advance(physics::DT);
+            }
             if mode == "brakecabin" {
                 game.key(0, false);
                 game.key(1, true);
-                for _ in 0..35 { game.advance(physics::DT); }
+                for _ in 0..35 {
+                    game.advance(physics::DT);
+                }
+            }
+        }
+        if matches!(mode, "controls" | "wheelinputs" | "arrows" | "arrowsinputs") {
+            game.frame(&mut renderer, w as u32, h as u32, 0.);
+            let unit = (h as f32 / 720.).min(w as f32 / 1040.);
+            let lw = w as f32 / unit;
+            let lh = h as f32 / unit;
+            if mode == "controls" {
+                game.pause();
+                game.touch(88, (lw - 120.) * unit, 80. * unit, true);
+                game.touch(88, (lw - 120.) * unit, 80. * unit, false);
+            } else {
+                if mode.starts_with("arrows") {
+                    game.set_control_preferences(ControlPreferences {
+                        wheel: false,
+                        assisted: true,
+                        sensitivity: 1,
+                    });
+                }
+                if mode.ends_with("inputs") {
+                    let center_y = if mode.starts_with("arrows") {
+                        lh - 116.
+                    } else {
+                        lh - 144.
+                    };
+                    let center_x = if mode.starts_with("arrows") {
+                        249.
+                    } else {
+                        178.
+                    };
+                    game.touch(21, center_x * unit, center_y * unit, true);
+                    if !mode.starts_with("arrows") {
+                        game.touch_move(21, (center_x + 57.) * unit, center_y * unit);
+                    }
+                    game.touch(22, (lw - 91.) * unit, (lh - 143.) * unit, true);
+                    game.touch_move(22, (lw - 91.) * unit, (lh - 143. + 48.) * unit);
+                    game.touch(23, (lw - 231.) * unit, (lh - 110.) * unit, true);
+                    game.touch_move(23, (lw - 231.) * unit, (lh - 110. + 66.) * unit);
+                    for _ in 0..20 {
+                        game.advance(physics::DT);
+                    }
+                }
             }
         }
         if mode == "coast" {
@@ -119,23 +167,29 @@ fn main() {
                     let d = (aim.pos + road::right(aim.dir) * 2.36 - game.car.pos).normalize();
                     let steer = (f.perp_dot(d) * 1.75 - game.car.spin * 0.085).clamp(-1., 1.);
                     let unit = h as f32 / 720.;
-                    game.touch(
-                        42,
-                        (178. + steer.signum() * 4. + steer * 54.) * unit,
-                        604. * unit,
-                        true,
-                    );
+                    if i == 0 {
+                        game.touch(42, 178. * unit, 576. * unit, true);
+                    }
+                    game.touch_move(42, (178. + steer * 104.) * unit, 576. * unit);
                     if i == 62 || i == 156 {
                         for _ in 0..2 {
                             game.key(6, true);
                             game.key(6, false);
                         }
                     }
+                    // Exercise the real pedal touch path, not keyboard gas.
+                    let logical_w = w as f32 / unit;
+                    let gx = (logical_w - 91.) * unit;
+                    let gy = 577. * unit;
+                    let bx = (logical_w - 231.) * unit;
+                    let by = 610. * unit;
                     match i {
-                        8 | 157 => game.key(0, true),
-                        128 => game.key(0, false),
-                        136 => game.key(1, true),
-                        154 => game.key(1, false),
+                        8 | 157 => game.touch(43, gx, gy, true),
+                        80 => game.touch_move(43, gx, gy + 48. * unit),
+                        128 => game.touch(43, gx, gy, false),
+                        136 => game.touch(44, bx, by, true),
+                        143 => game.touch_move(44, bx, by + 33. * unit),
+                        154 => game.touch(44, bx, by, false),
                         _ => (),
                     }
                 } else {

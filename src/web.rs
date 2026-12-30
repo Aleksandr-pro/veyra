@@ -37,6 +37,10 @@ pub extern "C" fn touch(id: i32, x: f32, y: f32, down: i32) {
     edit(|g| g.touch(id, x, y, down != 0))
 }
 #[no_mangle]
+pub extern "C" fn touch_move(id: i32, x: f32, y: f32) {
+    edit(|g| g.touch_move(id, x, y))
+}
+#[no_mangle]
 pub extern "C" fn blur() {
     edit(|g| g.suspend())
 }

@@ -1,5 +1,5 @@
-use crate::{min_menu, road::*, Game};
-use glam::{vec2, Vec2, Vec3Swizzles};
+use crate::{controls, min_menu, road::*, Game};
+use glam::{vec2, Mat2, Vec2, Vec3Swizzles};
 use std::f32::consts::TAU;
 type Color = u32;
 const WHITE: u32 = 0xfff9fafb;
@@ -147,6 +147,213 @@ impl Hud {
         self.disk(p, r, if on { 0xe5ff5526 } else { INK });
         self.arc(p, r, 1.8, 0., TAU, if on { WHITE } else { OUTLINE });
     }
+    // Wheel stays transparent in the open sectors so the road is still visible.
+    // Rotate the actual wheel artwork, not the touch target.
+    fn steering_wheel(&mut self, p: Vec2, steer: f32) {
+        let angle = steer.clamp(-1., 1.) * controls::WHEEL_THROW;
+        let rotate = Mat2::from_angle(angle);
+        let at = |x: f32, y: f32| p + rotate * vec2(x, y);
+        let rim = 0xc9101a24;
+        let metal = 0xb3a6b4bd;
+        let grip = 0xd51d2b36;
+        self.arc(p, 109., 2.4, 0., TAU, 0x5de1eaed);
+        self.arc(p, 105., 25., 0., TAU, rim);
+        self.arc(p, 104., 2., 0., TAU, 0xc8c5d0d4);
+        self.arc(p, 82., 1.5, 0., TAU, 0x8f7d8c97);
+        for side in [-1., 1.] {
+            let a = angle + side * TAU * 0.25;
+            self.arc(p, 102., 20., a - 0.53, 1.06, grip);
+            // Grip stitching follows the wheel as it turns.
+            for i in -4..=4 {
+                let d = forward(a + i as f32 * 0.105);
+                self.line(p + d * 87., p + d * 91., 1.25, 0x909aa8af);
+            }
+            self.quad(
+                at(side * 23., -13.),
+                at(side * 86., -16.),
+                at(side * 86., 8.),
+                at(side * 22., 16.),
+                rim,
+            );
+            self.line(at(side * 37., -7.), at(side * 77., -9.), 2.1, metal);
+        }
+        self.quad(
+            at(-19., 19.),
+            at(19., 19.),
+            at(11., 86.),
+            at(-11., 86.),
+            rim,
+        );
+        self.line(at(-6., 44.), at(-4., 76.), 1.7, metal);
+        self.line(at(6., 44.), at(4., 76.), 1.7, metal);
+        self.disk(p, 38., 0xe80f1d28);
+        self.arc(p, 38., 1.8, 0., TAU, OUTLINE);
+        self.arc(p, 32., 1., 0., TAU, 0x6f9eabb3);
+        // Small V badge: vector, rather than a text label that rotates out of focus.
+        self.line(at(-11., -7.), at(0., 10.), 3.3, WHITE);
+        self.line(at(0., 10.), at(11., -7.), 3.3, WHITE);
+        // Neutral index (12 o'clock) plus stationary zero-reference marker.
+        self.arc(p, 106., 26., angle - 0.050, 0.10, ACCENT);
+        self.tri(
+            p - vec2(4., 113.),
+            p - vec2(-4., 113.),
+            p - vec2(0., 108.),
+            WHITE,
+        );
+    }
+    // Draw a solid proportion from the bottom up, clipped to a convex pedal
+    // silhouette. This avoids rectangular fill leaking outside the rounded rim.
+    fn analog_fill(&mut self, outline: &[Vec2], cut: f32, color: Color) {
+        let mut clipped = Vec::with_capacity(outline.len() + 2);
+        for i in 0..outline.len() {
+            let a = outline[i];
+            let b = outline[(i + 1) % outline.len()];
+            let ai = a.y >= cut;
+            let bi = b.y >= cut;
+            if ai {
+                clipped.push(a);
+            }
+            if ai != bi {
+                clipped.push(a.lerp(b, (cut - a.y) / (b.y - a.y)));
+            }
+        }
+        for i in 1..clipped.len().saturating_sub(1) {
+            self.tri(clipped[0], clipped[i], clipped[i + 1], color);
+        }
+    }
+    fn accelerator(&mut self, p: Vec2, gas: f32) {
+        let gas = gas.clamp(0., 1.);
+        let r = 56.;
+        let d = 38.;
+        // Vertical capsule; preserve the previous footprint and hit target.
+        let mut outline = Vec::with_capacity(66);
+        for i in 0..=32 {
+            let a = -TAU * 0.25 + i as f32 * TAU / 64.;
+            outline.push(p - vec2(0., d) + forward(a) * r);
+        }
+        for i in 0..=32 {
+            let a = TAU * 0.25 + i as f32 * TAU / 64.;
+            outline.push(p + vec2(0., d) + forward(a) * r);
+        }
+        for i in 1..outline.len() - 1 {
+            self.tri(outline[0], outline[i], outline[i + 1], INK);
+        }
+        if gas > 0. {
+            self.analog_fill(&outline, p.y + 94. - gas * 188., 0xd7f96c31);
+        }
+        for i in 0..outline.len() {
+            self.line(outline[i], outline[(i + 1) % outline.len()], 1.75, OUTLINE);
+        }
+        for i in -2..=2 {
+            let h = 55. - (i as f32).abs() * 5.;
+            self.pill(p + vec2(i as f32 * 10., -12.), 4.6, 4.6, WHITE);
+            self.rect(p + vec2(i as f32 * 10., -12.), vec2(4.4, h), WHITE);
+        }
+        self.label(
+            &format!("{:.0}%", gas * 100.),
+            p + vec2(0., 53.),
+            17.,
+            WHITE,
+        );
+    }
+    fn brake_pedal(&mut self, p: Vec2, brake: f32) {
+        let brake = brake.clamp(0., 1.);
+        self.disk(p, 57., INK);
+        if brake > 0. {
+            let outline: Vec<_> = (0..64)
+                .map(|i| p + forward(i as f32 * TAU / 64.) * 57.)
+                .collect();
+            self.analog_fill(&outline, p.y + 57. - brake * 114., 0xd7ff512f);
+        }
+        self.arc(p, 57., 1.8, 0., TAU, OUTLINE);
+        for j in [-1., 0., 1.] {
+            self.pill(p + vec2(0., j * 10. - 10.), 51. - j.abs() * 5., 5.4, WHITE);
+        }
+        self.label(
+            &format!("{:.0}%", brake * 100.),
+            p + vec2(0., 29.),
+            17.,
+            WHITE,
+        );
+    }
+    fn controls_menu(&mut self, g: &Game) {
+        let center = g.layout * 0.5;
+        self.rect(center, g.layout, 0xe008111a);
+        let w = min_menu(g.layout.x);
+        self.label("VEYRA / НАСТРОЙКИ", center - vec2(0., 280.), 14., ACCENT);
+        self.text("УПРАВЛЕНИЕ", center - vec2(0., 236.), 35., WHITE, true, 0.5);
+        self.label(
+            "НАСТРОЙ ПОД СВОЙ СТИЛЬ ВОЖДЕНИЯ",
+            center - vec2(0., 192.),
+            16.,
+            SOFT,
+        );
+        for (i, (title, choices, active)) in [
+            (
+                "РУЛЕВОЕ",
+                &["РУЛЬ", "СТРЕЛКИ"][..],
+                if g.wheel_controls { 0 } else { 1 },
+            ),
+            (
+                "ПОМОЩНИКИ",
+                &["ПОМОЩЬ", "СИМУЛЯЦИЯ"][..],
+                if g.assisted_steering { 0 } else { 1 },
+            ),
+            (
+                "ЧУВСТВИТЕЛЬНОСТЬ",
+                &["МЯГКАЯ", "СРЕДНЯЯ", "ОСТРАЯ"][..],
+                g.steering_sensitivity.min(2),
+            ),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let p = center + vec2(0., -125. + 70. * i as f32);
+            self.pill(p, w, 55., 0xe12d3945);
+            let left = p.x - w * 0.5;
+            let divider = left + w * 0.405;
+            self.label(title, vec2((left + divider) * 0.5 + 6., p.y), 15., SOFT);
+            let area = w * 0.595 - 14.;
+            let slot = area / choices.len() as f32;
+            for (j, name) in choices.iter().enumerate() {
+                let q = vec2(divider + slot * (j as f32 + 0.5), p.y);
+                if j == *active {
+                    self.pill(q, slot - 5., 43., 0xffe95829);
+                }
+                self.text(
+                    name,
+                    q,
+                    16.,
+                    if j == *active { WHITE } else { 0xaeedf1ef },
+                    false,
+                    0.35,
+                );
+            }
+        }
+        let hint = center + vec2(0., 83.);
+        self.label("ВЫБЕРИ ВАРИАНТ ИЛИ КОСНИСЬ НАЗВАНИЯ", hint, 14., ACCENT);
+        self.label(
+            "РУЛЬ: КРУТИ ЗА ОБОД ИЛИ ВЕДИ ПАЛЬЦЕМ В ЦЕНТРЕ",
+            hint + vec2(0., 32.),
+            14.,
+            SOFT,
+        );
+        self.label(
+            "ПЕДАЛИ: НАЖМИ ДЛЯ 100% / ПОТЯНИ ВНИЗ ДЛЯ МЕНЬШЕГО УСИЛИЯ",
+            hint + vec2(0., 55.),
+            13.,
+            SOFT,
+        );
+        self.label(
+            "ПОТЯНИ ВВЕРХ ДЛЯ ПОЛНОГО НАЖАТИЯ",
+            hint + vec2(0., 77.),
+            13.,
+            SOFT,
+        );
+        let back = center + vec2(0., 235.);
+        self.pill(back, 306., 61., WHITE);
+        self.label("НАЗАД", back, 20., 0xff192630);
+    }
     fn route_map(&mut self, g: &Game) {
         let mid = g.layout * 0.5;
         let origin = mid + vec2(172., 1.);
@@ -276,8 +483,21 @@ impl Hud {
         self.rect(center, g.layout, 0xbc080f19);
         let w = min_menu(g.layout.x);
         self.text("V E Y R A", center - vec2(0., 275.), 37., WHITE, true, 2.);
-        self.label("BLACK PANTHER / AWD / 1001 CV", center - vec2(0., 222.), 16., ACCENT);
-        self.label("МОДЕЛЬ: SDC PERFORMANCE / CC BY 4.0", center - vec2(0., 194.), 13., SOFT);
+        self.label(
+            "BLACK PANTHER / AWD / 1001 CV",
+            center - vec2(0., 222.),
+            16.,
+            ACCENT,
+        );
+        self.label(
+            "МОДЕЛЬ: SDC PERFORMANCE / CC BY 4.0",
+            center - vec2(0., 194.),
+            13.,
+            SOFT,
+        );
+        let controls = vec2(g.layout.x - 120., 80.);
+        self.pill(controls, 206., 48., 0xdb283947);
+        self.label("УПРАВЛЕНИЕ", controls, 15., WHITE);
         let mode = ["ЭКО", "БАЛАНС", "УЛЬТРА"][g.quality as usize];
         let gfx = format!("ГРАФИКА   /   {mode}");
         for (i, s) in [
@@ -335,7 +555,11 @@ impl Hud {
             return;
         }
         if g.paused {
-            self.menu(g, res);
+            if g.controls_open {
+                self.controls_menu(g);
+            } else {
+                self.menu(g, res);
+            }
             return;
         }
         let (w, h) = (g.layout.x, g.layout.y);
@@ -360,48 +584,19 @@ impl Hud {
             p + vec2(-2., -8.),
             WHITE,
         );
-        for s in [-1., 1.] {
-            let p = vec2(178. + s * 71., h - 116.);
-            self.button(p, 60., g.input.steer * s > 0.);
-            for j in [-1., 1.] {
-                self.line(p + vec2(s * 9., 0.), p + vec2(-s * 9., j * 19.), 5.7, WHITE);
+        if g.wheel_controls {
+            self.steering_wheel(controls::wheel_center(h), g.wheel_visual);
+        } else {
+            for s in [-1., 1.] {
+                let p = vec2(178. + s * 71., h - 116.);
+                self.button(p, 60., g.input.steer * s > 0.);
+                for j in [-1., 1.] {
+                    self.line(p + vec2(s * 9., 0.), p + vec2(-s * 9., j * 19.), 5.7, WHITE);
+                }
             }
         }
-        let p = vec2(w - 91., h - 143.);
-        let gas = g.input.gas > 0.;
-        // Tall accelerator and short brake, independent hit zones for two thumbs.
-        self.rect(p, vec2(112., 76.), if gas { ORANGE } else { INK });
-        for s in [-1., 1.] {
-            let o = p + vec2(0., s * 38.);
-            self.arc(
-                o,
-                56.,
-                56.,
-                s * TAU * 0.25,
-                TAU * 0.5,
-                if gas { ORANGE } else { INK },
-            );
-            self.arc(o, 56., 1.8, s * TAU * 0.25, TAU * 0.5, OUTLINE);
-            self.line(
-                p + vec2(55. * s, -38.),
-                p + vec2(55. * s, 38.),
-                1.8,
-                OUTLINE,
-            );
-        }
-        for i in -2..=2 {
-            self.pill(vec2(p.x + i as f32 * 10., p.y), 5., 5., WHITE);
-            self.rect(
-                p + vec2(i as f32 * 10., 0.),
-                vec2(4.7, 62. - (i as f32).abs() * 5.),
-                WHITE,
-            );
-        }
-        let p = vec2(w - 231., h - 110.);
-        self.button(p, 57., g.input.brake > 0.);
-        for j in [-1., 0., 1.] {
-            self.pill(p + vec2(0., j * 12.), 51. - j.abs() * 5., 5.4, WHITE);
-        }
+        self.accelerator(vec2(w - 91., h - 143.), g.input.gas);
+        self.brake_pedal(vec2(w - 231., h - 110.), g.input.brake);
         let p = vec2(w - 231., h - 263.);
         self.button(p, 45., g.input.hand);
         for s in [-1., 1.] {
@@ -508,6 +703,52 @@ impl Hud {
                 16.,
                 WHITE,
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pedal_fill_is_clipped_to_level_and_silhouette() {
+        let mut hud = Hud::default();
+        let square = [
+            vec2(-10., -10.),
+            vec2(10., -10.),
+            vec2(10., 10.),
+            vec2(-10., 10.),
+        ];
+        hud.analog_fill(&square, 2.5, ORANGE);
+        assert_eq!(hud.0.len(), 6);
+        let mut area = 0.;
+        for tri in hud.0.chunks_exact(3) {
+            let a = Vec2::from_array(tri[0].pos);
+            let b = Vec2::from_array(tri[1].pos);
+            let c = Vec2::from_array(tri[2].pos);
+            for p in [a, b, c] {
+                assert!((-10. ..=10.).contains(&p.x));
+                assert!((2.5..=10.).contains(&p.y));
+            }
+            area += (b - a).perp_dot(c - a).abs() * 0.5;
+        }
+        assert!((area - 150.).abs() < 1e-4);
+    }
+
+    #[test]
+    fn virtual_wheel_stays_in_touch_region_at_full_lock() {
+        let center = vec2(178., 576.);
+        for steer in [-1., -0.5, 0., 0.5, 1.] {
+            let mut hud = Hud::default();
+            hud.steering_wheel(center, steer);
+            assert!(!hud.0.is_empty());
+            for v in hud.0 {
+                let p = Vec2::from_array(v.pos);
+                assert!(p.is_finite());
+                assert!(p.x > 0. && p.x < 362.);
+                assert!(p.y > 450. && p.y < 720.);
+            }
         }
     }
 }

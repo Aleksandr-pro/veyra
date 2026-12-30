@@ -1,10 +1,12 @@
+mod controls;
 pub mod coupe;
-mod huracan;
+pub use controls::ControlPreferences;
 mod effects;
 mod feedback;
 mod foliage;
 mod gl;
 mod hud;
+mod huracan;
 mod materials;
 pub mod mesh;
 pub mod physics;
@@ -26,6 +28,7 @@ use std::f32::consts::TAU;
 #[derive(Clone, Copy)]
 enum Action {
     Steer,
+    Wheel,
     Gas,
     Brake,
     Hand,
@@ -36,12 +39,20 @@ enum Action {
 struct Touch {
     id: i32,
     p: Vec2,
+    origin: Vec2,
+    value: f32,
+    radial: bool,
     kind: Action,
 }
 
 const PINS: [Vec2; 3] = [START, PLAZA, Vec2::new(-249., -154.)];
 pub struct Game {
     map_open: bool,
+    controls_open: bool,
+    wheel_controls: bool,
+    assisted_steering: bool,
+    steering_sensitivity: usize,
+    wheel_visual: f32,
     pub world: World,
     pub car: Car,
     first_map: Option<scenery::MapMesh>,
@@ -96,6 +107,11 @@ impl Game {
             first_map,
             input: Input::default(),
             map_open: false,
+            controls_open: false,
+            wheel_controls: true,
+            assisted_steering: true,
+            steering_sensitivity: 1,
+            wheel_visual: 0.,
             keys: 0,
             touches: Vec::with_capacity(10),
             layout: vec2(1440., 720.),
@@ -161,6 +177,7 @@ impl Game {
         self.effects = effects::Effects::default();
         self.motion = feedback::Motion::default();
         self.map_open = false;
+        self.controls_open = false;
         self.paused = false;
     }
     pub fn suspend(&mut self) {
@@ -168,11 +185,17 @@ impl Game {
         self.audio.quiet();
         self.motion.pulse = 0;
         self.map_open = false;
+        self.controls_open = false;
         self.paused = true;
         self.acc = 0.;
     }
     pub fn pause(&mut self) {
         if self.paused {
+            if self.controls_open {
+                self.controls_open = false;
+                self.cancel_input();
+                return;
+            }
             self.map_open = false;
             self.paused = false;
             self.cancel_input()
@@ -184,6 +207,7 @@ impl Game {
         self.touches.clear();
         self.keys = 0;
         self.input = Input::default();
+        self.wheel_visual = 0.;
     }
     fn cycle_camera(&mut self) {
         self.camera = (self.camera + 1) % 4;
@@ -223,22 +247,74 @@ impl Game {
         }
         self.keys |= 1 << id;
     }
+    pub fn control_preferences(&self) -> ControlPreferences {
+        ControlPreferences {
+            wheel: self.wheel_controls,
+            assisted: self.assisted_steering,
+            sensitivity: self.steering_sensitivity,
+        }
+    }
+    pub fn set_control_preferences(&mut self, p: ControlPreferences) {
+        self.cancel_input();
+        self.wheel_controls = p.wheel;
+        self.assisted_steering = p.assisted;
+        self.steering_sensitivity = p.sensitivity.min(2);
+    }
+    /// MOVE cannot create a new gesture after pause, reset, cancelled input,
+    /// screen resize or focus loss. Real DOWN events still use touch().
+    pub fn touch_move(&mut self, id: i32, x: f32, y: f32) {
+        if self.touches.iter().any(|t| t.id == id) {
+            self.touch(id, x, y, true);
+        }
+    }
     pub fn touch(&mut self, id: i32, x: f32, y: f32, down: bool) {
-        let p = vec2(x, y) / self.unit;
-        if let Some(i) = self.touches.iter().position(|t| t.id == id) {
-            if !down {
+        // Always honor UP, even if the platform supplies invalid coordinates.
+        if !down {
+            if let Some(i) = self.touches.iter().position(|t| t.id == id) {
                 self.touches.swap_remove(i);
-            } else {
-                if matches!(self.touches[i].kind, Action::Look) {
-                    self.look_up =
-                        (self.look_up + (p.y - self.touches[i].p.y) * 0.00185).clamp(-0.23, 0.46);
-                    self.orbit = wrap(self.orbit + (p.x - self.touches[i].p.x) * 0.007);
-                }
-                self.touches[i].p = p;
             }
             return;
         }
-        if !down || self.touches.len() >= 10 {
+        if !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        let p = vec2(x, y) / self.unit;
+        if !p.is_finite() {
+            return;
+        }
+        if let Some(i) = self.touches.iter().position(|t| t.id == id) {
+            {
+                let t = &mut self.touches[i];
+                match t.kind {
+                    Action::Look => {
+                        self.look_up = (self.look_up + (p.y - t.p.y) * 0.00185).clamp(-0.23, 0.46);
+                        self.orbit = wrap(self.orbit + (p.x - t.p.x) * 0.007);
+                    }
+                    Action::Wheel => {
+                        t.value = (t.value
+                            + controls::wheel_delta(
+                                t.p,
+                                p,
+                                controls::wheel_center(self.layout.y),
+                                t.radial,
+                            ))
+                        .clamp(-1., 1.);
+                    }
+                    Action::Gas | Action::Brake => {
+                        t.value = controls::pedal_value(
+                            t.origin,
+                            p,
+                            self.layout.y,
+                            matches!(t.kind, Action::Gas),
+                        );
+                    }
+                    _ => {}
+                }
+                t.p = p;
+            }
+            return;
+        }
+        if self.touches.len() >= 10 {
             return;
         }
         let (w, h) = (self.layout.x, self.layout.y);
@@ -262,9 +338,38 @@ impl Game {
             }
             Action::Button
         } else if self.paused {
-            let origin = vec2(w * 0.5, h * 0.5);
-            let d = p - origin;
-            if d.x.abs() < min_menu(w) * 0.5 {
+            let d = p - self.layout * 0.5;
+            if self.controls_open {
+                let row_width = min_menu(w);
+                let divider = -0.095 * row_width;
+                let area = 0.595 * row_width - 14.;
+                let choice = |count: usize| {
+                    if d.x >= divider && d.x <= divider + area {
+                        Some(
+                            (((d.x - divider) / area * count as f32).floor() as usize)
+                                .min(count - 1),
+                        )
+                    } else {
+                        None
+                    }
+                };
+                if d.x.abs() < row_width * 0.5 {
+                    if (d.y + 125.).abs() < 28. {
+                        self.wheel_controls = choice(2).map_or(!self.wheel_controls, |s| s == 0);
+                    } else if (d.y + 55.).abs() < 28. {
+                        self.assisted_steering =
+                            choice(2).map_or(!self.assisted_steering, |s| s == 0);
+                    } else if (d.y - 15.).abs() < 28. {
+                        self.steering_sensitivity =
+                            choice(3).unwrap_or((self.steering_sensitivity + 1) % 3);
+                    } else if d.x.abs() < 153. && (d.y - 235.).abs() < 31. {
+                        self.controls_open = false;
+                    }
+                }
+            } else if (p.x - (w - 120.)).abs() < 103. && (p.y - 80.).abs() < 24. {
+                self.controls_open = true;
+                self.cancel_input();
+            } else if d.x.abs() < min_menu(w) * 0.5 {
                 let index = (d.y + 170.) / 66.;
                 if (0.0..7.0).contains(&index) {
                     match index.floor() as i32 {
@@ -300,7 +405,14 @@ impl Game {
             self.suspend();
             self.map_open = true;
             Action::Button
-        } else if p.x < 362. && p.y > h - 219. {
+        } else if self.wheel_controls && p.distance(controls::wheel_center(h)) < 127. {
+            // A second finger cannot steal an existing wheel gesture.
+            if self.touches.iter().any(|t| matches!(t.kind, Action::Wheel)) {
+                Action::Button
+            } else {
+                Action::Wheel
+            }
+        } else if !self.wheel_controls && p.x < 362. && p.y > h - 219. {
             Action::Steer
         } else if hit(w - 231., h - 263., 65.) {
             Action::Hand
@@ -311,7 +423,21 @@ impl Game {
         } else {
             Action::Look
         };
-        self.touches.push(Touch { id, p, kind });
+        let radial =
+            matches!(kind, Action::Wheel) && controls::radial_grip(p, controls::wheel_center(h));
+        let value = if matches!(kind, Action::Gas | Action::Brake) {
+            1.
+        } else {
+            0.
+        };
+        self.touches.push(Touch {
+            id,
+            p,
+            origin: p,
+            value,
+            radial,
+            kind,
+        });
     }
     fn controls(&mut self) {
         let held = |id: u32| (self.keys & (1u32 << id)) != 0;
@@ -322,21 +448,55 @@ impl Game {
             hand: held(4),
             drift: self.drift,
         };
+        let mut left = 0f32;
+        let mut right = 0f32;
+        let mut arrows = false;
         for t in &self.touches {
             match t.kind {
                 Action::Steer => {
                     let dx = t.p.x - 178.;
-                    input.steer = dx.signum() * ((dx.abs() - 4.) / 54.).clamp(0., 1.);
+                    let v = dx.signum() * ((dx.abs() - 4.) / 54.).clamp(0., 1.);
+                    if v < 0. {
+                        left = left.max(-v);
+                    } else {
+                        right = right.max(v);
+                    }
+                    arrows = true;
                 }
-                Action::Gas => input.gas = 1.,
-                Action::Brake => input.brake = 1.,
+                Action::Wheel => input.steer = t.value,
+                Action::Gas => input.gas = input.gas.max(t.value),
+                Action::Brake => input.brake = input.brake.max(t.value),
                 Action::Hand => input.hand = true,
                 _ => (),
             }
         }
+        if arrows {
+            input.steer = right - left;
+        }
+        // The virtual rim exactly follows a captured thumb; sensitivity
+        // changes the wheel-to-road mapping, not the displayed rim angle.
+        if self.touches.iter().any(|t| matches!(t.kind, Action::Wheel)) || input.steer.abs() > 0.001
+        {
+            self.wheel_visual = input.steer;
+        }
+        input.steer = controls::sensitivity(input.steer, self.steering_sensitivity);
+        // Full brake wins over an accidentally held accelerator in assisted
+        // mode. Simulation keeps separate pedal channels for expert drivers.
+        if self.assisted_steering && input.brake > 0.72 {
+            input.gas *= 1. - smooth((input.brake - 0.72) / 0.28);
+        }
         self.input = input;
     }
     fn simulate(&mut self) {
+        if self.input.steer.abs() < 0.001
+            && !self.touches.iter().any(|t| matches!(t.kind, Action::Wheel))
+        {
+            self.wheel_visual *= (-DT * 14.).exp();
+            if self.wheel_visual.abs() < 0.003 {
+                self.wheel_visual = 0.;
+            }
+        }
+        self.car.set_steering_assist(self.assisted_steering);
         self.car.step(&self.world, self.input);
         self.clock += DT;
         self.motion.step(&self.car, self.clock, self.vibration);
@@ -354,8 +514,15 @@ impl Game {
             self.orbit *= 0.964;
             self.look_up *= 0.964;
         }
-        self.motion.camera_step(&self.car, &self.world, self.camera, self.view_yaw,
-            self.view_pitch, self.orbit, self.look_up);
+        self.motion.camera_step(
+            &self.car,
+            &self.world,
+            self.camera,
+            self.view_yaw,
+            self.view_pitch,
+            self.orbit,
+            self.look_up,
+        );
         let angle = slip.abs().to_degrees();
         if self.car.impact > 0.5 {
             self.combo = 0.;
@@ -395,8 +562,17 @@ impl Game {
         if w == 0 || h == 0 {
             return;
         }
-        self.unit = (h as f32 / 720.).min(w as f32 / 1040.);
-        self.layout = vec2(w as f32, h as f32) / self.unit;
+        let next_unit = (h as f32 / 720.).min(w as f32 / 1040.);
+        let next_layout = vec2(w as f32, h as f32) / next_unit;
+        if (next_unit - self.unit).abs() > 0.0001
+            || next_layout.distance_squared(self.layout) > 0.01
+        {
+            self.touches.clear();
+            self.input = Input::default();
+            self.wheel_visual = 0.;
+        }
+        self.unit = next_unit;
+        self.layout = next_layout;
         if !self.paused && dt > 0. && dt < 0.35 {
             self.perf_time += dt;
             self.perf_n += 1;

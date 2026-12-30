@@ -4,6 +4,8 @@ use crate::{road::*, suspension::Suspension};
 use glam::{vec2, Vec2};
 #[path = "contact.rs"]
 mod contact;
+#[path = "handling.rs"]
+mod handling;
 pub const DT: f32 = 1. / 120.;
 // Estimated running masses, not the author's measured concept. The 2.72 m
 // imported mesh wheelbase is retained; the CG is moved 0.10 m rearward to
@@ -97,6 +99,7 @@ pub struct Car {
     pub front_share: f32,
     pub(crate) mass: f32,
     stock_reference: bool,
+    steering_assist: bool,
     pub distance: f32,
     pub impact: f32,
     pub hit_kind: Material,
@@ -132,6 +135,7 @@ impl Car {
             front_share: 0.30,
             mass: MASS,
             stock_reference: false,
+            steering_assist: true,
             distance: 0.,
             impact: 0.,
             hit_kind: Material::Post,
@@ -156,6 +160,11 @@ impl Car {
         self.mass = if stock { STOCK_MASS } else { MASS };
         self.ride.set_mass(self.mass);
         self.boost = 0.;
+    }
+    /// Normal adds driver-input steering/yaw stabilization. Simulation keeps
+    /// speed-bounded direct steering and all factory tire/ABS/TCS dynamics.
+    pub fn set_steering_assist(&mut self, enabled: bool) {
+        self.steering_assist = enabled;
     }
     pub(super) fn yaw_inertia(&self) -> f32 {
         IZ * self.mass / MASS
@@ -202,31 +211,21 @@ impl Car {
         self.brake = brake.clamp(0., 1.);
         let grip = if cmd.drift { 0.94 } else { 1.0 };
         let sideslip = v.atan2(u.abs().max(3.));
-        let assist = if cmd.drift { 0.35 } else { 0.68 };
-        // Increased steering travel at parking speeds, with a progressive
-        // reduction as speed rises. Preserve fine control around centre.
-        let max_lock = 0.028
-            + 0.562 / (1. + (speed / 10.6).powi(2))
-            + if cmd.drift {
-                0.17 * smooth(speed / 6.) * (1. - smooth((speed - 18.) / 30.))
-            } else {
-                0.
-            };
-        let counter = if u > 1. {
-            smooth((u - 3.) / 6.) * (sideslip * assist - self.spin * 0.052)
-        } else {
-            0.
-        };
-        let stick = cmd.steer.clamp(-1., 1.);
-        let steering = stick * (0.76 + 0.24 * stick.abs());
-        let desired = (steering * max_lock + counter).clamp(-STEERING_LOCK, STEERING_LOCK);
-        let centering = (self.steer - desired) * self.steer > 0.;
-        let rate = ((2.9 - speed * 0.054).max(0.85) + 0.74 * (1. - smooth(speed / 15.)))
-            * if centering { 1.15 } else { 1. };
+        let steering = handling::Steering::plan(
+            self,
+            &cmd,
+            u,
+            speed,
+            sideslip,
+            world.wet,
+            self.steering_assist,
+        );
         self.steer = approach(
             self.steer,
-            desired,
-            rate.min(3.68).min((desired - self.steer).abs() * 20.),
+            steering.angle,
+            steering
+                .slew
+                .min((steering.angle - self.steer).abs() * steering.response),
         );
         // The centre clutch joins two different tire radii. Use average
         // peripheral speed, referred to the rear final drive; wheelspin cannot
@@ -534,19 +533,7 @@ impl Car {
         self.accel = self
             .accel
             .lerp((forces / self.mass).clamp_length_max(17.), 0.102);
-        let esc = if cmd.hand {
-            0.52
-        } else if cmd.drift {
-            0.58 + smooth((sideslip.abs() - 0.28) / 0.35) * 2.0
-        } else {
-            1.9
-        };
-        let damper = (0.36 + smooth(speed / 5.) * esc) * self.spin
-            - if u > 2. && !cmd.hand {
-                smooth((sideslip.abs() - 0.27) / 0.40) * sideslip.signum() * 3.2
-            } else {
-                0.
-            };
+        let damper = steering.yaw_drag(self.spin, &cmd, self.impact);
         self.spin = (self.spin + (moment / self.yaw_inertia() - damper) * DT).clamp(-3.9, 3.9);
         self.vel += (r * forces.x + f * forces.y) * (DT / self.mass);
         if speed < 0.15 && gas < 0.02 && resultant > 100. {
