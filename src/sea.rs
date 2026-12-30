@@ -59,13 +59,17 @@ fn spectrum() -> Vec<u8> {
 }
 pub struct Sea {
     program: Program,
-    mesh: Buffer,
+    mesh: IndexedBuffer,
+    chunks:Vec<crate::indexed::Chunk>,
     waves: u32,
     bed: u32,
 }
 impl Sea {
-    pub fn mesh_count(&self) -> usize {
-        self.mesh.count as usize
+    pub(crate) fn reflection_visible(&self,vp:glam::Mat4,pos:glam::Vec3)->bool{
+        // Beyond 410 m the existing shader has zero scene-reflection weight.
+        // Conservative test only of camera-visible water that could sample it.
+        let f=crate::visibility::Frustum::from_matrix(vp);
+        self.chunks.iter().any(|c|c.bounds.distance_squared(pos)<410.*410.&&f.classify(c.bounds)!=crate::visibility::Visibility::Outside)
     }
     pub unsafe fn new() -> Self {
         let program = Program::new(
@@ -93,11 +97,14 @@ impl Sea {
         );
         glGenerateMipmap(TEX);
         glTexParameteri(TEX, 0x2801, 0x2703);
-        let mut mesh = Buffer::new(false);
-        mesh.set(&surface().0, false);
+        let mut g=crate::indexed::Geometry::default();
+        // Ocean waves displace vertices by at most 0.225m, so padded bounds
+        // remain valid at every time and quality setting.
+        let chunks=g.append(&surface().0,96.,1,0.30);
+        let mut mesh=IndexedBuffer::new();mesh.set(&g);
         Self {
             program,
-            mesh,
+            mesh,chunks,
             waves,
             bed: 0,
         }
@@ -109,7 +116,9 @@ impl Sea {
         eye: glam::Vec4,
         sun: glam::Vec4,
         reflection: Option<u32>,
-    ) {
+    ) -> (usize,usize) {
+        let frustum=crate::visibility::Frustum::from_matrix(cam);
+        if !self.chunks.iter().any(|c|frustum.classify(c.bounds)!=crate::visibility::Visibility::Outside){return (0,0);}
         if self.bed == 0 {
             let heights: Vec<_> = world.bed.iter().map(|h| ((h + 6.) * 21.25) as u8).collect();
             self.bed = mono(GRID_X as i32, GRID_Z as i32, &heights, false);
@@ -131,6 +140,17 @@ impl Sea {
             ),
         );
         vec(self.program.loc(c"bedOffset"), glam::vec4(HALF+STEP*0.5,HALF+STEP*0.5,0.,0.));
-        self.mesh.all();
+        self.mesh.bind();let mut run:Option<(usize,usize)>=None;let mut draws=0;let mut tris=0;
+        for chunk in &self.chunks {
+            if frustum.classify(chunk.bounds)==crate::visibility::Visibility::Outside{continue;}
+            tris+=chunk.count/3;
+            if let Some((first,count))=run{
+                if first+count==chunk.first{run=Some((first,count+chunk.count));continue;}
+                self.mesh.range(first,count);draws+=1;
+            }
+            run=Some((chunk.first,chunk.count));
+        }
+        if let Some((first,count))=run{self.mesh.range(first,count);draws+=1;}
+        (draws,tris)
     }
 }

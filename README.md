@@ -1,10 +1,16 @@
 # VEYRA · Costa Luce
 
-**Игровая альфа 0.6.3 Preview · Quarry Geology** · Android ARM64, OpenGL ES 3.0
+**Игровая альфа 0.6.4 Preview · Mobile Visibility Engine** · Android ARM64, OpenGL ES 3.0
 
-Новый подписанный APK 0.6.3 доступен целиком во вложении чата. [Сохранённые части APK и контрольная сумма](releases/0.6.3/) · [Предыдущая 0.6.2](https://raw.githubusercontent.com/Aleksandr-pro/veyra/world/terrain-engine/releases/0.6.2/VEYRA-0.6.2-preview-arm64.apk) · [Стабильная 0.5.2](https://raw.githubusercontent.com/Aleksandr-pro/veyra/main/releases/0.5.2/VEYRA-0.5.2-preview-arm64.apk) · [Методика и восстановление файла](docs/QUARRY-GEOLOGY.md)
+[Скачать 0.6.4 Preview APK напрямую](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.6.4-preview/VEYRA-0.6.4-preview-arm64.apk) · [Предыдущая 0.6.3](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.6.3-preview/VEYRA-0.6.3-preview-arm64.apk) · [Контрольная сумма](releases/0.6.4/SHA256SUMS) · [Методика и измерения](docs/MOBILE-ENGINE.md)
 
-**Отдельная версия для тестирования:** `world/quarry-geology`. Прежние релизы и ветка автопарка сохранены; остальные острова не переработаны.
+**Отдельная версия:** `engine/mobile-visibility`. Все прежние релизы, ассеты и игровая карта сохранены.
+
+### 0.6.4 Preview · Оптимизация Rust/GLES-движка
+
+- Иерархическое отсечение BVH и точный шестиплоскостной frustum culling с отдельными объёмами видимости камеры, теней и отражений. Соседние видимые блоки объединяются для GPU.
+- Индексация без потерь: точные вершины, неизменные треугольники, прежние модели. Память статических видеобуферов карты 154 → 89 МБ. Послойная загрузка исходных фототекстур без изменения качества, отдельные оптимизированные программы грунта и теней.
+- На программном GLES-рендерере в тех же шести сценах время кадра сокращено на 33–45%; три контрольных кадра карьера совпадают с прежними пиксель в пиксель. 104 теста и 48 кадров движения/поворота камеры без GL-ошибок. FPS физического Android пока не измерялся. [Подробности](docs/MOBILE-ENGINE.md).
 
 ### 0.6.3 Preview · Карьер
 
@@ -52,7 +58,7 @@
 
 [Стеллажи и коробки](docs/workshop-storage.jpg) · [Верстак](docs/workshop-bench.jpg) · [Четыре рабочих зоны](docs/workshop-overview.jpg) · [Прозрачное остекление](docs/garage-glass-inside.jpg) · [Карта](docs/my-garage-map.jpg)
 
-Для Android 8.0 и новее, ARM64 и OpenGL ES 3.0 скачай APK и открой его в «Загрузках». **VEYRA 0.6.3 Preview** — отдельный пакет, устанавливаемый рядом со старой версией. Обычный APK обновляется при совпадении подписи. Игра нативная, без браузера.
+Для Android 8.0 и новее, ARM64 и OpenGL ES 3.0 скачай APK и открой его в «Загрузках». **VEYRA 0.6.4 Preview** — отдельный пакет, устанавливаемый рядом со старой версией. Обычный APK обновляется при совпадении подписи. Игра нативная, без браузера.
 
 ### 0.5.2 · Workshop Detail
 

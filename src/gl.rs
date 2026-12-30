@@ -30,10 +30,10 @@ extern "C" {
     pub fn glGenBuffers(n: i32, out: *mut u32);
     pub fn glBindBuffer(t: u32, b: u32);
     pub fn glBufferData(t: u32, n: isize, p: *const c_void, usage: u32);
-    pub fn glBufferSubData(t: u32, offset: isize, n: isize, p: *const c_void);
     pub fn glEnableVertexAttribArray(i: u32);
     pub fn glVertexAttribPointer(i: u32, n: i32, ty: u32, norm: u8, stride: i32, p: *const c_void);
     pub fn glDrawArrays(mode: u32, first: i32, count: i32);
+    pub fn glDrawElements(mode:u32,count:i32,kind:u32,offset:*const c_void);
     pub fn glDrawArraysInstanced(mode: u32, first: i32, count: i32, instances: i32);
     pub fn glVertexAttribDivisor(index: u32, divisor: u32);
     pub fn glGenTextures(n: i32, out: *mut u32);
@@ -57,11 +57,13 @@ extern "C" {
         data: *const c_void,
     );
     pub fn glTexImage3D(t:u32,level:i32,internal:i32,w:i32,h:i32,depth:i32,border:i32,format:u32,ty:u32,data:*const c_void);
+    pub fn glTexSubImage3D(t:u32,level:i32,x:i32,y:i32,z:i32,w:i32,h:i32,depth:i32,format:u32,ty:u32,data:*const c_void);
     pub fn glGenerateMipmap(t: u32);
     pub fn glGenFramebuffers(n: i32, out: *mut u32);
     pub fn glBindFramebuffer(t: u32, f: u32);
     pub fn glFramebufferTexture2D(t: u32, a: u32, target: u32, tex: u32, level: i32);
     pub fn glCheckFramebufferStatus(t: u32) -> u32;
+    pub fn glInvalidateFramebuffer(t:u32,n:i32,attachments:*const u32);
     pub fn glDrawBuffers(n: i32, mode: *const u32);
     pub fn glReadBuffer(mode: u32);
     pub fn glActiveTexture(t: u32);
@@ -78,7 +80,7 @@ pub const TEX: u32 = 0x0de1;
 pub const TEX_ARRAY:u32=0x8c1a;
 pub const DEPTH: u32 = 0x0b71;
 pub const BLEND: u32 = 0x0be2;
-pub struct Program(pub u32);
+pub struct Program(pub u32, std::cell::RefCell<std::collections::HashMap<usize,i32>>);
 impl Program {
     pub unsafe fn new(v: &str, f: &str) -> Self {
         let p = glCreateProgram();
@@ -113,12 +115,16 @@ impl Program {
             );
         }
         glUseProgram(p);
-        Self(p)
+        Self(p, std::cell::RefCell::new(std::collections::HashMap::new()))
     }
-    pub unsafe fn loc(&self, name: &std::ffi::CStr) -> i32 {
-        glGetUniformLocation(self.0, name.as_ptr())
+    pub unsafe fn loc(&self, name: &'static std::ffi::CStr) -> i32 {
+        // Uniform locations belong to this linked program and never change.
+        // Avoid repeated GLES driver lookups during every render pass.
+        let key=name.as_ptr() as usize;
+        if let Some(&loc)=self.1.borrow().get(&key){return loc;}
+        let loc=glGetUniformLocation(self.0,name.as_ptr());self.1.borrow_mut().insert(key,loc);loc
     }
-    pub unsafe fn sampler(&self, name: &std::ffi::CStr, unit: i32) {
+    pub unsafe fn sampler(&self, name: &'static std::ffi::CStr, unit: i32) {
         glUniform1i(self.loc(name), unit)
     }
     pub unsafe fn bind(&self) {
@@ -176,17 +182,51 @@ impl Buffer {
         glDrawArrays(4, 0, self.count);
     }
 }
+// GLES 3 core indexed triangle buffer. One VAO, one vertex buffer and one
+// 32-bit index buffer; no vendor extension or loss of vertex precision.
+pub struct IndexedBuffer { pub(crate) buffer:Buffer, ebo:u32, pub count:i32, pub(crate) bounds:crate::visibility::Bounds }
+impl IndexedBuffer{
+    pub unsafe fn new()->Self{
+        let buffer=Buffer::new(false);let mut ebo=0;glGenBuffers(1,&mut ebo);
+        glBindBuffer(0x8893,ebo);
+        Self{buffer,ebo,count:0,bounds:crate::visibility::Bounds::empty()}
+    }
+    pub unsafe fn set(&mut self,g:&crate::indexed::Geometry){
+        self.buffer.bind();self.buffer.set(&g.vertices,false);
+        glBindBuffer(0x8893,self.ebo);
+        glBufferData(0x8893,std::mem::size_of_val(g.indices.as_slice())as isize,g.indices.as_ptr().cast(),0x88e4);
+        self.count=g.indices.len().try_into().expect("indexed mesh too large");
+        let mut bounds=crate::visibility::Bounds::empty();for v in &g.vertices{bounds.add(glam::Vec3::from(v.p));}
+        self.bounds=bounds.padded(0.025);
+    }
+    pub unsafe fn from_vertices(v:&[crate::mesh::Vertex])->Self{
+        let g=crate::indexed::Geometry::single(v);let mut b=Self::new();b.set(&g);b
+    }
+    pub unsafe fn bind(&self){self.buffer.bind();}
+    pub unsafe fn range(&self,first:usize,count:usize){
+        debug_assert!(first+count<=self.count as usize);
+        glDrawElements(4,count as i32,0x1405,(first*4) as *const c_void);
+    }
+    pub unsafe fn all(&self){self.bind();self.range(0,self.count as usize);}
+}
 pub unsafe fn bind(unit: u32, t: u32) {
     glActiveTexture(0x84c0 + unit);
     glBindTexture(TEX, t)
 }
 pub unsafe fn bind_array(unit:u32,t:u32){glActiveTexture(0x84c0+unit);glBindTexture(TEX_ARRAY,t);}
-pub unsafe fn texture_array(w:i32,h:i32,layers:i32,pixels:&[u8])->u32 {
-    assert_eq!(pixels.len(),w as usize*h as usize*layers as usize*3);
+pub unsafe fn begin_texture_array(w:i32,h:i32,layers:i32)->u32 {
     let mut t=0;
     glGenTextures(1,&mut t);glBindTexture(TEX_ARRAY,t);
     for(k,v)in[(0x2801,0x2703),(0x2800,0x2601),(0x2802,0x2901),(0x2803,0x2901)] {glTexParameteri(TEX_ARRAY,k,v);}
-    glTexImage3D(TEX_ARRAY,0,0x8051,w,h,layers,0,0x1907,0x1401,pixels.as_ptr().cast());
+    // Allocate storage without a temporary packed copy of all layers.
+    glTexImage3D(TEX_ARRAY,0,0x8051,w,h,layers,0,0x1907,0x1401,null());
+    t
+}
+pub unsafe fn texture_array_layer(w:i32,h:i32,layer:i32,pixels:&[u8]){
+    assert_eq!(pixels.len(),w as usize*h as usize*3);
+    glTexSubImage3D(TEX_ARRAY,0,0,0,layer,w,h,1,0x1907,0x1401,pixels.as_ptr().cast());
+}
+pub unsafe fn finish_texture_array(){
     glGenerateMipmap(TEX_ARRAY);
     // Preserve detail at low chase-camera angles. Extension is optional on
     // GLES3 and disabled entirely when unavailable (including the web host).
@@ -198,7 +238,6 @@ pub unsafe fn texture_array(w:i32,h:i32,layers:i32,pixels:&[u8])->u32 {
             if limit.is_finite()&&limit>=2.{glTexParameterf(TEX_ARRAY,0x84fe,limit.min(4.));}
         }
     }
-    t
 }
 pub unsafe fn texture() -> u32 {
     let mut t = 0;

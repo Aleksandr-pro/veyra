@@ -1,4 +1,6 @@
 use crate::{huracan, gl::*, mesh::*, physics::*, road::*, scenery, Game};
+use crate::indexed::{self,DrawTile};
+use crate::visibility::{Bvh,Frustum,Visibility};
 use glam::{vec2, vec3, vec4, Mat4, Vec3, Vec4, Vec3Swizzles};
 const TRI: &str = include_str!("../shaders/triangle.vert");
 const SUN: Vec3 = Vec3::new(0.367, 0.125, -0.922);
@@ -14,11 +16,20 @@ struct WorldProgram {
     light: i32,
 }
 impl WorldProgram {
-    unsafe fn new() -> Self {
-        let p = Program::new(
-            include_str!("../shaders/world.vert"),
-            include_str!("../shaders/world.frag"),
-        );
+    unsafe fn new() -> Self {Self::new_material(None)}
+    unsafe fn new_material(material:Option<i32>)->Self {
+        let original=include_str!("../shaders/world.frag");
+        // Compile the exact same shader math with a constant material ID.
+        // These are main-view-only opaque terrain variants. Constant-folding
+        // removes the unrelated vehicle/foliage/architecture shader paths and
+        // all clip/discard operations, enabling normal early depth testing.
+        let variant=material.map(|m|{
+            let mut src=original.replace(" int m=materialId;",&format!(" const int m={m};"));
+            let a=src.find(" bool mirrored=dynamics.w>.5;").expect("world shader mirror block");
+            let b=src.find(" bool panel=").expect("world shader panel block");
+            src.replace_range(a..b," const bool mirrored=false;\n");src
+        });
+        let p=Program::new(include_str!("../shaders/world.vert"),variant.as_deref().unwrap_or(original));
         p.sampler(c"grain", 0);
         p.sampler(c"shade", 1);
         p.sampler(c"mirror", 2);
@@ -46,11 +57,14 @@ impl WorldProgram {
 }
 pub struct Renderer {
     scene: WorldProgram,
+    road_scene:WorldProgram,
+    ground_scene:WorldProgram,
     sky: Program,
     post: Program,
     ui: Program,
     depth: Program,
-    map: Buffer,
+    depth_solid:Program,
+    map: IndexedBuffer,
     garage_doors:Buffer,
     garage_door_draw:f32,
     garage_door_shadow:f32,
@@ -64,15 +78,30 @@ pub struct Renderer {
     glass_reflection_clock:f32,
     glass_reflection_wet:bool,
     pub glass_reflections:u32,
-    body: Buffer,
-    cockpit: Buffer,
-    steering: Buffer,
-    tire: Buffer,
-    caliper: Buffer,
+    body: IndexedBuffer,
+    cockpit: IndexedBuffer,
+    steering: IndexedBuffer,
+    tire: IndexedBuffer,
+    caliper: IndexedBuffer,
     hud: Buffer,
     fx: Buffer,
     empty: u32,
-    tiles: Vec<scenery::Tile>,
+    tiles: Vec<DrawTile>,
+    tile_bvh:Bvh,
+    tile_candidates:Vec<usize>,
+    pub bvh_nodes:usize,
+    pub bvh_rejected_tiles:usize,
+    meadow_grid:std::collections::HashMap<(i32,i32),Vec<usize>>,
+    meadow_candidates:Vec<usize>,
+    meadow_radius:f32,
+    pub map_source_vertices:usize,
+    pub map_unique_vertices:usize,
+    pub map_gpu_bytes:usize,
+    pub map_chunks:usize,
+    pub visible_chunks:usize,
+    pub culled_chunks:usize,
+    pub map_triangles:usize,
+    pub water_triangles:usize,
     noise: u32,
     materials: [u32; 6],
     earth_materials:[u32;3],
@@ -224,6 +253,9 @@ impl Renderer {
     pub fn new() -> Self {
         unsafe {
             let scene = WorldProgram::new();
+            let road_scene=WorldProgram::new_material(Some(40));
+            // IDs 2, 90 and 91 share the exact same natural-ground path.
+            let ground_scene=WorldProgram::new_material(Some(90));
             let glass_shader=Program::new(include_str!("../shaders/world.vert"),include_str!("../shaders/garage_glass.frag"));
             glass_shader.sampler(c"grain",0);
             glass_shader.sampler(c"panorama",6);
@@ -245,6 +277,7 @@ impl Renderer {
                 include_str!("../shaders/depth.frag"),
             );
             depth.sampler(c"foliage", 9);
+            let depth_solid=Program::new("#version 300 es\nlayout(location=0) in vec3 pos;uniform mat4 light;void main(){gl_Position=light*vec4(pos,1.);}","#version 300 es\nprecision highp float;void main(){}");
             let grass = Program::new(
                 include_str!("../shaders/grass.vert"),
                 include_str!("../shaders/grass.frag"),
@@ -267,26 +300,20 @@ impl Renderer {
             let atlas = mono(1024, 384, include_bytes!("../assets/inter.r8"), false);
             let mut empty = 0;
             glGenVertexArrays(1, &mut empty);
-            let mut body = Buffer::new(false);
-            let exterior = huracan::body();
-            body.set(&exterior.0, false);
-            // Driver view uses the author's physical 3D interior. Its glazing
-            // is separated so the road is visible from inside the vehicle.
-            let mut cockpit = Buffer::new(false);
-            cockpit.set(&huracan::cockpit().0, false);
-            let mut steering = Buffer::new(false);
-            steering.set(&huracan::steering_wheel().0, false);
-            let mut tire = Buffer::new(false);
-            tire.set(&huracan::wheel().0, false);
-            let mut caliper = Buffer::new(false);
-            caliper.set(&huracan::caliper().0, false);
+            let body=IndexedBuffer::from_vertices(&huracan::body().0);
+            // Same authored car geometry. Indexed buffers avoid re-transforming
+            // identical vertices, including the repeated four wheel draws.
+            let cockpit=IndexedBuffer::from_vertices(&huracan::cockpit().0);
+            let steering=IndexedBuffer::from_vertices(&huracan::steering_wheel().0);
+            let tire=IndexedBuffer::from_vertices(&huracan::wheel().0);
+            let caliper=IndexedBuffer::from_vertices(&huracan::caliper().0);
             Self {
-                scene,
+                scene,road_scene,ground_scene,
                 sky,
                 post,
                 ui,
-                depth,
-                map: Buffer::new(false),
+                depth,depth_solid,
+                map: IndexedBuffer::new(),
                 garage_doors:Buffer::new(false),
                 garage_door_draw:-1.,
                 garage_door_shadow:-1.,
@@ -309,6 +336,12 @@ impl Renderer {
                 fx: Buffer::new(false),
                 empty,
                 tiles: vec![],
+                tile_bvh:Bvh::default(),tile_candidates:vec![],bvh_nodes:0,bvh_rejected_tiles:0,
+                meadow_grid:std::collections::HashMap::new(),
+                meadow_candidates:vec![],
+                meadow_radius:0.,
+                map_source_vertices:0,map_unique_vertices:0,map_gpu_bytes:0,map_chunks:0,
+                visible_chunks:0,culled_chunks:0,map_triangles:0,water_triangles:0,
                 noise,
                 materials: crate::materials::upload(),
                 earth_materials:crate::materials::upload_earth(),
@@ -347,7 +380,20 @@ impl Renderer {
             .atan()
             .sin_cos();
         self.visible.clear();
-        for patch in &self.meadow {
+        // Index 16m meadow patches by location: visit only nearby buckets,
+        // in original order so alpha-test/depth behavior remains the same.
+        self.meadow_candidates.clear();
+        let origin=cam.pos.xz();let r=range+self.meadow_radius;
+        let lo=((origin-glam::Vec2::splat(r))/16.).floor().as_ivec2();
+        let hi=((origin+glam::Vec2::splat(r))/16.).floor().as_ivec2();
+        for z in lo.y..=hi.y {for x in lo.x..=hi.x {
+            if let Some(indices)=self.meadow_grid.get(&(x,z)){self.meadow_candidates.extend(indices);}
+        }}
+        self.meadow_candidates.sort_unstable();
+        let frustum=Frustum::from_matrix(cam.vp);
+        for &index in &self.meadow_candidates {
+            let patch=&self.meadow[index];
+            if !frustum.sphere(patch.center,patch.radius+1.){continue;}
             let v = patch.center - cam.pos;
             let sq = v.length_squared();
             if sq > (range + patch.radius).powi(2) {
@@ -366,6 +412,7 @@ impl Renderer {
                     let depth = cam.dir.dot(d);
                     let sq = d.length_squared();
                     sq < range * range
+                        && frustum.sphere(Vec3::from(seed.p),2.8)
                         && depth > -2.
                         && (sq - depth * depth) * c * c < (depth * s + 2.).powi(2)
                 }));
@@ -391,55 +438,84 @@ impl Renderer {
         self.draws += 1;
         self.triangles += 4 * self.visible.len();
     }
-    unsafe fn draw_map(&mut self, cam: &Camera, aspect: f32, depth: bool, pass: u32) {
-        self.map.bind();
-        let vertical = (cam.fov * 0.5).tan();
-        let limit = (vertical * (1. + aspect * aspect).sqrt()).atan();
-        let (s, c) = limit.sin_cos();
-        for tile in &self.tiles {
-            if tile.lod!=0 {
-                let radius=[92.,128.,164.][self.quality.clamp(0,2)as usize];
-                let near=tile.lod_center.distance(glam::vec2(cam.pos.x,cam.pos.z))<radius;
-                if (tile.lod==1||tile.lod==3)!=near{continue;}
-            }
-            let delta = tile.center - cam.pos;
-            let dist = delta.length();
-            // Rural fine geometry includes individually modeled crops and
-            // carvings. Keep their full silhouette tiles visible at range.
-            if tile.center.x>500.&&tile.range==152. {
-                let range=[86.,122.,152.][self.quality.clamp(0,2)as usize];
-                if dist>range+tile.radius {continue;}
-            }
-            if pass==3 && tile.range<1000. && (dist>tile.radius+132.||tile.range<160.){continue;}
-            if pass == 2 && tile.range < 1000. && (dist > tile.radius + 316. || tile.range < 160.) {
-                continue;
-            }
-            // Only the sea-facing fringe and far peaks can reach the bay mirror.
-            if pass == 2 && tile.range < 1000. && tile.center.x < 151. && tile.center.z.abs() < 277.
-            {
-                continue;
-            }
-            if pass == 1 && (tile.range < 100. || tile.range > 1000. || dist > tile.radius + 105.) {
-                continue;
-            }
-            if depth {
-                if tile.range < 100. || tile.range > 1000. || dist > tile.radius + 118. {
-                    continue;
-                }
-            } else {
-                let dot = cam.dir.dot(delta);
-                let lateral = (delta.length_squared() - dot * dot).max(0.).sqrt();
-                if dist > tile.range + tile.radius
-                    || dot < -tile.radius
-                    || lateral * c - dot * s > tile.radius
-                {
-                    continue;
-                }
-            }
-            glDrawArrays(4, tile.begin, tile.count);
-            self.draws += 1;
-            self.triangles += tile.count as usize / 3;
+    fn map_program(&self,class:u8)->&Program{
+        match class {1=>&self.road_scene.p,2=>&self.ground_scene.p,3=>&self.depth_solid,4=>&self.depth,_=>&self.scene.p}
+    }
+    unsafe fn setup_terrain_programs(&self,camera:&Camera,eye:Vec4,sun:Vec4,car:Vec4,dyns:Vec4,lamps:&[Vec4;4],mirror:Mat4,garage:Vec4,quarry:Vec4){
+        for p in [&self.road_scene,&self.ground_scene]{
+            p.p.bind();mat(p.vp,camera.vp);mat(p.model,Mat4::IDENTITY);
+            vec(p.eye,eye);vec(p.sun,sun);vec(p.car,car);vec(p.dyns,dyns);vec(p.cockpit_light,Vec4::ZERO);
+            mat(p.light,self.light);mat(p.p.loc(c"mirroredVP"),mirror);
+            glUniform1i(p.p.loc(c"terrainQuality"),self.quality);
+            glUniform4fv(p.p.loc(c"lamps[0]"),4,lamps.as_ptr().cast());
+            vec(p.p.loc(c"garageInfo"),garage);vec(p.p.loc(c"quarryInfo"),quarry);
+            vec(p.p.loc(c"vehicleDirt"),Vec4::ZERO);
         }
+        self.scene.p.bind();
+    }
+    unsafe fn draw_map(&mut self, cam: &Camera, aspect: f32, depth: bool, pass: u32, clip:Vec4) {
+        self.map.bind();
+        // A shadow caster out of camera view can still cast a visible shadow.
+        // Each pass has its own exact view/projection or light matrix.
+        let frustum=Frustum::from_matrix(if depth{self.light}else{cam.vp});
+        let vertical=(cam.fov*0.5).tan();
+        let (s,c)=(vertical*(1.+aspect*aspect).sqrt()).atan().sin_cos();
+        let quality=self.quality.clamp(0,2)as usize;
+        let mut run:Option<(usize,usize,u8)>=None;
+        let mut bound=255u8;
+        let mut draws=0usize;let mut tris=0usize;
+        let mut visible=0usize;let mut culled=0usize;
+        let (visited,rejected)=self.tile_bvh.query(frustum,&mut self.tile_candidates);
+        self.bvh_nodes+=visited;self.bvh_rejected_tiles+=rejected;
+        for &id in &self.tile_candidates {
+            let tile=&self.tiles[id];
+            let parent=&tile.legacy;
+            // Preserve the existing ranges, LOD cutovers and sea/garage
+            // reflection rules; tighten only actual visibility within them.
+            if parent.lod!=0 {
+                let near=parent.lod_center.distance(cam.pos.xz())<[92.,128.,164.][quality];
+                if (parent.lod==1||parent.lod==3)!=near{continue;}
+            }
+            let delta=parent.center-cam.pos;let dist=delta.length();
+            if parent.center.x>500.&&parent.range==152.&&dist>[86.,122.,152.][quality]+parent.radius{continue;}
+            if pass==3&&parent.range<1000.&&(dist>parent.radius+132.||parent.range<160.){continue;}
+            if pass==2&&parent.range<1000.&&(dist>parent.radius+316.||parent.range<160.){continue;}
+            if pass==2&&parent.range<1000.&&parent.center.x<151.&&parent.center.z.abs()<277.{continue;}
+            if pass==1&&(parent.range<100.||parent.range>1000.||dist>parent.radius+105.){continue;}
+            if depth {
+                if parent.range<100.||parent.range>1000.||dist>parent.radius+118.{continue;}
+            }else{
+                let dot=cam.dir.dot(delta);let lateral=(delta.length_squared()-dot*dot).max(0.).sqrt();
+                if dist>parent.range+parent.radius||dot< -parent.radius||lateral*c-dot*s>parent.radius{continue;}
+            }
+            let placement=frustum.classify(tile.bounds);
+            if placement==Visibility::Outside{culled+=tile.chunks.len();continue;}
+            for chunk in &tile.chunks {
+                if (placement!=Visibility::Inside&&frustum.classify(chunk.bounds)==Visibility::Outside)
+                    // The exact same wholly-outside tests as world.frag.
+                    || (pass==1&&(!chunk.reflects_wet||chunk.bounds.projection(clip).1<0.003))
+                    || (pass==2&&chunk.bounds.hi.y<0.)
+                    || (pass==3&&chunk.bounds.projection(clip).1<0.012) {
+                    culled+=1;continue;
+                }
+                visible+=1;tris+=chunk.count/3;
+                let class=if depth {if tile.shadow_cutout{4}else{3}}
+                    else if pass==0{tile.terrain_class}else{0};
+                // Consecutive visible subchunks of the same shader share a
+                // draw. Preserve raster order, including mixed-material tiles.
+                if let Some((first,count,old_class))=run{
+                    if first+count==chunk.first&&class==old_class{run=Some((first,count+chunk.count,class));continue;}
+                    if bound!=old_class{self.map_program(old_class).bind();bound=old_class;}
+                    self.map.range(first,count);draws+=1;
+                }
+                run=Some((chunk.first,chunk.count,class));
+            }
+        }
+        if let Some((first,count,class))=run{if bound!=class{self.map_program(class).bind();}self.map.range(first,count);draws+=1;}
+        // Subsequent door/particle calls still expect the original program.
+        if depth{self.depth.bind();}else{self.scene.p.bind();}
+        self.draws+=draws;self.triangles+=tris;self.map_triangles+=tris;
+        self.visible_chunks+=visible;self.culled_chunks+=culled;
     }
     // Glass blends over the actual world/room behind each pane, using the
     // opaque depth buffer. Draw the further facade first; never put panes in
@@ -474,17 +550,20 @@ impl Renderer {
                 } else {
                     scenery::build(&mut World::new())
                 };
-                self.map.count = map.count as i32;
-                glBindBuffer(0x8892, self.map.vbo);
-                glBufferData(0x8892, (map.count * 20) as isize, std::ptr::null(), 0x88e4);
-                let mut offset = 0;
-                for block in map.blocks {
-                    let size = (block.0.len() * 20) as isize;
-                    glBufferSubData(0x8892, offset, size, block.0.as_ptr().cast());
-                    offset += size;
+                let prepared=indexed::prepare(map);
+                self.map_source_vertices=prepared.original_vertices;
+                self.map_unique_vertices=prepared.geometry.vertices.len();
+                self.map_gpu_bytes=prepared.geometry.vertices.len()*20+prepared.geometry.indices.len()*4;
+                self.map_chunks=prepared.tiles.iter().map(|t|t.chunks.len()).sum();
+                self.map.set(&prepared.geometry);
+                self.tiles=prepared.tiles;
+                self.tile_bvh=Bvh::new(&self.tiles.iter().map(|t|t.bounds).collect::<Vec<_>>());
+                self.meadow=prepared.meadow;
+                for (i,p) in self.meadow.iter().enumerate(){
+                    let x=(p.center.x/16.).floor()as i32;let z=(p.center.z/16.).floor()as i32;
+                    self.meadow_grid.entry((x,z)).or_default().push(i);
+                    self.meadow_radius=self.meadow_radius.max(p.radius);
                 }
-                self.tiles = map.tiles;
-                self.meadow = map.meadow;
             }
             let quality = g.quality;
             let aspect = width as f32 / height as f32;
@@ -505,6 +584,7 @@ impl Renderer {
                 && (self.garage_door_shadow-gate_open).abs()>0.12;
             self.draws = 0;
             self.triangles = 0;
+            self.visible_chunks=0;self.culled_chunks=0;self.map_triangles=0;self.water_triangles=0;self.bvh_nodes=0;self.bvh_rejected_tiles=0;
             self.glass_reflections=0;
             glEnable(DEPTH);
             glDepthFunc(0x0203);
@@ -521,14 +601,23 @@ impl Renderer {
                     * Mat4::look_at_rh(focus + sun * 139., focus, Vec3::Y);
                 self.shadow.begin();
                 glClear(0x0100);
+                self.depth_solid.bind();mat(self.depth_solid.loc(c"light"),self.light);
                 self.depth.bind();
                 mat(self.depth.loc(c"light"), self.light);
-                self.draw_map(&cam, aspect, true, 0);
+                self.draw_map(&cam, aspect, true, 0,Vec4::ZERO);
                 if door_in_view {self.garage_doors.all(); self.draws+=1;self.triangles+=self.garage_doors.count as usize/3;}
                 self.garage_door_shadow=gate_open;
             }
             let wet = g.world.wet;
-            let reflected = wet && quality > 0 && !crate::garage::inside(g.car.pos);
+            let main_frustum=Frustum::from_matrix(cam.vp);
+            // Those three road materials are the only clients of the local
+            // wet mirror. Their shader samples the rendered reflection only
+            // within 49m; if none could be visible, omit the complete pass.
+            let reflective_road=wet&&quality>0&&!crate::garage::inside(g.car.pos)&&self.tiles.iter().any(|t|t.bounds.distance_squared(cam.pos)<50.*50.
+                && main_frustum.classify(t.bounds)!=Visibility::Outside
+                && t.chunks.iter().any(|c|c.uses_wet&&c.bounds.distance_squared(cam.pos)<50.*50.
+                    && main_frustum.classify(c.bounds)!=Visibility::Outside));
+            let reflected = wet && quality > 0 && !crate::garage::inside(g.car.pos)&&reflective_road;
             // Keep the road and sea reflection planes independent. Inland and Eco
             // use the sky panorama instead of a second off-screen scene.
             let coast_view =
@@ -537,7 +626,8 @@ impl Renderer {
                 // panorama fallback; the full reflected scene is reserved for
                 // the coast, bridge and elevated views where water is visible.
                 && !(cam.pos.x>470. && crate::road::island_radius(glam::vec2(cam.pos.x,cam.pos.z))<0.64 && cam.pos.y<22.)
-                && !(cam.pos.x>1080. && crate::taiga::radius(cam.pos.xz())<0.68 && cam.pos.xz().distance(crate::taiga::LAKE)>110.);
+                && !(cam.pos.x>1080. && crate::taiga::radius(cam.pos.xz())<0.68 && cam.pos.xz().distance(crate::taiga::LAKE)>110.)
+                && self.sea.reflection_visible(cam.vp,cam.pos);
             if coast_view {
                 let div = if quality == 1 { 4 } else { 3 };
                 self.bay.resize((w / div).max(1), (h / div).max(1));
@@ -634,7 +724,8 @@ impl Renderer {
             vec(self.scene.sun, l);
             let quarry=g.world.quarry_machine.map_or(Vec4::ZERO,|p|vec4(p.x,p.y,1.,0.));
             vec(self.scene.p.loc(c"quarryInfo"),quarry);
-            vec(self.scene.p.loc(c"garageInfo"),vec4(crate::garage::CENTER.x,crate::garage::floor(),crate::garage::CENTER.y,gate_open));
+            let garage_info=vec4(crate::garage::CENTER.x,crate::garage::floor(),crate::garage::CENTER.y,gate_open);
+            vec(self.scene.p.loc(c"garageInfo"),garage_info);
             let car = vec4(g.car.pos.x, g.car.pos.y, f.x, f.y);
             vec(self.scene.car, car);
             for pass in [3, 2, 1, 0] {
@@ -677,21 +768,22 @@ impl Renderer {
                 vec(self.scene.cockpit_light, Vec4::ZERO);
                 vec(self.scene.p.loc(c"vehicleDirt"),Vec4::ZERO);
                 if pass != 2 {
+                    let object_frustum=Frustum::from_matrix(camera.vp);
                     mat(self.scene.model, cam.body);
                     let inside = pass == 0 && g.camera == 2;
                     let shell = if inside { &self.cockpit } else { &self.body };
                     if inside { vec(self.scene.cockpit_light, Vec4::X); }
                     else {vec(self.scene.p.loc(c"vehicleDirt"),Vec4::from_array(g.car.grime));}
-                    shell.all();
-                    self.triangles += shell.count as usize / 3;
-                    self.draws += 1;
+                    if object_frustum.classify(shell.bounds.transformed(cam.body))!=Visibility::Outside{
+                        shell.all();self.triangles+=shell.count as usize/3;self.draws+=1;
+                    }
                     if inside {
                         // The wheel is the original mesh, separated from its
                         // static cockpit. Rotation follows actual steering input.
-                        mat(self.scene.model, cam.body * huracan::steering_transform(g.car.steer));
-                        self.steering.all();
-                        self.triangles += self.steering.count as usize / 3;
-                        self.draws += 1;
+                        let model=cam.body*huracan::steering_transform(g.car.steer);
+                        if object_frustum.classify(self.steering.bounds.transformed(model))!=Visibility::Outside{
+                            mat(self.scene.model,model);self.steering.all();self.triangles+=self.steering.count as usize/3;self.draws+=1;
+                        }
                     }
                     vec(self.scene.cockpit_light, Vec4::ZERO);
                     for (i, (x, y)) in AXLES.iter().copied().enumerate() {
@@ -703,20 +795,21 @@ impl Renderer {
                             * Mat4::from_rotation_z(g.car.ride.roll.atan() * 0.60)
                             * Mat4::from_rotation_y(steer);
                         let mirror = Mat4::from_scale(vec3(x.signum(), 1., 1.));
-                        mat(self.scene.model, hub * Mat4::from_rotation_x(-g.car.wheels[i].angle) * mirror);
-                        vec(self.scene.p.loc(c"vehicleDirt"),Vec4::splat(g.car.wheels[i].coating));
-                        self.tire.all();
+                        let tire_model=hub*Mat4::from_rotation_x(-g.car.wheels[i].angle)*mirror;
+                        let caliper_model=hub*mirror;
+                        let tire_visible=object_frustum.classify(self.tire.bounds.transformed(tire_model))!=Visibility::Outside;
+                        let caliper_visible=object_frustum.classify(self.caliper.bounds.transformed(caliper_model))!=Visibility::Outside;
+                        if tire_visible||caliper_visible {vec(self.scene.p.loc(c"vehicleDirt"),Vec4::splat(g.car.wheels[i].coating));}
+                        if tire_visible {mat(self.scene.model,tire_model);self.tire.all();self.triangles+=self.tire.count as usize/3;self.draws+=1;}
                         // Brake calipers steer with the wheel carrier, but do not roll.
-                        mat(self.scene.model, hub * mirror);
-                        self.caliper.all();
-                        self.triangles += (self.tire.count + self.caliper.count) as usize / 3;
-                        self.draws += 2;
+                        if caliper_visible {mat(self.scene.model,caliper_model);self.caliper.all();self.triangles+=self.caliper.count as usize/3;self.draws+=1;}
                     }
                 }
                 mat(self.scene.model, Mat4::IDENTITY);
                 vec(self.scene.p.loc(c"vehicleDirt"),Vec4::ZERO);
 
-                self.draw_map(camera, aspect, false, pass);
+                if pass==0{self.setup_terrain_programs(camera,eye,l,car,dyns,&lamps,mirrored.vp,garage_info,quarry);}
+                self.draw_map(camera, aspect, false, pass,if pass==3{window_clip}else{plane});
                 if door_in_view && self.garage_doors.count>0 {
                     self.garage_doors.all();self.draws+=1;self.triangles+=self.garage_doors.count as usize/3;
                 }
@@ -731,16 +824,16 @@ impl Renderer {
                 glBindVertexArray(self.empty);
                 glDrawArrays(4, 0, 3);
                 if pass==1 {self.draw_glass(camera,eye,l,wet,None);}
+                if pass!=0{glInvalidateFramebuffer(FB,1,&0x8d00);}
             }
-            self.sea.draw(
+            let (water_draws,water_tris)=self.sea.draw(
                 &g.world,
                 cam.vp,
                 cam.pos.extend(g.clock),
                 l,
                 coast_view.then_some(self.bay.color),
             );
-            self.draws += 1;
-            self.triangles += self.sea.mesh_count() / 3;
+            self.draws+=water_draws;self.triangles+=water_tris;self.water_triangles=water_tris;
             self.draw_glass(&cam,cam.pos.extend(g.clock),l,wet,glass_side.filter(|s|Some(*s)==self.glass_reflection_side));
             // Restore the main world program for original particle effects.
             self.scene.p.bind();
@@ -759,6 +852,9 @@ impl Renderer {
                 glDisable(BLEND);
                 glDepthMask(1);
             }
+            // Main depth remains live through sea, glass and particles; only
+            // after the last consumer can the GPU discard its tile store.
+            glInvalidateFramebuffer(FB,1,&0x8d00);
             glDisable(DEPTH);
             glBindFramebuffer(FB, 0);
             glViewport(0, 0, width, height);

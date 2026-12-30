@@ -13,6 +13,8 @@ mod materials;
 pub mod mesh;
 pub mod physics;
 mod render;
+mod visibility;
+mod indexed;
 pub mod road;
 pub mod terrain;
 pub mod taiga;

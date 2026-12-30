@@ -42,6 +42,33 @@ fn main() {
         if mode.starts_with("wet") || mode == "film" {
             game.key(13, true);
         }
+        if mode=="perf-sweep" {
+            let p=game.world.nearest(glam::vec2(1479.,201.));
+            game.car=physics::Car::on_surface(&game.world,p.pos,road::heading(p.dir));
+            for _ in 0..180{game.advance(physics::DT);}
+            game.frame(&mut renderer,w as u32,h as u32,0.);glFinish();
+            let unit=(h as f32/720.).min(w as f32/1040.);
+            let lookx=w as f32*0.50;let looky=h as f32*0.31;
+            game.touch(86,lookx,looky,true);game.key(0,true);
+            let mut min=usize::MAX;let mut max=0usize;let mut cuts=0usize;
+            let mut ms=Vec::new();
+            for i in 0..48{
+                // Sweep all the way around the car while moving; the second
+                // half also exercises wet reflection clipping and draw passes.
+                let yaw=i as f32/47.*std::f32::consts::TAU;
+                game.touch_move(86,lookx+yaw/0.007*unit,looky);
+                if i==24{game.world.wet=true;}
+                if i==40{game.key(0,false);game.key(1,true);}
+                let t=std::time::Instant::now();
+                game.frame(&mut renderer,w as u32,h as u32,1./60.);glFinish();
+                assert_eq!(glGetError(),0);assert!(game.car.pos.is_finite());
+                ms.push(t.elapsed().as_secs_f64()*1000.);
+                min=min.min(renderer.triangles);max=max.max(renderer.triangles);cuts+=renderer.bvh_rejected_tiles;
+            }
+            ms.sort_by(|a,b|a.total_cmp(b));
+            eprintln!("48 moving 360-degree frames, dry/wet; tris {min}..{max}, {cuts} rejected tiles, p50 {:.1} ms, p95 {:.1} ms, position {:?}",ms[24],ms[45],game.car.pos);
+            assert!(min<max&&cuts>100&&game.world.drive_bounds(game.car.pos));return;
+        }
         if mode == "wetpad" {
             game.key(11, true);
         }
@@ -665,11 +692,16 @@ fn main() {
             renderer.draws,
             renderer.triangles,renderer.glass_reflections
         );
+        eprintln!("World source vertices {}, unique {}, GPU bytes {}, chunks {}, submitted {} triangles, water {} triangles, visible/rejected chunks {}/{}",renderer.map_source_vertices,renderer.map_unique_vertices,renderer.map_gpu_bytes,renderer.map_chunks,renderer.map_triangles,renderer.water_triangles,renderer.visible_chunks,renderer.culled_chunks);
+        eprintln!("Visibility BVH visited {} nodes, rejected {} whole tiles",renderer.bvh_nodes,renderer.bvh_rejected_tiles);
         if std::env::var_os("VEYRA_BENCH_FRAMES").is_some(){
             let n=std::env::var("VEYRA_BENCH_FRAMES").unwrap().parse::<u32>().unwrap_or(5).clamp(1,30);
             let start=std::time::Instant::now();
-            for _ in 0..n {game.frame(&mut renderer,w as u32,h as u32,0.);glFinish();assert_eq!(glGetError(),0);}
-            eprintln!("Steady software EGL {} frames: {:.1} ms/frame",n,start.elapsed().as_secs_f64()*1000./n as f64);
+            let mut frame_ms=Vec::with_capacity(n as usize);
+            let mut sum_tri=0usize;let mut sum_draw=0usize;
+            for _ in 0..n {let f=std::time::Instant::now();game.frame(&mut renderer,w as u32,h as u32,0.);glFinish();assert_eq!(glGetError(),0);frame_ms.push(f.elapsed().as_secs_f64()*1000.);sum_tri+=renderer.triangles;sum_draw+=renderer.draws;}
+            frame_ms.sort_by(|a,b|a.total_cmp(b));
+            eprintln!("Steady software EGL {} frames: {:.1} ms/frame, p50 {:.1} ms, p95 {:.1} ms, {} tris/frame, {} draws/frame",n,start.elapsed().as_secs_f64()*1000./n as f64,frame_ms[n as usize/2],frame_ms[((n as f64*0.95).ceil()as usize).saturating_sub(1).min(n as usize-1)],sum_tri/n as usize,sum_draw/n as usize);
         }
         let mut file = std::fs::File::create(format!("{mode}.ppm")).unwrap();
         write!(file, "P6\n{w} {h}\n255\n").unwrap();

@@ -98,12 +98,12 @@ unsafe fn paired_array(maps:&[Map])->[u32;2]{
     let w=maps[0].w as i32;let h=maps[0].h as i32;let count=maps.len()/2;
     assert_eq!(maps.len()%2,0);
     std::array::from_fn(|kind|{
-        let mut data=Vec::with_capacity(w as usize*h as usize*3*count);
-        for map in maps.iter().skip(kind).step_by(2){
+        let t=begin_texture_array(w,h,count as i32);
+        for (i,map) in maps.iter().skip(kind).step_by(2).enumerate(){
             assert_eq!((map.w,map.h),(w as u16,h as u16));
-            data.extend(rgb(map));
+            let bytes=rgb(map);texture_array_layer(w,h,i as i32,&bytes);
         }
-        texture_array(w,h,count as i32,&data)
+        finish_texture_array();t
     })
 }
 unsafe fn load_maps(maps:&[Map;6],panorama:bool)->[u32;6]{
@@ -142,8 +142,9 @@ const SOIL_RELIEF:[Map;6]=[
 ];
 pub(super) unsafe fn upload_earth()->[u32;3]{
     let [color,normal]=paired_array(&EARTH);
-    let data:Vec<u8>=SOIL_RELIEF.iter().flat_map(rgb).collect();
-    let relief=texture_array(512,512,SOIL_RELIEF.len() as i32,&data);
+    let relief=begin_texture_array(512,512,SOIL_RELIEF.len()as i32);
+    for (i,map) in SOIL_RELIEF.iter().enumerate(){texture_array_layer(512,512,i as i32,&rgb(map));}
+    finish_texture_array();
     [color,normal,relief]
 }
 #[test]
