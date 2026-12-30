@@ -50,8 +50,8 @@ impl Geometry {
    }
  }
  pub(crate) fn single(data:&[Vertex])->Self{
-   let mut g=Self::default();let mut cache=Cache::default();let mut b=Bounds::empty();let mut flags=Flags::default();
-   g.indices.reserve(data.len());
+   let mut g=Self::default();let mut cache=Cache::with_capacity_and_hasher(data.len()/2,BuildHasherDefault::default());let mut b=Bounds::empty();let mut flags=Flags::default();
+   g.indices.reserve(data.len());g.vertices.reserve(data.len()/2);
    for tri in data.chunks_exact(3){g.emit(&mut cache,tri,&mut b,&mut flags);}
    g
  }
@@ -151,5 +151,46 @@ fn complete_world_fits_compact_indexed_storage_without_dropping_triangles(){
     let all_tri:usize=prepared.tiles.iter().flat_map(|t|&t.chunks).map(|c|c.count/3).sum();
     assert_eq!(all_tri,count/3);
     assert!(chunks>2000&&bytes<(count*20)*7/10,"buffer size {bytes}/{}, chunks {chunks}",count*20);
-    eprintln!("World: {count} original vertices, {} unique, {bytes} indexed GPU bytes",prepared.geometry.vertices.len());
+    let pages=index_pages(&prepared.geometry.indices).expect("world fits 16-bit index pages");
+    let compact=prepared.geometry.vertices.len()*20+prepared.geometry.indices.len()*2;
+    assert!(pages.len()>1&&pages.len()<200&&compact<bytes);
+    assert_eq!(pages.iter().map(|p|p.count).sum::<usize>(),count);
+    eprintln!("World: {count} original vertices, {} unique, {bytes} legacy indexed GPU bytes, {compact} compact bytes, {} pages",prepared.geometry.vertices.len(),pages.len());
+}
+
+// A GLES3-compatible 16-bit page is an index interval whose referenced
+// positions fit within a 65536-vertex span. Vertex attributes are bound at
+// that page's base offset, so no vertices are re-encoded or duplicated.
+#[derive(Clone,Copy,Debug)]
+pub(crate) struct IndexPage{pub first:usize,pub count:usize,pub base:u32}
+pub(crate) fn index_pages(indices:&[u32])->Option<Vec<IndexPage>>{
+    assert_eq!(indices.len()%3,0);
+    let mut pages=Vec::new();
+    let (mut first,mut lo,mut hi)=(0, u32::MAX, 0);
+    for (i,tri) in indices.chunks_exact(3).enumerate(){
+        let a=tri[0].min(tri[1]).min(tri[2]);let b=tri[0].max(tri[1]).max(tri[2]);
+        if b-a>65535{return None;}
+        if hi.max(b)-lo.min(a)>65535{
+            pages.push(IndexPage{first,count:i*3-first,base:lo});
+            first=i*3;lo=a;hi=b;
+        }else{lo=lo.min(a);hi=hi.max(b);}
+    }
+    if first<indices.len(){pages.push(IndexPage{first,count:indices.len()-first,base:lo});}
+    Some(pages)
+}
+#[cfg(test)]
+#[test]
+fn sixteen_bit_world_pages_reconstruct_all_indices_and_split_only_at_triangles(){
+    let mut indices=Vec::new();
+    for i in 0..150000u32{indices.extend([i,i+1,i+2]);}
+    let pages=index_pages(&indices).unwrap();
+    assert!(pages.len()>=3);
+    let mut end=0;
+    for p in pages{
+        assert_eq!(p.first,end);assert_eq!(p.count%3,0);end+=p.count;
+        for &i in &indices[p.first..end]{assert_eq!(p.base+u16::try_from(i-p.base).unwrap() as u32,i);}
+    }
+    assert_eq!(end,indices.len());
+    assert!(index_pages(&[0,70000,1]).is_none());
+    assert!(index_pages(&[]).unwrap().is_empty());
 }

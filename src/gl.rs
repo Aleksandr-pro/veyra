@@ -30,10 +30,12 @@ extern "C" {
     pub fn glGenBuffers(n: i32, out: *mut u32);
     pub fn glBindBuffer(t: u32, b: u32);
     pub fn glBufferData(t: u32, n: isize, p: *const c_void, usage: u32);
+    pub fn glBufferSubData(t:u32,offset:isize,n:isize,p:*const c_void);
     pub fn glEnableVertexAttribArray(i: u32);
     pub fn glVertexAttribPointer(i: u32, n: i32, ty: u32, norm: u8, stride: i32, p: *const c_void);
     pub fn glDrawArrays(mode: u32, first: i32, count: i32);
     pub fn glDrawElements(mode:u32,count:i32,kind:u32,offset:*const c_void);
+    pub fn glDrawElementsInstanced(mode:u32,count:i32,kind:u32,offset:*const c_void,instances:i32);
     pub fn glDrawArraysInstanced(mode: u32, first: i32, count: i32, instances: i32);
     pub fn glVertexAttribDivisor(index: u32, divisor: u32);
     pub fn glGenTextures(n: i32, out: *mut u32);
@@ -184,20 +186,41 @@ impl Buffer {
 }
 // GLES 3 core indexed triangle buffer. One VAO, one vertex buffer and one
 // 32-bit index buffer; no vendor extension or loss of vertex precision.
-pub struct IndexedBuffer { pub(crate) buffer:Buffer, ebo:u32, pub count:i32, pub(crate) bounds:crate::visibility::Bounds }
+pub struct IndexedBuffer { pub(crate) buffer:Buffer, ebo:u32, index_bytes:usize, pub count:i32, pub(crate) bounds:crate::visibility::Bounds }
 impl IndexedBuffer{
     pub unsafe fn new()->Self{
         let buffer=Buffer::new(false);let mut ebo=0;glGenBuffers(1,&mut ebo);
         glBindBuffer(0x8893,ebo);
-        Self{buffer,ebo,count:0,bounds:crate::visibility::Bounds::empty()}
+        Self{buffer,ebo,index_bytes:4,count:0,bounds:crate::visibility::Bounds::empty()}
     }
     pub unsafe fn set(&mut self,g:&crate::indexed::Geometry){
-        self.buffer.bind();self.buffer.set(&g.vertices,false);
+        self.index_bytes=4;self.buffer.bind();self.buffer.set(&g.vertices,false);
         glBindBuffer(0x8893,self.ebo);
         glBufferData(0x8893,std::mem::size_of_val(g.indices.as_slice())as isize,g.indices.as_ptr().cast(),0x88e4);
         self.count=g.indices.len().try_into().expect("indexed mesh too large");
         let mut bounds=crate::visibility::Bounds::empty();for v in &g.vertices{bounds.add(glam::Vec3::from(v.p));}
         self.bounds=bounds.padded(0.025);
+    }
+    // Streamed sectors and individual models usually fit in 16-bit indices.
+    // Exact vertices and triangle order are preserved; large sectors fall back
+    // to 32 bits. Reuse the same VAO/EBO when the detail tier changes.
+    pub unsafe fn set_compact(&mut self,g:&crate::indexed::Geometry,dynamic:bool){
+        self.buffer.bind();self.buffer.set(&g.vertices,dynamic);
+        glBindBuffer(0x8893,self.ebo);
+        self.index_bytes=if g.vertices.len()<=65536 {2}else{4};
+        let usage=if dynamic {0x88e0}else{0x88e4};
+        if self.index_bytes==2 {
+            let indices:Vec<u16>=g.indices.iter().map(|&i|u16::try_from(i).expect("compact index")).collect();
+            glBufferData(0x8893,std::mem::size_of_val(indices.as_slice())as isize,indices.as_ptr().cast(),usage);
+        }else{
+            glBufferData(0x8893,std::mem::size_of_val(g.indices.as_slice())as isize,g.indices.as_ptr().cast(),usage);
+        }
+        self.count=g.indices.len().try_into().expect("indexed mesh too large");
+    }
+    pub fn bytes(&self)->usize{self.buffer.count as usize*20+self.count as usize*self.index_bytes}
+    fn index_type(&self)->u32{if self.index_bytes==2{0x1403}else{0x1405}}
+    pub unsafe fn instances(&self,n:i32){
+        glDrawElementsInstanced(4,self.count,self.index_type(),null(),n);
     }
     pub unsafe fn from_vertices(v:&[crate::mesh::Vertex])->Self{
         let g=crate::indexed::Geometry::single(v);let mut b=Self::new();b.set(&g);b
@@ -205,9 +228,67 @@ impl IndexedBuffer{
     pub unsafe fn bind(&self){self.buffer.bind();}
     pub unsafe fn range(&self,first:usize,count:usize){
         debug_assert!(first+count<=self.count as usize);
-        glDrawElements(4,count as i32,0x1405,(first*4) as *const c_void);
+        glDrawElements(4,count as i32,self.index_type(),(first*self.index_bytes) as *const c_void);
     }
     pub unsafe fn all(&self){self.bind();self.range(0,self.count as usize);}
+}
+// One shared world VBO/EBO, small VAOs offset into vertex pages. GLES 3.0
+// has no base-vertex draw call; the attribute offset provides the same
+// result without requiring GLES 3.2 or a vendor extension.
+pub(crate) struct WorldIndexed{
+    mesh:IndexedBuffer,
+    pages:Vec<(crate::indexed::IndexPage,u32)>,
+    bytes:usize,
+}
+impl WorldIndexed{
+    pub unsafe fn new()->Self{Self{mesh:IndexedBuffer::new(),pages:vec![],bytes:0}}
+    pub unsafe fn set(&mut self,g:&crate::indexed::Geometry){
+        assert!(self.pages.is_empty(),"world upload is one-time");
+        let Some(pages)=crate::indexed::index_pages(&g.indices)else{
+            self.mesh.set(g);self.bytes=self.mesh.bytes();return;
+        };
+        self.mesh.buffer.bind();self.mesh.buffer.set(&g.vertices,false);
+        glBindBuffer(0x8893,self.mesh.ebo);
+        // Allocate the compact element buffer once, upload exact local
+        // index pages through a bounded reusable staging vector. Avoid an
+        // additional full 24 MB conversion copy during world initialization.
+        glBufferData(0x8893,(g.indices.len()*2) as isize,null(),0x88e4);
+        let mut indices=Vec::new();
+        for p in &pages{
+            indices.clear();
+            indices.extend(g.indices[p.first..p.first+p.count].iter().map(|&i|u16::try_from(i-p.base).expect("page index")));
+            glBufferSubData(0x8893,(p.first*2) as isize,(p.count*2) as isize,indices.as_ptr().cast());
+        }
+        self.mesh.count=g.indices.len() as i32;self.mesh.index_bytes=2;self.bytes=self.mesh.bytes();
+        for page in pages{
+            let mut vao=0;glGenVertexArrays(1,&mut vao);glBindVertexArray(vao);
+            glBindBuffer(0x8892,self.mesh.buffer.vbo);glBindBuffer(0x8893,self.mesh.ebo);
+            let base=page.base as usize*20;
+            for (i,n,t,norm,offset) in [(0,3,0x1406,0,0),(1,4,0x1400,1,12),(2,4,0x1401,1,16)]{
+                glEnableVertexAttribArray(i);glVertexAttribPointer(i,n,t,norm,20,(base+offset) as *const c_void);
+            }
+            self.pages.push((page,vao));
+        }
+    }
+    pub fn bytes(&self)->usize{self.bytes}
+    pub unsafe fn range(&self,first:usize,count:usize,bound:&mut Option<usize>)->usize{
+        if count==0{return 0;}
+        if self.pages.is_empty(){
+            if bound.is_none(){self.mesh.bind();*bound=Some(0);}
+            self.mesh.range(first,count);return 1;
+        }
+        let mut i=self.pages.partition_point(|(p,_)|p.first+p.count<=first);
+        let end=first+count;let mut cursor=first;let mut calls=0;
+        while cursor<end{
+            let (page,vao)=self.pages[i];
+            debug_assert!(page.first<=cursor);
+            let stop=end.min(page.first+page.count);
+            if *bound!=Some(i){glBindVertexArray(vao);*bound=Some(i);}
+            glDrawElements(4,(stop-cursor) as i32,0x1403,(cursor*2) as *const c_void);
+            calls+=1;cursor=stop;i+=1;
+        }
+        calls
+    }
 }
 pub unsafe fn bind(unit: u32, t: u32) {
     glActiveTexture(0x84c0 + unit);

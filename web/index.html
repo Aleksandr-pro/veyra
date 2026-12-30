@@ -67,6 +67,7 @@ const env={
  glTexImage3D:(t,l,i,w,h,d,b,f,y,p)=>gl.texImage3D(t,l,i,w,h,d,b,f,y,p?bytes(p,w*h*d*(f===gl.RGB?3:1)):null),
  glTexSubImage3D:(t,l,x,y,z,w,h,d,f,ytype,p)=>gl.texSubImage3D(t,l,x,y,z,w,h,d,f,ytype,bytes(p,w*h*d*(f===gl.RGB?3:1))),
  glDrawElements:(m,n,k,p)=>gl.drawElements(m,n,k,p),
+ glDrawElementsInstanced:(m,n,k,p,i)=>gl.drawElementsInstanced(m,n,k,p,i),
  glFramebufferTexture2D:(t,a,s,id,l)=>gl.framebufferTexture2D(t,a,s,objects[id],l),
  glDrawBuffers:(n,p)=>gl.drawBuffers([i32(p)]),
  glInvalidateFramebuffer:(t,n,p)=>gl.invalidateFramebuffer(t,Array.from({length:n},(_,i)=>i32(p+i*4)))

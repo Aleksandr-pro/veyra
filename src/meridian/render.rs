@@ -1,15 +1,18 @@
-//! One reusable VBO per active sector. Collision stays resident at all LODs.
+//! One reusable compact indexed mesh per active sector. Collision stays resident at all LODs.
 //! The detailed rings are refreshed nearest-first. The skyline is independent
 //! of the view direction, so a rapid camera turn doesn't expose missing streets.
 use super::*;
+use super::stream_mesh::{self,Range};
 use crate::{
     gl::*,
     visibility::{Bounds, Frustum, Visibility},
 };
 use glam::{vec4, Mat4, Vec4, Vec4Swizzles};
 struct Cell {
-    mesh: Option<Buffer>,
-    glass: Option<Buffer>,
+    mesh: Option<IndexedBuffer>,
+    glass: Option<IndexedBuffer>,
+    ranges:Vec<Range>,
+    glass_ranges:Vec<Range>,
     bounds: Bounds,
     lod: i8,
     d: f32,
@@ -22,7 +25,7 @@ pub(crate) struct Metro {
     sign_atlas:u32,
     canopy_atlas:u32,
     studs: Buffer,
-    vehicles: [[Buffer;3];3],
+    vehicles: [[IndexedBuffer;3];3],
     traffic_atlas:u32,
     parked:Vec<street::Parked>,
     contact:Buffer,
@@ -30,6 +33,7 @@ pub(crate) struct Metro {
     pub bytes: usize,
     last: Vec2,
     active: bool,
+    prefetch:stream_mesh::Prefetch,
 }
 // A convex shadow volume behind the actual opaque facade. Reject only
 // boxes fully inside all five planes. Disabled in shadow and mirrored views.
@@ -98,19 +102,20 @@ impl Metro {
         studs.set(&detail.0, false);
         let traffic_atlas=traffic_models::atlas();
         let vehicles=std::array::from_fn(|id|std::array::from_fn(|lod|{
-            let mut v=Buffer::new(false);let m=traffic_models::mesh(id,lod);
-            v.set(&m.0,false);v
+            let mut v=IndexedBuffer::new();let m=traffic_models::mesh(id,lod);
+            v.set_compact(&crate::indexed::Geometry::single(&m.0),false);v
         }));
         let mut contact=Buffer::new(false);
         contact.set(&automobiles::contact_mesh().0,false);
         let parked=(0..196).flat_map(|i|street::parking(&address(i))).collect();
-        let car_bytes=vehicles.iter().flatten().map(|v:&Buffer|v.count as usize*20).sum::<usize>()+contact.count as usize*20;
+        let car_bytes=vehicles.iter().flatten().map(IndexedBuffer::bytes).sum::<usize>()+contact.count as usize*20;
         Self {
             vehicles,parked,contact,sign_atlas,canopy_atlas,traffic_atlas,
             cells: (0..SECTORS)
                 .map(|_| Cell {
                     mesh: None,
                     glass:None,
+                    ranges:vec![],glass_ranges:vec![],
                     bounds: Bounds::empty(),
                     lod: -1,
                     d: 0.,
@@ -124,6 +129,7 @@ impl Metro {
             bytes: car_bytes,
             last: Vec2::ZERO,
             active: false,
+            prefetch:stream_mesh::Prefetch::new(),
         }
     }
     pub unsafe fn bind_canopy(&self){bind(15,self.canopy_atlas);}
@@ -132,7 +138,10 @@ impl Metro {
         if !active && !self.active {
             return false;
         }
-        let jump = p.distance_squared(self.last) > 180. * 180. || !self.active;
+        let movement=p-self.last;
+        let jump = movement.length_squared() > 180. * 180. || !self.active;
+        if jump||!active{self.prefetch.clear();}
+        self.prefetch.poll();
         self.active = active;
         self.last = p;
         let gain = if scale < 0.8 { 0.85 } else { 1. };
@@ -164,58 +173,51 @@ impl Metro {
             if desired >= 0 && budget == 0 {
                 continue;
             }
-            let gpu = c.mesh.get_or_insert_with(|| Buffer::new(false));
-            self.bytes -= gpu.count as usize * 20+c.glass.as_ref().map_or(0,|g|g.count as usize*20);
-            if let Some(g)=&mut c.glass{g.set::<Vertex>(&[],true);}
-            c.lod = desired;
-            c.walls.clear();
-            if desired < 0 {
-                gpu.set::<Vertex>(&[], true);
+            let gpu = c.mesh.get_or_insert_with(|| IndexedBuffer::new());
+            self.bytes -= gpu.bytes()+c.glass.as_ref().map_or(0,IndexedBuffer::bytes);
+            c.lod=desired;
+            if desired<0 {
+                let empty=crate::indexed::Geometry::default();
+                gpu.set_compact(&empty,true);
+                if let Some(g)=&mut c.glass{g.set_compact(&empty,true);}
+                c.ranges.clear();c.glass_ranges.clear();c.walls.clear();
                 continue;
             }
             budget -= 1;
-            let mesh = sector(i, desired as u8);
-            c.bounds = Bounds::empty();
-            for v in &mesh.0 {
-                c.bounds.add(v.p.into());
-            }
-            if desired == 2 {
-                rebuild_shadow = true;
-                // Use only solid, vertical rectangular walls. Ignore individual
-                // window frames, vegetation, cutouts and non-planar geometry.
-                for f in mesh.0.chunks_exact(6) {
-                    if !matches!(f[0].c[3], 110 | 111 | 112 | 116 | 157..=163)
-                        || f[0].p != f[3].p
-                        || f[2].p != f[4].p
-                    {
-                        continue;
-                    }
-                    let corners = [0, 1, 2, 5].map(|k| Vec3::from(f[k].p));
-                    let [a, b, d, e] = corners;
-                    if (a + d - b - e).length_squared() < 0.000001
-                        && (b - a).length_squared() > 324.
-                        && (e - a).y.abs() > 12.
-                        && (b - a).y.abs() < 0.01
-                    {
-                        c.walls.push(corners);
-                    }
+            let prep=self.prefetch.take(i,desired as u8);
+            c.bounds=prep.bounds;
+            c.walls=prep.walls;
+            c.ranges=prep.ranges;c.glass_ranges=prep.glass_ranges;
+            if desired==2{rebuild_shadow=true;}
+            gpu.set_compact(&prep.opaque,true);
+            if !prep.glass.indices.is_empty(){
+                c.glass.get_or_insert_with(||IndexedBuffer::new()).set_compact(&prep.glass,true);
+            }else if let Some(g)=&mut c.glass{g.set_compact(&prep.glass,true);}
+            self.bytes+=gpu.bytes()+c.glass.as_ref().map_or(0,IndexedBuffer::bytes);
+
+        }
+        // Prepare the likely next detail-tier transitions off the render
+        // thread. Prioritize boundaries in the movement direction. The
+        // actual selection above is still exactly the original LOD rule.
+        if active&&!jump&&movement.length_squared()>0.0001{
+            let ahead=p+movement.normalize_or_zero()*40.;
+            let mut candidates=Vec::new();
+            for &i in &self.order{
+                let c=&self.cells[i];
+                let next=center(i).distance(ahead);
+                let lod=if next<near+if c.lod>=2{23.}else{0.}{2}
+                    else if next<mid+if c.lod>=1{23.}else{0.}{1}
+                    else if next<far+if c.lod>=0{23.}else{0.}{0}else{-1};
+                if lod>=0&&lod!=c.lod{
+                    candidates.push(((c.d-next).abs(),i,lod as u8));
                 }
             }
-            // Transparent shelter panes have their own late color pass.
-            // They never write opaque depth or cast solid shadow rectangles.
-            let mut opaque=Vec::with_capacity(mesh.0.len());
-            let mut glazing=Vec::new();
-            for tri in mesh.0.chunks_exact(3){
-                if tri[0].c[3]==SHELTER_GLASS || tri[0].c[3]==facades::STORE_GLASS {glazing.extend_from_slice(tri);}
-                else{opaque.extend_from_slice(tri);}
-            }
-            gpu.set(&opaque,true);
-            if !glazing.is_empty(){c.glass.get_or_insert_with(||Buffer::new(false)).set(&glazing,true);}
-            self.bytes+=(opaque.len()+glazing.len())*20;
+            candidates.sort_unstable_by(|a,b|b.0.total_cmp(&a.0));
+            for (_,id,lod) in candidates.into_iter().take(6){self.prefetch.request(id,lod);}
         }
         rebuild_shadow
     }
-    pub unsafe fn draw(&self, vp: Mat4, eye: Vec4, pass: u32) -> (usize, usize) {
+    pub unsafe fn draw(&self, vp: Mat4, eye: Vec4, pass: u32, clip:Option<Vec4>) -> (usize, usize) {
         if !self.active {
             return (0, 0);
         }
@@ -225,7 +227,8 @@ impl Metro {
         let mut masks = Vec::with_capacity(24);
         for &i in &self.order {
             let c = &self.cells[i];
-            if c.lod < 0 || f.classify(c.bounds) == Visibility::Outside {
+            let visibility=f.classify(c.bounds);
+            if c.lod < 0 || visibility == Visibility::Outside || clip.is_some_and(|p|c.bounds.projection(p).1<0.014) {
                 continue;
             }
             if (pass == 1 && c.d > 395.) || (pass == 2 && c.d > 720.) {
@@ -240,9 +243,14 @@ impl Metro {
                 continue;
             }
             let gpu = c.mesh.as_ref().unwrap();
-            gpu.all();
-            calls += 1;
-            triangles += gpu.count as usize / 3;
+            if visibility==Visibility::Inside && clip.is_none() {
+                gpu.all();calls+=1;triangles+=gpu.count as usize/3;
+            }else{
+                gpu.bind();
+                stream_mesh::visible_runs(&c.ranges,f,clip,|first,count|{
+                    gpu.range(first,count);calls+=1;triangles+=count/3;
+                });
+            }
             if pass == 0 && c.lod == 2 && masks.len() < 24 {
                 for &v in &c.walls {
                     if masks.len() >= 24 {
@@ -299,7 +307,7 @@ impl Metro {
         vec(p.loc(c"dyn"), dynamics);
         vec(p.loc(c"instance"), Vec4::ZERO);
         glUniform4fv(p.loc(c"lamps[0]"), 4, lamps.as_ptr().cast());
-        let (mut calls, mut tris) = self.draw(vp, eye, pass);
+        let (mut calls, mut tris) = self.draw(vp, eye, pass, (pass==1).then_some(plane));
         let frustum=Frustum::from_matrix(vp);
         let mut groups:[[Vec<(Vec4,Vec4)>;3];automobiles::MODELS]=std::array::from_fn(|_|std::array::from_fn(|_|Vec::new()));
         let mut contacts=Vec::new();
@@ -330,7 +338,7 @@ impl Metro {
             let color=b.color;
             vec(p.loc(c"carPaint"),vec4(((color>>16)&255) as f32/255.,((color>>8)&255) as f32/255.,(color&255) as f32/255.,if id%3==2{1.}else{0.}));
             for (lod,instances) in family.iter().enumerate(){
-                let(a,b)=draw_batch(p,&self.vehicles[id%3][lod],instances);
+                let(a,b)=draw_indexed_batch(p,&self.vehicles[id%3][lod],instances);
                 calls+=a;tris+=b;
             }
         }
@@ -356,7 +364,7 @@ impl Metro {
             b.bind();
             for batch in group.chunks(24){
                 glUniform4fv(p.loc(c"trafficPose[0]"),batch.len() as i32,batch.as_ptr().cast());
-                glDrawArraysInstanced(4,0,b.count,batch.len() as i32);
+                b.instances(batch.len() as i32);
                 calls+=1;tris+=b.count as usize/3*batch.len();
             }
         }
@@ -372,7 +380,11 @@ impl Metro {
         for &i in self.order.iter().rev(){
             let c=&self.cells[i];
             if c.lod<1||c.d>430.||f.classify(c.bounds)==Visibility::Outside{continue}
-            if let Some(g)=&c.glass{if g.count>0{g.all();calls+=1;tris+=g.count as usize/3;}}
+            if let Some(g)=&c.glass{if g.count>0{
+                g.bind();stream_mesh::visible_runs(&c.glass_ranges,f,None,|first,count|{
+                    g.range(first,count);calls+=1;tris+=count/3;
+                });
+            }}
         }
         glDepthMask(1);glDisable(BLEND);
         (calls,tris)
@@ -390,4 +402,36 @@ unsafe fn draw_batch(p:&Program,b:&Buffer,instances:&[(Vec4,Vec4)])->(usize,usiz
         glDrawArraysInstanced(4,0,b.count,batch.len() as i32);calls+=1;
     }
     (calls,b.count as usize/3*instances.len())
+}
+
+unsafe fn draw_indexed_batch(p:&Program,b:&IndexedBuffer,instances:&[(Vec4,Vec4)])->(usize,usize){
+    if instances.is_empty(){return (0,0)}
+    b.bind();let mut calls=0;
+    for batch in instances.chunks(24){
+        let mut poses=[Vec4::ZERO;24];let mut motions=[Vec4::ZERO;24];
+        for (i,(pose,motion)) in batch.iter().enumerate(){poses[i]=*pose;motions[i]=*motion;}
+        glUniform4fv(p.loc(c"trafficPose[0]"),batch.len() as i32,poses.as_ptr().cast());
+        glUniform4fv(p.loc(c"trafficMotion[0]"),batch.len() as i32,motions.as_ptr().cast());
+        b.instances(batch.len() as i32);calls+=1;
+    }
+    (calls,b.count as usize/3*instances.len())
+}
+
+#[cfg(test)]
+mod visibility_tests{
+    use super::*;
+    #[test]
+    fn solid_facade_volume_rejects_only_boxes_fully_behind_it(){
+        let wall=[vec3(-5.,-4.,-10.),vec3(5.,-4.,-10.),vec3(5.,5.,-10.),vec3(-5.,5.,-10.)];
+        let mask=occluder(wall,Vec3::ZERO);
+        let covered=|p:Vec3,r:f32|{
+            let b=Bounds{lo:p-Vec3::splat(r),hi:p+Vec3::splat(r)};
+            mask.iter().all(|&plane|b.projection(plane).0>0.16)
+        };
+        assert!(covered(vec3(0.,0.,-20.),0.5));
+        assert!(!covered(vec3(0.,0.,-9.),0.5));
+        assert!(!covered(vec3(0.,0.,-10.),0.5));
+        assert!(!covered(vec3(12.,0.,-20.),0.5));
+        assert!(!covered(vec3(9.9,0.,-20.),1.));
+    }
 }

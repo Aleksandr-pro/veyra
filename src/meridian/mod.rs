@@ -1,6 +1,7 @@
 //! Meridian. Distances are metres. The approach is anchored at MAIN[8].
 //! Addresses are shared by streaming, collision generation and the road atlas.
 mod architecture;
+mod stream_mesh;
 mod facades;
 #[allow(dead_code)]
 mod automobiles;

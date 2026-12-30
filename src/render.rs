@@ -79,7 +79,7 @@ pub struct Renderer {
     ui: Program,
     depth: Program,
     depth_solid:Program,
-    map: IndexedBuffer,
+    map: WorldIndexed,
     garage_doors:Buffer,
     garage_door_draw:f32,
     garage_door_shadow:f32,
@@ -339,7 +339,7 @@ impl Renderer {
                 post,winter_post,winter_ao,ao_target:Target::new(false),
                 ui,
                 depth,depth_solid,
-                map: IndexedBuffer::new(),
+                map: WorldIndexed::new(),
                 garage_doors:Buffer::new(false),
                 garage_door_draw:-1.,
                 garage_door_shadow:-1.,
@@ -482,7 +482,7 @@ impl Renderer {
         self.scene.p.bind();
     }
     unsafe fn draw_map(&mut self, cam: &Camera, aspect: f32, depth: bool, pass: u32, clip:Vec4) {
-        self.map.bind();
+        let mut bound_page=None;
         // A shadow caster out of camera view can still cast a visible shadow.
         // Each pass has its own exact view/projection or light matrix.
         let frustum=Frustum::from_matrix(if depth{self.light}else{cam.vp});
@@ -542,12 +542,12 @@ impl Renderer {
                 if let Some((first,count,old_class))=run{
                     if first+count==chunk.first&&class==old_class{run=Some((first,count+chunk.count,class));continue;}
                     if bound!=old_class{self.map_program(old_class).bind();bound=old_class;}
-                    self.map.range(first,count);draws+=1;
+                    draws+=self.map.range(first,count,&mut bound_page);
                 }
                 run=Some((chunk.first,chunk.count,class));
             }
         }
-        if let Some((first,count,class))=run{if bound!=class{self.map_program(class).bind();}self.map.range(first,count);draws+=1;}
+        if let Some((first,count,class))=run{if bound!=class{self.map_program(class).bind();}draws+=self.map.range(first,count,&mut bound_page);}
         // Subsequent door/particle calls still expect the original program.
         if depth{self.depth.bind();}else{self.scene.p.bind();}
         self.draws+=draws;self.triangles+=tris;self.map_triangles+=tris;
@@ -589,9 +589,9 @@ impl Renderer {
                 let prepared=indexed::prepare(map);
                 self.map_source_vertices=prepared.original_vertices;
                 self.map_unique_vertices=prepared.geometry.vertices.len();
-                self.map_gpu_bytes=prepared.geometry.vertices.len()*20+prepared.geometry.indices.len()*4;
                 self.map_chunks=prepared.tiles.iter().map(|t|t.chunks.len()).sum();
                 self.map.set(&prepared.geometry);
+                self.map_gpu_bytes=self.map.bytes();
                 self.tiles=prepared.tiles;
                 self.tile_bvh=Bvh::new(&self.tiles.iter().map(|t|t.bounds).collect::<Vec<_>>());
                 self.meadow=prepared.meadow;
@@ -664,7 +664,7 @@ impl Renderer {
                 self.draw_map(&cam, aspect, true, 0,Vec4::ZERO);
                 if door_in_view {self.garage_doors.all(); self.draws+=1;self.triangles+=self.garage_doors.count as usize/3;}
                 self.depth.bind();
-                let (calls,tris)=self.metro.draw(self.light,cam.pos.extend(0.),4);
+                let (calls,tris)=self.metro.draw(self.light,cam.pos.extend(0.),4,None);
                 self.draws+=calls;self.triangles+=tris;
                 let(calls,tris)=self.metro.parked_shadows(&self.depth,self.light,cam.pos);
                 self.draws+=calls;self.triangles+=tris;
