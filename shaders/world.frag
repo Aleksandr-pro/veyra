@@ -19,7 +19,7 @@ uniform vec4 vehicleDirt;
 out vec4 pixel;
 uniform vec4 eye,sun,car,dynamics,cockpitLight,garageInfo;
 uniform mat4 light,mirroredVP;
-uniform vec4 clipPlane, lamps[4];
+uniform vec4 clipPlane, lamps[4],windowClip;
 uniform sampler2D mirror;
 uniform sampler2D grain;
 uniform sampler2DShadow shade;
@@ -49,7 +49,9 @@ void main(){
  int m=int(base.a*255.+.5);
  bool wet=dynamics.y>.5;
  bool mirrored=dynamics.w>.5;
- if(dynamics.w>1.5){
+ if(dynamics.w>2.5){
+    if(dot(windowClip,vec4(xyz,1.))<.012) discard;
+ }else if(dynamics.w>1.5){
     if(xyz.y<0.)discard;
  }else if(mirrored&&(m==1||m==13||m==2||m==40||dot(clipPlane,vec4(xyz,1.))<.003))discard;
  bool panel=m==18||m==22||m==23||m==25||(m>=27&&m<=29);
@@ -135,8 +137,8 @@ void main(){
         rough=clamp(norm.b,.48,.96);
     }else if(m==57){
         albedo*=.89+.11*tex(xyz.xz*2.8);rough=.84;
-    }else if((m>=45&&m<=50)||m==54){
-        float layer=m==54?1.:float(m-45);
+    }else if((m>=45&&m<=50)||m==54||m==60){
+        float layer=m==54?1.:m==60?4.:float(m-45);
         // For walls use tangent along the wall and vertical physical scale.
         // Roof sheets run from ridge to eave, and soil is mapped from X/Z.
         bool horizontal=abs(N.y)>.66||m==50;
@@ -151,11 +153,11 @@ void main(){
         if(m==47&&horizontal)st=abs(N.x)>abs(N.z)?xyz.zx:xyz.xz;
         if(m==50&&lateral>0.)st=st.yx;
         if(m==46 && horizontal)st=st.yx;
-        float scale=m==45?.5:(m==46||m==54)?.625:m==47?.91:m==48?.6667:m==49?.5:.476;
+        float scale=m==45?.5:(m==46||m==54)?.625:m==47?.91:m==48?.6667:(m==49||m==60)?.5:.476;
         vec3 photo=texture(ruralColor,vec3(st*scale,layer)).rgb;
         vec3 detail=texture(ruralNrm,vec3(st*scale,layer)).rgb;
         float luminance=dot(photo,vec3(.299,.587,.114));
-        float grain=clamp(luminance/(m==45?.34:(m==46||m==54)?.54:m==47?.48:m==48?.34:m==49?.43:.31),.27,1.55);
+        float grain=clamp(luminance/(m==45?.34:(m==46||m==54)?.54:m==47?.48:m==48?.34:(m==49||m==60)?.43:.31),.27,1.55);
         // Keep the individually painted facade colors, with actual worn timber,
         // rust, brick mortar and dirt rather than a flat procedural fill.
         if(m==45)albedo=mix(albedo*grain,photo*.94,.28);
@@ -163,10 +165,24 @@ void main(){
         else if(m==47)albedo=mix(albedo*grain,photo*.77,.38);
         else if(m==48)albedo=mix(albedo*grain,photo*.88,.42);
         else if(m==49)albedo=mix(albedo*grain,photo,.55);
+        else if(m==60){
+            // Garage-specific muted masonry, with dark damp-proof base
+            // and faint run-off below the real window sills. Retain scan.
+            albedo=mix(albedo*grain,photo,.58)*.78;
+            albedo=mix(albedo,vec3(dot(albedo,vec3(.299,.587,.114))),.075);
+            float height=xyz.y-garageInfo.y;
+            float wick=smoothstep(.35,1.17,height);
+            float streak=0.;
+            if(abs(N.z)>.6&&height<2.08){
+                float a=min(abs(abs(xyz.x-533.8)-.78),min(abs(abs(xyz.x-538.5)-.78),abs(abs(xyz.x-542.0)-.78)));
+                streak=.10*exp(-a*a*40.)*smoothstep(.60,2.02,height);
+            }
+            albedo*=mix(.76,1.,wick)*(1.-streak);
+        }
         else albedo=photo*mix(.65,1.20,dot(base.rgb,vec3(.299,.587,.114))*2.4);
         vec2 perturb=detail.rg*2.-1.;
         if(m==45||m==54)perturb=perturb.yx;
-        N=normalize(N+(T*perturb.x+B*perturb.y)*(m==45?.31:(m==46||m==54)?.43:m==47?.65:m==49?.60:.48));
+        N=normalize(N+(T*perturb.x+B*perturb.y)*(m==45?.31:(m==46||m==54)?.43:m==47?.65:(m==49||m==60)?.60:.48));
         rough=clamp(detail.b,.16,.98);
     }else if(m==51){
         // Diffuse weathered, slightly transparent-looking greenhouse film.
@@ -489,6 +505,12 @@ void main(){
     }
     float spill=garageInfo.w*exp(-(6.93-gp.x)*.23);
     fill+=vec3(1.,.85,.68)*spill*.53;
+    // Light transmitted through the six true openings. Shadow map now
+    // sees the holes rather than an opaque brick slab behind blue panels.
+    float winX=min(abs(xyz.x-533.8),min(abs(xyz.x-538.5),abs(xyz.x-542.0)));
+    float win=exp(-winX*winX*.38- max(0.,8.8-abs(gp.z))*.30);
+    fill+=vec3(.56,.70,.85)*win*(wet?.24:.44);
+    if(!wet)fill+=vec3(1.,.86,.65)*shadeVal*max(dot(N,L),0.)*.32;
     // Concrete remains tactile; chrome and car clearcoat reflect the strips.
     vec3 interior=albedo*fill;
     if(m==4||m==5||m==6||m==14){

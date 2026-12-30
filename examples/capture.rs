@@ -147,6 +147,29 @@ fn main() {
             }
             return;
         }
+        if mode=="glassorbit" {
+            // Real orbit control, viewed from behind the parked Huracan.
+            game.car=physics::Car::on_surface(&game.world,glam::vec2(550.0,193.2),-1.86);
+            for _ in 0..180 {game.advance(physics::DT);}
+            game.frame(&mut renderer,w as u32,h as u32,0.);
+            let unit=(h as f32/720.).min(w as f32/1040.);
+            let lookx=w as f32*0.48;let looky=h as f32*0.33;
+            game.touch(92,lookx,looky,true);
+            let mut video=std::io::BufWriter::new(std::io::stdout().lock());
+            let mut pixels=vec![0u8;(w*h*4)as usize];
+            let mut mirror_updates=0;
+            for i in 0..144 {
+                let orbit=-0.32+0.72*road::smooth(i as f32/143.);
+                game.touch_move(92,lookx+orbit/0.007*unit,looky);
+                game.frame(&mut renderer,w as u32,h as u32,1./24.);
+                mirror_updates+=renderer.glass_reflections;
+                glReadPixels(0,0,w,h,0x1908,0x1401,pixels.as_mut_ptr());assert_eq!(glGetError(),0);
+                video.write_all(&pixels).unwrap();
+            }
+            eprintln!("Glass orbit: 144 actual frames, {mirror_updates} planar texture refreshes");
+            assert!(mirror_updates>=3);
+            return;
+        }
         if mode=="mygaragetour" {
             // Real game controls: approach closed shutters, wait for the
             // automatic gate, enter a marked bay and stop under the lights.
@@ -389,6 +412,15 @@ fn main() {
         }
         if mode.starts_with("mygarage-") {
             let (x,z,yaw,view)=match mode {
+                "mygarage-glass-north"=>(538.5,187.7,std::f32::consts::PI,3),
+                "mygarage-glass-close"=>(538.5,191.1,std::f32::consts::PI,3),
+                "mygarage-glass-angle"=>(545.8,189.,-2.29,3),
+                "mygarage-glass-grazing"=>(550.0,193.0,-1.86,3),
+                "mygarage-glass-south"=>(538.5,222.,0.,3),
+                "mygarage-glass-interior"=>(538.5,203.,0.,3),
+                "mygarage-glass-in-angle"=>(542.0,207.,0.27,3),
+                "mygarage-glass-night"=>(538.5,222.,0.,3),
+                "mygarage-glass-eco"=>(538.5,190.5,std::f32::consts::PI,3),
                 "mygarage-closed"=>(562.,205.,-std::f32::consts::FRAC_PI_2,3),
                 "mygarage-open"=>(553.7,205.,-std::f32::consts::FRAC_PI_2,0),
                 "mygarage-angle"=>(554.,213.,-1.12,0),
@@ -399,7 +431,12 @@ fn main() {
                 "mygarage-exit"=>(535.5,198.4,std::f32::consts::FRAC_PI_2,3),
                 _=>(553.,205.,-std::f32::consts::FRAC_PI_2,0),
             };
-            if mode=="mygarage-evening" {game.world.wet=true;}
+            if mode=="mygarage-evening"||mode=="mygarage-glass-night" {game.world.wet=true;}
+            if mode=="mygarage-glass-eco" {
+                game.pause();
+                for i in 0..2{game.touch(80+i,720.,421.,true);game.touch(80+i,720.,421.,false);}
+                if game.paused{game.pause();}
+            }
             game.car=physics::Car::on_surface(&game.world,glam::vec2(x,z),yaw);
             for _ in 0..260 {game.advance(physics::DT);}
             for _ in 0..view{game.key(6,true);game.key(6,false);}
@@ -563,10 +600,10 @@ fn main() {
         glReadPixels(0, 0, w, h, 0x1908, 0x1401, pixels.as_mut_ptr());
         assert_eq!(glGetError(), 0);
         eprintln!(
-            "Image {:?}, {} map draws, {} tris",
+            "Image {:?}, {} map draws, {} tris, {} glass reflections",
             t.elapsed(),
             renderer.draws,
-            renderer.triangles
+            renderer.triangles,renderer.glass_reflections
         );
         let mut file = std::fs::File::create(format!("{mode}.ppm")).unwrap();
         write!(file, "P6\n{w} {h}\n255\n").unwrap();

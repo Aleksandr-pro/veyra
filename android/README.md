@@ -32,10 +32,10 @@ adb shell am start -W -n kz.veyra.drive.alpha/android.app.NativeActivity
 
 ## Установка рядом со старой альфой
 
-Если старый тестовый сертификат недоступен, не удаляйте рабочую игру ради тестирования. Для отдельного пакета `kz.veyra.drive.preview.v050` с тем же содержимым:
+Если старый тестовый сертификат недоступен, не удаляйте рабочую игру ради тестирования. Для отдельного пакета `kz.veyra.drive.preview.v051` с тем же содержимым:
 
 ```sh
 VEYRA_SIDE_BY_SIDE=1 ./tools/android.sh target/aarch64-linux-android/release/libveyra.so
 ```
 
-Результат: `target/android/veyra-preview-arm64.apk`. На телефоне появится отдельное приложение VEYRA 0.5.0 Preview. Это тестовый APK; он не заменяет производственную схему подписи.
+Результат: `target/android/veyra-preview-arm64.apk`. На телефоне появится отдельное приложение VEYRA 0.5.1 Preview. Это тестовый APK; он не заменяет производственную схему подписи.

@@ -15,11 +15,19 @@ const CEMENT:u32=56<<24;
 const MARK:u32=57<<24;
 const LIGHT:u32=58<<24;
 const METAL:u32=47<<24;
-const BRICK:u32=49<<24;
+const BRICK:u32=60<<24;
 const WOOD:u32=46<<24;
 const DARK:u32=0x30383d;
 const STEEL:u32=0x65717a;
 const RED:u32=0xa52f28;
+pub const WINDOW_X:[f32;3]=[533.8,538.5,542.0];
+pub const WINDOW_W:f32=2.18;
+pub const WINDOW_LOW:f32=2.08;
+pub const WINDOW_HIGH:f32=3.44;
+pub const WINDOW_PLANE:[f32;2]=[CENTER.y-HALF_WIDTH,CENTER.y+HALF_WIDTH];
+const FRAME:u32=0x383e43;
+const FRAME_EDGE:u32=0x626d73;
+const GLASS:u32=59<<24;
 pub fn floor()->f32 {road::road_y(vec2(557.,205.))-0.025}
 pub fn inside(p:Vec2)->bool {p.x>=BACK+0.16&&p.x<=FRONT-0.10&&(p.y-CENTER.y).abs()<HALF_WIDTH-0.15}
 pub fn paved(p:Vec2)->bool {p.x>=BACK-0.20&&p.x<=558.5&&(p.y-CENTER.y).abs()<=HALF_WIDTH+0.50}
@@ -79,6 +87,81 @@ fn title(m:&mut Mesh,center:Vec3,space:f32){
         m.pipe(p+(u*a+up*b)*space,p+(u*c+up*d)*space,space*0.063,space*0.063,LIGHT|0xffe1a4,5);
     }}
 }
+// True 310-mm-thick masonry wall with cut-through openings. Frames are
+// separate aluminum extrusions, not opaque colored planes over solid brick.
+fn side_wall(m:&mut Mesh,z:f32){
+    let out=if z<CENTER.y{-1.}else{1.};
+    let p=BRICK|0xab9c83;
+    boxp(m,(BACK+FRONT)*0.5,WINDOW_LOW*0.5,z,14.,WINDOW_LOW,0.31,p);
+    boxp(m,(BACK+FRONT)*0.5,(WINDOW_HIGH+4.16)*0.5,z,14.,4.16-WINDOW_HIGH,0.31,p);
+    let mut edge=BACK;
+    for x in WINDOW_X{
+        let l=x-WINDOW_W*0.5;let r=x+WINDOW_W*0.5;
+        boxp(m,(edge+l)*0.5,(WINDOW_LOW+WINDOW_HIGH)*0.5,z,l-edge,WINDOW_HIGH-WINDOW_LOW,0.31,p);
+        edge=r;
+        // A visible brick soldier-course lintel and sloping concrete sill.
+        for k in 0..13{
+            let t=l-0.065+(k as f32+0.5)*(WINDOW_W+0.13)/13.;
+            boxp(m,t,WINDOW_HIGH+0.105,z+out*0.169,(WINDOW_W+0.13)/13.-0.010,0.19,0.050,
+                tint(BRICK|0xa79279,0.92+0.045*(k%4)as f32));
+        }
+        let sill_y=WINDOW_LOW-0.025;
+        boxp(m,x,sill_y-0.035,z+out*0.045,WINDOW_W+0.20,0.105,0.47,CEMENT|0xa2a19a);
+        m.obb(v(x,sill_y+0.040,z+out*0.197),Vec3::X*(WINDOW_W+0.19),Vec3::Y*0.064,vec3(0.,-0.042,out*0.215),CEMENT|0xb1b0aa);
+        boxp(m,x,sill_y-0.048,z+out*0.267,WINDOW_W+0.19,0.044,0.065,0x697379);
+        // Recessed outer frame with 64-mm profile, muted graphite paint;
+        // twin inner lips, rubber gasket and independent operable sash.
+        let width=WINDOW_W-0.09;let h=WINDOW_HIGH-WINDOW_LOW-0.10;
+        let y=(WINDOW_LOW+WINDOW_HIGH)*0.5;
+        for q in [-1.,1.]{
+            boxp(m,x+q*(width*0.5-0.034),y,z,0.068,h,0.145,FRAME);
+            boxp(m,x,y+q*(h*0.5-0.034),z,width,0.068,0.145,FRAME);
+            boxp(m,x+q*(width*0.5-0.066),y,z+out*0.081,0.019,h-0.10,0.022,FRAME_EDGE);
+            boxp(m,x,y+q*(h*0.5-0.066),z+out*0.081,width-0.11,0.019,0.022,FRAME_EDGE);
+        }
+        // Two tall panes below, narrow ventilation transom above.
+        let split=WINDOW_HIGH-0.39;
+        boxp(m,x,(WINDOW_LOW+0.12+split)*0.5,z,0.050,split-WINDOW_LOW-0.12,0.126,FRAME);
+        boxp(m,x,split,z,width-0.08,0.058,0.126,FRAME);
+        boxp(m,x,split+0.024,z+out*0.070,width-0.12,0.012,0.024,FRAME_EDGE);
+        for side in [-1.,1.]{
+            // Separate vent sash seals and small real metal handle on the interior.
+            boxp(m,x+side*0.49,split+0.151,z-out*0.079,0.026,0.17,0.026,FRAME_EDGE);
+            boxp(m,x+side*0.49,split+0.151,z-out*0.103,0.078,0.027,0.030,0x989da0);
+        }
+    }
+    boxp(m,(edge+FRONT)*0.5,(WINDOW_LOW+WINDOW_HIGH)*0.5,z,FRONT-edge,WINDOW_HIGH-WINDOW_LOW,0.31,p);
+    // Exterior base flashing, expansion joints, corner piers and downpipe straps.
+    boxp(m,(BACK+FRONT)*0.5,0.21,z,14.12,0.42,0.39,CEMENT|0x777d7c);
+    boxp(m,(BACK+FRONT)*0.5,0.45,z+out*0.181,14.05,0.045,0.048,0x515c61);
+    for x in [BACK+0.21,FRONT-0.21]{
+        boxp(m,x,2.12,z+out*0.175,0.31,4.20,0.085,BRICK|0x9a8f7c);
+        for y in [0.38,1.75,3.45]{
+            boxp(m,x,y,z+out*0.212,0.34,0.042,0.058,STEEL);
+        }
+    }
+    // Real shallow reveal with a continuous lighter inner plaster band.
+    let sign=-out;
+    boxp(m,537.5,0.61,z+sign*0.18,13.6,1.20,0.035,0x4e5e62);
+    boxp(m,537.5,1.23,z+sign*0.20,13.6,0.07,0.042,MARK|0xcf9f56);
+}
+// Window glass intentionally stays OUT of opaque map and its shadow pass.
+// One double-sided quad per actual pane: the room or landscape behind it is
+// visible through the geometry, composited only after opaque scene depth.
+pub(crate) fn glass(side:usize)->Mesh{
+    let mut m=Mesh::default();let z=WINDOW_PLANE[side];let out=if side==0{-1.}else{1.};
+    let split=WINDOW_HIGH-0.39;
+    for x in WINDOW_X{
+        let left=x-WINDOW_W*0.5+0.115;let right=x+WINDOW_W*0.5-0.115;
+        let bottom=WINDOW_LOW+0.115;let top=WINDOW_HIGH-0.115;
+        for (a,b,y0,y1) in [(left,x-0.031,bottom,split-0.032),(x+0.031,right,bottom,split-0.032),(left,right,split+0.032,top)]{
+            let p=[v(a,y0,z),v(b,y0,z),v(b,y1,z),v(a,y1,z)];
+            m.smooth(p,[Vec3::Z*out;4],GLASS|0xdce8e9);
+        }
+    }
+    m
+}
+
 pub(super) fn build(m:&mut Mesh,w:&mut World) {
     let z0=CENTER.y-HALF_WIDTH;let z1=CENTER.y+HALF_WIDTH;
     // Clear grass over the footprint, entry and shoulder. Collision only
@@ -86,18 +169,7 @@ pub(super) fn build(m:&mut Mesh,w:&mut World) {
     for x in (529..=558).step_by(2){for z in (194..=216).step_by(2){w.clear_grass(vec2(x as f32,z as f32),1.75);}}
     for s in [z0,z1]{
         w.barrier(vec2(BACK,s),vec2(FRONT,s),0.17,Material::Masonry);
-        boxp(m,(BACK+FRONT)*0.5,2.08,s,14.,4.16,0.31,BRICK|0xab9c83);
-        boxp(m,(BACK+FRONT)*0.5,0.21,s,14.1,0.42,0.39,CEMENT|0x706e66);
-        // Contrasting interior lower panel and numbered utility placards.
-        let sign=if s<205.{1.}else{-1.};
-        boxp(m,537.5,0.61,s+sign*0.18,13.6,1.20,0.035,0x4e5e62);
-        boxp(m,537.5,1.23,s+sign*0.20,13.6,0.07,0.042,MARK|0xcf9f56);
-        for x in [533.8,538.5,542.0]{
-            boxp(m,x,2.74,s+sign*0.19,2.1,1.12,0.06,STEEL);
-            boxp(m,x,2.74,s+sign*0.23,1.94,0.95,0.045,(52<<24)|0x7eacc0);
-            for q in [-0.66,0.,0.66]{boxp(m,x+q,2.74,s+sign*0.27,0.045,0.97,0.05,DARK);}
-            boxp(m,x,2.74,s+sign*0.27,1.95,0.045,0.055,DARK);
-        }
+        side_wall(m,s);
     }
     w.barrier(vec2(BACK,z0),vec2(BACK,z1),0.17,Material::Masonry);
     boxp(m,BACK,2.08,205.,0.31,4.16,17.6,BRICK|0xa99f8c);
@@ -162,6 +234,12 @@ pub(super) fn build(m:&mut Mesh,w:&mut World) {
     boxp(m,FRONT,3.64,205.,0.39,0.84,17.6,BRICK|0xa99982);
     boxp(m,FRONT+0.27,3.80,205.,0.14,0.64,6.2,DARK);
     title(m,v(FRONT+0.36,3.80,205.),0.30);
+    // Fascia folded metal cap, rain drip edge and real panel seams.
+    boxp(m,FRONT+0.285,4.08,205.,0.16,0.10,17.74,0x445059);
+    boxp(m,FRONT+0.365,4.028,205.,0.08,0.035,17.78,STEEL);
+    for z in [z0+0.15,200.6,205.,209.4,z1-0.15] {
+        boxp(m,FRONT+0.369,4.08,z,0.018,0.097,0.025,0x272e35);
+    }
     // Gabled corrugated steel roof. Structural rafters are visible inside.
     let ridge=5.64;let x0=BACK-0.48;let x1=FRONT+0.55;let zlo=z0-0.48;let zhi=z1+0.48;
     for (edge,s) in [(x0,-1.),(x1,1.)]{
@@ -290,4 +368,22 @@ pub(crate) fn doors(open:f32)->Mesh{
         boxp(&mut m,FRONT,bottom+0.033,z,0.10,0.066,DOOR_W,0x30383c);
     }
     m
+}
+
+#[cfg(test)]
+mod glass_tests {
+    use super::*;
+    #[test]
+    fn both_facades_have_nine_separate_panes(){
+        for side in 0..2{
+            let m=glass(side);assert_eq!(m.0.len(),54);
+            let sign=if side==0{-127}else{127};
+            for v in &m.0 {
+                assert_eq!(v.c[3],59);
+                assert_eq!(v.n[2],sign);
+                assert!((v.p[2]-WINDOW_PLANE[side]).abs()<0.0001);
+                assert!(v.p[1]>floor()+WINDOW_LOW&&v.p[1]<floor()+WINDOW_HIGH);
+            }
+        }
+    }
 }

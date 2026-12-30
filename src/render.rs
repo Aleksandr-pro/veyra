@@ -53,6 +53,16 @@ pub struct Renderer {
     garage_doors:Buffer,
     garage_door_draw:f32,
     garage_door_shadow:f32,
+    glass_shader:Program,
+    garage_glass:[Buffer;2],
+    glass_reflection:Target,
+    glass_reflection_vp:Mat4,
+    glass_reflection_side:Option<usize>,
+    glass_reflection_pos:Vec3,
+    glass_reflection_dir:Vec3,
+    glass_reflection_clock:f32,
+    glass_reflection_wet:bool,
+    pub glass_reflections:u32,
     body: Buffer,
     cockpit: Buffer,
     steering: Buffer,
@@ -213,6 +223,13 @@ impl Renderer {
     pub fn new() -> Self {
         unsafe {
             let scene = WorldProgram::new();
+            let glass_shader=Program::new(include_str!("../shaders/world.vert"),include_str!("../shaders/garage_glass.frag"));
+            glass_shader.sampler(c"grain",0);
+            glass_shader.sampler(c"panorama",6);
+            glass_shader.sampler(c"windowMirror",14);
+            let garage_glass=std::array::from_fn(|side|{
+                let mut b=Buffer::new(false);b.set(&crate::garage::glass(side).0,false);b
+            });
             let sky = Program::new(TRI, include_str!("../shaders/sky.frag"));
             sky.sampler(c"panorama", 6);
             let post = Program::new(TRI, include_str!("../shaders/present.frag"));
@@ -272,6 +289,16 @@ impl Renderer {
                 garage_doors:Buffer::new(false),
                 garage_door_draw:-1.,
                 garage_door_shadow:-1.,
+                glass_shader,
+                garage_glass,
+                glass_reflection:Target::new(false),
+                glass_reflection_vp:Mat4::IDENTITY,
+                glass_reflection_side:None,
+                glass_reflection_pos:Vec3::splat(1e5),
+                glass_reflection_dir:Vec3::ZERO,
+                glass_reflection_clock:-100.,
+                glass_reflection_wet:false,
+                glass_reflections:0,
                 body,
                 cockpit,
                 steering,
@@ -382,6 +409,7 @@ impl Renderer {
                 let range=[86.,122.,152.][self.quality.clamp(0,2)as usize];
                 if dist>range+tile.radius {continue;}
             }
+            if pass==3 && tile.range<1000. && (dist>tile.radius+132.||tile.range<160.){continue;}
             if pass == 2 && tile.range < 1000. && (dist > tile.radius + 316. || tile.range < 160.) {
                 continue;
             }
@@ -411,6 +439,31 @@ impl Renderer {
             self.draws += 1;
             self.triangles += tile.count as usize / 3;
         }
+    }
+    // Glass blends over the actual world/room behind each pane, using the
+    // opaque depth buffer. Draw the further facade first; never put panes in
+    // depth or shadow passes (the windows are physically open to daylight).
+    unsafe fn draw_glass(&mut self,camera:&Camera,eye:Vec4,sun:Vec4,wet:bool,local:Option<usize>){
+        let center=lift(crate::garage::CENTER,crate::garage::floor()+2.7);
+        if camera.pos.distance(center)>160.||(!crate::garage::inside(camera.pos.xz())&&camera.dir.dot((center-camera.pos).normalize_or_zero())< -0.40){return;}
+        self.glass_shader.bind();
+        mat(self.glass_shader.loc(c"vp"),camera.vp);
+        mat(self.glass_shader.loc(c"model"),Mat4::IDENTITY);
+        mat(self.glass_shader.loc(c"glassVP"),self.glass_reflection_vp);
+        vec(self.glass_shader.loc(c"eye"),eye);
+        vec(self.glass_shader.loc(c"sun"),sun);
+        vec(self.glass_shader.loc(c"garageRoom"),vec4(crate::garage::floor(),0.,0.,0.));
+        bind(0,self.noise);bind(6,self.materials[3]);
+        bind(14,if self.glass_reflection_side.is_some(){self.glass_reflection.color}else{self.noise});
+        glEnable(BLEND);glBlendFunc(0x0302,0x0303);glDepthMask(0);
+        let order=if camera.pos.z>=crate::garage::CENTER.y{[0,1]}else{[1,0]};
+        for side in order {
+            let sign=if side==0{-1.}else{1.};
+            vec(self.glass_shader.loc(c"glassInfo"),vec4(crate::garage::WINDOW_PLANE[side],sign,
+                (local==Some(side))as i32 as f32,wet as i32 as f32));
+            self.garage_glass[side].all();self.triangles+=self.garage_glass[side].count as usize/3;self.draws+=1;
+        }
+        glDepthMask(1);glDisable(BLEND);
     }
     pub fn render(&mut self, g: &mut Game, width: i32, height: i32) {
         unsafe {
@@ -451,6 +504,7 @@ impl Renderer {
                 && (self.garage_door_shadow-gate_open).abs()>0.12;
             self.draws = 0;
             self.triangles = 0;
+            self.glass_reflections=0;
             glEnable(DEPTH);
             glDepthFunc(0x0203);
             glDepthMask(1);
@@ -515,6 +569,35 @@ impl Renderer {
                 body: cam.body,
                 fov: cam.fov,
             };
+            // A local planar mirror for the exterior-facing bank of windows.
+            // The virtual camera is mirrored through the pane and the world
+            // shader clips the room half-space. The texture is reused between
+            // small movements; Eco uses panorama and no extra scene pass.
+            let center=lift(crate::garage::CENTER,crate::garage::floor()+2.7);
+            let look=(center-cam.pos).normalize_or_zero();
+            let glass_side=if quality>0&&cam.pos.distance(center)<55.&&cam.dir.dot(look)>0.25 {
+                if cam.pos.z<crate::garage::WINDOW_PLANE[0]-0.24{Some(0)}else if cam.pos.z>crate::garage::WINDOW_PLANE[1]+0.24{Some(1)}else{None}
+            }else{None};
+            let glass_cam=glass_side.map(|side|{
+                let z=crate::garage::WINDOW_PLANE[side];
+                let mirror=Mat4::from_translation(vec3(0.,0.,2.*z))*Mat4::from_scale(vec3(1.,1.,-1.));
+                Camera{pos:mirror.transform_point3(cam.pos),dir:mirror.transform_vector3(cam.dir),vp:cam.vp*mirror,body:cam.body,fov:cam.fov}
+            });
+            let glass_w=(w/if quality==1{5}else{3}).clamp(192,480);
+            let glass_h=(glass_w as f32/aspect).round().max(96.)as i32;
+            let refresh=glass_side.is_some()&&(self.glass_reflection_side!=glass_side||self.glass_reflection_wet!=wet||self.glass_reflection.w!=glass_w||self.glass_reflection.h!=glass_h
+                || (g.clock-self.glass_reflection_clock).abs()>0.085&&(cam.pos.distance(self.glass_reflection_pos)>0.34||cam.dir.dot(self.glass_reflection_dir)<0.997||(g.clock-self.glass_reflection_clock).abs()>0.32));
+            if refresh {
+                self.glass_reflection.resize(glass_w,glass_h);
+                self.glass_reflection_vp=glass_cam.as_ref().unwrap().vp;
+                self.glass_reflection_side=glass_side;self.glass_reflection_pos=cam.pos;
+                self.glass_reflection_dir=cam.dir;self.glass_reflection_clock=g.clock;self.glass_reflection_wet=wet;
+                self.glass_reflections=1;
+            }
+            let window_clip=if let Some(side)=glass_side{
+                let sign=if side==0{-1.}else{1.};
+                vec4(0.,0.,sign,-sign*crate::garage::WINDOW_PLANE[side])
+            }else{Vec4::ZERO};
             let mut lamps = [Vec4::ZERO; 4];
             if wet {
                 let mut distances = [f32::MAX; 4];
@@ -542,17 +625,20 @@ impl Renderer {
             mat(self.scene.light, self.light);
             mat(self.scene.p.loc(c"mirroredVP"), mirrored.vp);
             vec(self.scene.p.loc(c"clipPlane"), plane);
+            vec(self.scene.p.loc(c"windowClip"),window_clip);
             glUniform4fv(self.scene.p.loc(c"lamps[0]"), 4, lamps.as_ptr().cast());
             vec(self.scene.sun, l);
             vec(self.scene.p.loc(c"garageInfo"),vec4(crate::garage::CENTER.x,crate::garage::floor(),crate::garage::CENTER.y,gate_open));
             let car = vec4(g.car.pos.x, g.car.pos.y, f.x, f.y);
             vec(self.scene.car, car);
-            for pass in [2, 1, 0] {
-                if (pass == 2 && !coast_view) || (pass == 1 && !reflected) {
+            for pass in [3, 2, 1, 0] {
+                if (pass==3&&!refresh)||(pass == 2 && !coast_view) || (pass == 1 && !reflected) {
                     continue;
                 }
                 let reflection = pass != 0;
-                let camera = if pass == 2 {
+                let camera = if pass==3 {
+                    self.glass_reflection.begin();glass_cam.as_ref().unwrap()
+                }else if pass == 2 {
                     self.bay.begin();
                     &sea_cam
                 } else if reflection {
@@ -576,7 +662,7 @@ impl Renderer {
                 let dyns = vec4(
                     g.car.brake.max(g.input.hand as i32 as f32),
                     wet as i32 as f32,
-                    reflected as i32 as f32,
+                    (reflected&&pass!=3) as i32 as f32,
                     pass as f32,
                 );
                 mat(self.scene.vp, camera.vp);
@@ -638,6 +724,7 @@ impl Renderer {
                 vec(self.sky.loc(c"dynamics"), dyns);
                 glBindVertexArray(self.empty);
                 glDrawArrays(4, 0, 3);
+                if pass==1 {self.draw_glass(camera,eye,l,wet,None);}
             }
             self.sea.draw(
                 &g.world,
@@ -648,6 +735,11 @@ impl Renderer {
             );
             self.draws += 1;
             self.triangles += self.sea.mesh_count() / 3;
+            self.draw_glass(&cam,cam.pos.extend(g.clock),l,wet,glass_side.filter(|s|Some(*s)==self.glass_reflection_side));
+            // Restore the main world program for original particle effects.
+            self.scene.p.bind();
+            mat(self.scene.vp,cam.vp);mat(self.scene.model,Mat4::IDENTITY);
+            vec(self.scene.eye,cam.pos.extend(g.clock));
             g.effects.mesh(cam.dir);
             if !g.effects.mesh.0.is_empty() {
                 bind(0, self.noise);
