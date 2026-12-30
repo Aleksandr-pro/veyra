@@ -508,6 +508,7 @@ fn main() {
                 "winter-forest"|"winter-forest-eco"|"winter-forest-ultra"=>(glam::vec2(3210.,690.),0.,false),
                 "winter-ridge"=>(glam::vec2(3610.,795.),0.0,false),
                 "winter-storm"=>(glam::vec2(3230.,1152.),0.,true),
+                "winter-reference"=>(glam::vec2(3230.,1152.),0.,false),
                 "winter-lake"=>(veyra::winter::LAKE-glam::vec2(56.,0.),0.,false),
                 "winter-spray"=>(glam::vec2(3330.,1155.),0.1,true),
                 _=>(veyra::winter::PIN,0.,false),

@@ -7,7 +7,7 @@ use glam::{vec2, vec3};
 use std::f32::consts::TAU;
 
 // The animated surface has its own grid, independent of the road and shadow map.
-fn surface() -> Mesh {
+fn surface() -> (Mesh,Mesh) {
     let mut mesh = Mesh::default();
     // Keep the old water tessellation byte-for-byte. The new sea is a
     // separate patch, not a cross-product of winter rows through old islands.
@@ -28,6 +28,7 @@ fn surface() -> Mesh {
             mesh.quad(v(0,0),v(0,1),v(1,1),v(1,0),WATER);
         }
     }
+    let legacy=std::mem::take(&mut mesh);
     let mut zz=zs.clone();
     // 12m cells only alongside the remote snowy coast. Match old seam at
     // 2800m by fanning from its exact edge vertices to the new interior row.
@@ -60,7 +61,7 @@ fn surface() -> Mesh {
          vec3(span[1],0.,3000.),vec3(span[1],0.,1900.),WATER);
     }
     mesh.quad(vec3(2800.,0.,1900.),vec3(2800.,0.,3000.),vec3(2820.,0.,3000.),vec3(2820.,0.,1900.),WATER);
-    mesh
+    (legacy,mesh)
 }
 // Sum integer wave vectors for a seamless periodic wind field. Store two
 // slope components plus crest height, then let mip filtering damp distant ripples.
@@ -89,18 +90,19 @@ pub struct Sea {
     summer_program:Program,
     mesh: IndexedBuffer,
     chunks:Vec<crate::indexed::Chunk>,
+    summer_count:usize,
     bvh:crate::visibility::Bvh, candidates:Vec<usize>,
     waves: u32,
     bed: u32,
     winter_bed:u32,
 }
 impl Sea {
-    pub(crate) fn reflection_visible(&mut self,vp:glam::Mat4,pos:glam::Vec3)->bool{
+    pub(crate) fn reflection_visible(&mut self,vp:glam::Mat4,pos:glam::Vec3,range:f32)->bool{
         // Beyond 410 m the existing shader has zero scene-reflection weight.
         // Conservative test only of camera-visible water that could sample it.
         let f=crate::visibility::Frustum::from_matrix(vp);
         self.bvh.query(f,&mut self.candidates);
-        self.candidates.iter().any(|&id|{let c=&self.chunks[id];c.bounds.distance_squared(pos)<410.*410.&&f.classify(c.bounds)!=crate::visibility::Visibility::Outside})
+        self.candidates.iter().any(|&id|{if pos.x<1690.&&id>=self.summer_count{return false;}let c=&self.chunks[id];c.bounds.distance_squared(pos)<range*range&&f.classify(c.bounds)!=crate::visibility::Visibility::Outside})
     }
     pub unsafe fn new() -> Self {
         let program = Program::new(
@@ -112,6 +114,7 @@ impl Sea {
         program.sampler(c"surfaceView", 2);
         program.sampler(c"skyMap", 6);
         program.sampler(c"winterBed", 3);
+        program.sampler(c"winterPanorama",15);
         let summer_program=Program::new(include_str!("../shaders/sea.vert"),include_str!("../shaders/sea_summer.frag"));
         summer_program.sampler(c"waves",0);summer_program.sampler(c"depthMap",1);
         summer_program.sampler(c"surfaceView",2);summer_program.sampler(c"skyMap",6);
@@ -135,12 +138,14 @@ impl Sea {
         let mut g=crate::indexed::Geometry::default();
         // Ocean waves displace vertices by at most 0.225m, so padded bounds
         // remain valid at every time and quality setting.
-        let chunks=g.append(&surface().0,96.,1,0.30);
+        let (legacy,extension)=surface();
+        let mut chunks=g.append(&legacy.0,96.,1,0.30);let summer_count=chunks.len();
+        chunks.extend(g.append(&extension.0,96.,1,0.30));
         let bvh=crate::visibility::Bvh::new(&chunks.iter().map(|c|c.bounds).collect::<Vec<_>>());
         let mut mesh=IndexedBuffer::new();mesh.set(&g);
         Self {
             program,summer_program,
-            mesh,chunks,bvh,candidates:Vec::new(),
+            mesh,chunks,summer_count,bvh,candidates:Vec::new(),
             waves,
             bed: 0, winter_bed:0,
         }
@@ -183,10 +188,13 @@ impl Sea {
             ),
         );
         vec(program.loc(c"winterBedInfo"),glam::vec4(-crate::winter::ORIGIN.x+1.5,-crate::winter::ORIGIN.y+1.5,1./(3.*crate::winter::NX as f32),1./(3.*crate::winter::NZ as f32)));
-        vec(program.loc(c"winterWeather"),glam::vec4(crate::winter::climate(vec2(eye.x,eye.z)),if world.wet{0.9}else{0.12},0.,0.));
+        let cold=crate::winter::climate(vec2(eye.x,eye.z));
+        let storm=if world.wet{0.85+0.15*(eye.w*0.18).sin()}else{0.10+0.07*(eye.w*0.12).sin()};
+        vec(program.loc(c"winterWeather"),glam::vec4(cold,storm,410.*(1.-cold*(0.18+0.50*storm)),0.));
         vec(program.loc(c"bedOffset"), glam::vec4(HALF+STEP*0.5,HALF+STEP*0.5,0.,0.));
         self.mesh.bind();let mut run:Option<(usize,usize)>=None;let mut draws=0;let mut tris=0;
         for &id in &self.candidates {
+            if eye.x<1690.&&id>=self.summer_count{continue;}
             let chunk=&self.chunks[id];
             if frustum.classify(chunk.bounds)==crate::visibility::Visibility::Outside{continue;}
             tris+=chunk.count/3;

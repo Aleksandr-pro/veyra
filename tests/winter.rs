@@ -8,7 +8,7 @@ fn nordvik_is_offset_connected_and_detail_bounded(){
  let length: f32=bridge.windows(2).map(|s|s[1].distance(s[0])).sum();
  let winter_len:f32=w.paths[n::FIRST_ROUTE..].iter().flat_map(|p|p.windows(2)).map(|s|s[1].distance(s[0])).sum();
  eprintln!("Nordvik bridge {length:.0}m, roads {winter_len:.0}m, trees {}, source vertices {}",w.winter_tree_count,map.count);
- assert!(length>1400.&&winter_len>3600.&&w.winter_tree_count>1500&&map.count<11_000_000);
+ assert!(length>1400.&&winter_len>3600.&&w.winter_tree_count>1500&&map.count<12_600_000&&w.winter_detail_cells()>6000&&w.winter_detail_cells()<22000);
  assert!(n::PIN.y>850.); // location is diagonally south of the old islands
  for (id,path) in w.paths.iter().enumerate().skip(n::BRIDGE_ROUTE){
   for q in path{
@@ -23,8 +23,9 @@ fn nordvik_is_offset_connected_and_detail_bounded(){
  let mut snow_tris=0;
  let(mut hi,mut low)=(0,0);
  for (tile,b) in map.tiles.iter().zip(&map.blocks){
-  if tile.lod==7{hi+=tile.count;assert!(map.tiles.iter().any(|t|t.lod==8&&t.lod_center==tile.lod_center));}
-  if tile.lod==8{low+=tile.count;continue;}
+  if tile.lod==7||tile.lod==11{hi+=tile.count;let other=if tile.lod==7{8}else{12};assert!(map.tiles.iter().any(|t|t.lod==other&&t.lod_center==tile.lod_center));}
+  if tile.lod==8||tile.lod==12{low+=tile.count;continue;}
+  if tile.lod==9{continue;}
   for tri in b.0.chunks_exact(3){
    if tri[0].c[3]!=100{continue}
    snow_tris+=1;
@@ -33,7 +34,7 @@ fn nordvik_is_offset_connected_and_detail_bounded(){
    if p.x>2960.{assert!((w.ground(p.xz())-p.y).abs()<0.005,"snow geometry / contact mismatch {p}");}
   }
  }
- assert!(snow_tris>85000&&low>0&&low<hi/3);
+ assert!(snow_tris>200000&&low>0&&low<hi/3);
 }
 fn stop(surface:Surface)->f32{
  let w=World::flat_test_surface(false,surface);
@@ -135,4 +136,26 @@ fn winter_outer_loop_is_continuous_under_real_power(){
  }
  eprintln!("winter circuit seg {seg}/{} error {error_peak:.2}m impact {peak:.4}",course.len());
  assert!(seg>course.len()-8&&error_peak<5.5&&peak<0.1);
+}
+
+
+#[test]
+fn fine_snow_ruts_and_windrows_are_real_contact_heights(){
+ let w=World::new();
+ let route=&w.paths[23];
+ let mut grooves=0usize;let mut banks=0usize;
+ for p in route.iter().step_by(5){
+    let q=w.nearest(p.xz());if q.route!=23||n::lake_radius(q.pos)<1.35{continue;}
+    let r=veyra::road::right(q.dir);
+    for s in [-1.,1.]{
+       let rut=q.pos+r*s*1.15;
+       let a=q.pos+r*s*0.52;let b=q.pos+r*s*1.85;
+       if (w.ground(a)+w.ground(b))*0.5-w.ground(rut)>0.011{grooves+=1;}
+       let shoulder=q.pos+r*s*(n::half_width(q.route,q.pos.x)+0.65);
+       let inner=q.pos+r*s*(n::half_width(q.route,q.pos.x)-1.10);
+       if w.ground(shoulder)-w.ground(inner)>0.09{banks+=1;}
+    }
+ }
+ eprintln!("fine cells {}; surveyed groove samples {grooves}, raised shoulder samples {banks}",w.winter_detail_cells());
+ assert!(w.winter_detail_cells()>6000&&grooves>15&&banks>20);
 }

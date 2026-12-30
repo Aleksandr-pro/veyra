@@ -29,7 +29,13 @@ fn snow_vertex(w:&World,p:Vec2,h:f32,n:Vec3)->Vertex{
  let c=ice::cover(w,p,w.road_distance(p));
  let mut v=Vertex::new(lift(p,h),n,SNOW);
  v.c=[(c.powder*255.)as u8,(c.packed*255.)as u8,(c.ice*255.)as u8,100];
- v.n[3]=(c.track*127.)as i8;v
+ v.n[3]=((c.lateral/12.).clamp(0.,1.)*127.).round()as i8;v
+}
+fn detail_vertex(w:&World,p:Vec2)->Vertex{
+ let a=ice::DETAIL_STEP*0.5;
+ let n=vec3(w.ground(p-Vec2::X*a)-w.ground(p+Vec2::X*a),2.*a,
+     w.ground(p-Vec2::Y*a)-w.ground(p+Vec2::Y*a)).normalize_or_zero();
+ snow_vertex(w,p,w.ground(p),n)
 }
 fn land(map:&mut MapMesh,w:&World){
  // Exact near terrain and coarse distant terrain share a 3m edge lattice.
@@ -41,39 +47,70 @@ fn land(map:&mut MapMesh,w:&World){
   let l=w.winter_bed[k-usize::from(i>0)];let r=w.winter_bed[k+usize::from(i+1<nx)];
   let near=w.winter_bed[k-nx*usize::from(j>0)];let far=w.winter_bed[k+nx*usize::from(j+1<nz)];
   let n=vec3(l-r,6.,near-far).normalize_or_zero();
-  vertices.push(snow_vertex(w,p,h,n));
+  if w.road_distance(p)<18.&&p.x>2950.{vertices.push(detail_vertex(w,p));}
+  else{vertices.push(snow_vertex(w,p,h,n));}
  }}
  let mut append=|m:Mesh,lod:u8,center:Vec2|{
     if m.0.is_empty(){return;}
     let(mut lo,mut hi)=(Vec3::splat(f32::MAX),Vec3::splat(f32::MIN));
     for v in &m.0{let p=Vec3::from(v.p);lo=lo.min(p);hi=hi.max(p);}
     map.tiles.push(Tile{center:(lo+hi)*0.5,radius:lo.distance(hi)*0.5,begin:map.count as i32,
-     count:m.0.len()as i32,range:if lod==7{520.}else{1100.},lod,lod_center:center});
+     count:m.0.len()as i32,range:if lod==8||lod==12{1100.}else{520.},lod,lod_center:center});
     map.count+=m.0.len();map.blocks.push(m);
  };
  const N:usize=16;
  for j0 in (0..nz-1).step_by(N){for i0 in (0..nx-1).step_by(N){
     let i1=(i0+N).min(nx-1);let j1=(j0+N).min(nz-1);
-    let mut high=Mesh::default();let mut low=Mesh::default();
+    let has_detail=(j0..j1).any(|j|(i0..i1).any(|i|w.winter_detail.cell(i,j).is_some()));
+    let mut high=Mesh::default();let mut middle=Mesh::default();let mut low=Mesh::default();
     let v=|i:usize,j:usize|vertices[i+j*nx];
     for j in j0..j1{for i in i0..i1{
        let ids=[i+j*nx,i+(j+1)*nx,i+1+(j+1)*nx,i+1+j*nx];
        if ids.iter().all(|&k|w.winter_bed[k]< -1.){continue;}
-       high.0.extend([v(i,j),v(i,j+1),v(i+1,j+1),v(i,j),v(i+1,j+1),v(i+1,j)]);
+       // Medium LOD uses the 3m lattice. Tile perimeter always follows
+       // the detailed shared edge; only interior geometry is simplified.
+       if has_detail{
+       let a=v(i,j);let b=v(i,j+1);let c=v(i+1,j+1);let d=v(i+1,j);
+       if i==i0||i+1==i1||j==j0||j+1==j1{
+          let mut rim=Vec::with_capacity(16);rim.push(a);
+          let ed=|p:Vec2,q:Vec2,rim:&mut Vec<Vertex>|{for k in 1..ice::DETAIL_SUB{rim.push(detail_vertex(w,p.lerp(q,k as f32/ice::DETAIL_SUB as f32)));}};
+          if i==i0{ed(ice::grid(i+j*nx),ice::grid(i+(j+1)*nx),&mut rim);}
+          rim.push(b);
+          if j+1==j1{ed(ice::grid(i+(j+1)*nx),ice::grid(i+1+(j+1)*nx),&mut rim);}
+          rim.push(c);
+          if i+1==i1{ed(ice::grid(i+1+(j+1)*nx),ice::grid(i+1+j*nx),&mut rim);}
+          rim.push(d);
+          if j==j0{ed(ice::grid(i+1+j*nx),ice::grid(i+j*nx),&mut rim);}
+          let center=detail_vertex(w,ice::grid(i+j*nx)+Vec2::splat(1.5));
+          for k in 0..rim.len(){middle.0.extend([center,rim[k],rim[(k+1)%rim.len()]]);}
+       }else{middle.0.extend([a,b,c,a,c,d]);}
+       }
+       if w.winter_detail.cell(i,j).is_some(){
+          let origin=ice::grid(i+j*nx);
+          let fine:[[Vertex;5];5]=std::array::from_fn(|z|std::array::from_fn(|x|detail_vertex(w,origin+vec2(x as f32,z as f32)*ice::DETAIL_STEP)));
+          for zz in 0..ice::DETAIL_SUB{for xx in 0..ice::DETAIL_SUB{
+              let a=fine[zz][xx];let b=fine[zz+1][xx];let c=fine[zz+1][xx+1];let d=fine[zz][xx+1];
+              high.0.extend([a,b,c,a,c,d]);
+          }}
+       }else{high.0.extend([v(i,j),v(i,j+1),v(i+1,j+1),v(i,j),v(i+1,j+1),v(i+1,j)]);}
     }}
     if high.0.is_empty(){continue;}
     for j in (j0..j1).step_by(4){for i in (i0..i1).step_by(4){
       let x=(i+4).min(i1);let z=(j+4).min(j1);
       if (j..=z).all(|q|(i..=x).all(|p|w.winter_bed[p+q*nx]< -1.)){continue;}
       // Fan on tile perimeter retains every high-detail edge point.
-      let mut rim=Vec::with_capacity(16);rim.push(v(i,j));
-      if i==i0{for yy in j+1..z{rim.push(v(i,yy));}}
+      let mut rim=Vec::with_capacity(64);rim.push(v(i,j));
+      let edge=|a:Vec2,b:Vec2,rim:&mut Vec<Vertex>|{
+          let n=(a.distance(b)/ice::DETAIL_STEP).round()as usize;
+          for k in 1..n{rim.push(detail_vertex(w,a.lerp(b,k as f32/n as f32)));}
+      };
+      if i==i0{edge(ice::grid(i+j*nx),ice::grid(i+z*nx),&mut rim);}
       rim.push(v(i,z));
-      if z==j1{for xx in i+1..x{rim.push(v(xx,z));}}
+      if z==j1{edge(ice::grid(i+z*nx),ice::grid(x+z*nx),&mut rim);}
       rim.push(v(x,z));
-      if x==i1{for yy in (j+1..z).rev(){rim.push(v(x,yy));}}
+      if x==i1{edge(ice::grid(x+z*nx),ice::grid(x+j*nx),&mut rim);}
       rim.push(v(x,j));
-      if j==j0{for xx in (i+1..x).rev(){rim.push(v(xx,j));}}
+      if j==j0{edge(ice::grid(x+j*nx),ice::grid(i+j*nx),&mut rim);}
       if rim.len()==4{low.0.extend([rim[0],rim[1],rim[2],rim[0],rim[2],rim[3]]);}
       else{
        let mid=v((i+x)/2,(j+z)/2);
@@ -81,7 +118,8 @@ fn land(map:&mut MapMesh,w:&World){
       }
     }}
     let center=(ice::grid(i0+j0*nx)+ice::grid(i1+j1*nx))*0.5;
-    append(high,7,center);append(low,8,center);
+    if has_detail{append(high,7,center);append(middle,9,center);append(low,8,center);}
+    else{append(high,11,center);append(low,12,center);}
  }}
 }
 fn bridge(t:&mut Tiles,w:&mut World){
@@ -188,16 +226,16 @@ fn forest(t:&mut Tiles,w:&mut World){
   if ice::radius(p)>0.85||ice::lake_radius(p)<1.35||p.distance(ice::PIN)<47.||w.ground(p)<4.{continue;}
   let d=w.road_distance(p);
   if d<11.0||w.nearby(p).iter().any(|o|p.distance(o.center)<o.radius+2.3){continue;}
-  let density=0.53+0.26*(p.x*0.022+p.y*0.018).sin()*(p.y*0.015-p.x*0.019).cos();
+  let density=0.59+0.27*(p.x*0.022+p.y*0.018).sin()*(p.y*0.015-p.x*0.019).cos();
   if r.next_f()>density {continue;}
   let h=r.range(9.0,19.6);let root=lift(p,w.ground(p)-0.12);
-  let rad=r.range(0.14,0.30);let spin=r.range(0.,TAU);let width=r.range(0.16,0.23)*h;
+  let rad=r.range(0.14,0.30);let spin=r.range(0.,TAU);let width=r.range(0.18,0.26)*h;
   let m=at(t,root,0);
   m.pipe(root,root+Y*h,rad,0.025,(36<<24)|0x76675d,5);
   // Overlapping radial boughs form a continuous fir silhouette; the
   // snow mask is applied to actual alpha-tested needle/branch silhouettes.
   // Unlike smooth white cones, snow collects in irregular branch-top clumps.
-  let spruce=r.next_f()>0.22;let start=if spruce{0.12}else{0.25};
+  let spruce=r.next_f()>0.22;let start=if spruce{0.09}else{0.23};
   for j in 0..10{
    let f=j as f32/9.;let y=h*(start+(0.95-start)*f);
    let size=width*(1.-0.90*f)*r.range(0.90,1.12);
@@ -222,6 +260,32 @@ fn forest(t:&mut Tiles,w:&mut World){
   let m=at(t,pos,1);m.oval(pos+Y*size*0.17,vec3(1.1,0.58,0.85)*size,ROCK|0x77848a,5);
   m.oval(pos+Y*size*0.41,vec3(1.03,0.31,0.79)*size,CAP,5);
   if size>0.95{w.post(p,size*0.45,Material::Rock);}
+ }
+}
+fn snow_banks(t:&mut Tiles,w:&World){
+ let mut rng=Rng(0x59c27a);
+ // Plow-churned clumps on the verge, not balls strewn in the driveline.
+ // A limited close-detail mesh follows the fine physical windrow.
+ for i in ice::FIRST_ROUTE..w.paths.len(){
+  let path=&w.paths[i];
+  for (j,p) in path.iter().enumerate().step_by(3){
+   if ice::lake_radius(p.xz())<1.26||ice::radius(p.xz())>0.93 {continue;}
+   let q=w.nearest(p.xz());if q.route!=i{continue;}
+   let f=(path[(j+1).min(path.len()-1)]-path[j.saturating_sub(1)]).xz().normalize_or_zero();
+   let side=right(f);let width=ice::half_width(i,p.x);
+   for sign in [-1.,1.]{
+    for _ in 0..2{
+     let pos=p.xz()+side*(width+rng.range(-0.20,1.80))*sign+f*rng.range(-2.5,2.5);
+     if w.road_distance(pos)<width-0.25||w.road_distance(pos)>width+2.8{continue;}
+     let base=lift(pos,w.ground(pos));
+     let sx=rng.range(0.12,0.52);let sz=rng.range(0.10,0.40);let sy=rng.range(0.07,0.25);
+     let m=at(t,base,1);
+     // Irregular flattened snow lobes, buried into the same snow bank.
+     let color=tint(CAP,rng.range(0.91,1.07));
+     m.oval(base-Y*sy*0.49,vec3(sx,sy,sz),color,6);
+    }
+   }
+  }
  }
 }
 fn roadside(t:&mut Tiles,w:&mut World){
@@ -272,5 +336,5 @@ fn roadside(t:&mut Tiles,w:&mut World){
 }
 pub(super) fn append(map:&mut MapMesh,w:&mut World){
  let mut t=Tiles::new();
- land(map,w);bridge(&mut t,w);forest(&mut t,w);roadside(&mut t,w);pack(map,t);
+ land(map,w);bridge(&mut t,w);forest(&mut t,w);snow_banks(&mut t,w);roadside(&mut t,w);pack(map,t);
 }

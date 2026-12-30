@@ -14,7 +14,7 @@ float band(float x,float halfWidth,float aa){
 float frame(vec2 p,vec2 size,float aa) {
  return 1.-smoothstep(-aa,aa,max(abs(p.x)-size.x,abs(p.y)-size.y));
 }
-uniform sampler2D pavement,variation,ground,panorama;
+uniform sampler2D pavement,variation,ground,panorama,winterPanorama;
 uniform highp sampler2DArray earthColor,earthNrm,earthRelief,ruralColor,ruralNrm;
 uniform vec4 vehicleDirt,quarryInfo,winterWeather;
 uniform int terrainQuality;
@@ -245,6 +245,13 @@ vec3 reflection(vec3 r){
  vec3 c=textureLod(panorama,st,1.65).rgb;
  c*=mix(vec3(.5,.48,.48),vec3(1.,.99,1.),smoothstep(-.28,.13,r.y));
  c+=vec3(1.,.76,.49)*pow(max(dot(r,sun.xyz),0.),128.)*1.24;
+ if(winterWeather.x>.001){
+    // Captured overcast environment brings snowy tree reflections, broad
+    // skylight highlights and neutral grey-blue paint, not a warm blue dome.
+    vec3 frost=textureLod(winterPanorama,st,1.6+winterWeather.y*.60).rgb;
+    frost*=mix(.67,1.,smoothstep(-.35,.10,r.y));
+    c=mix(c,mix(frost,vec3(.71,.75,.79),.14+.08*(1.-smoothstep(-.35,.10,r.y))),winterWeather.x);
+ }
  return c;
 }
 void main(){
@@ -279,7 +286,13 @@ void main(){
     float fluff=m==102?.68+.32*tex(n.xy*2.8+xyz.xz*.7):1.;
     pixel=vec4(mix(vec3(.78,.85,.91),vec3(.98,.99,1.),fluff),a*base.r*(m==102?.72:.98));return;
  }
- else if(m==105){pixel=vec4(mix(vec3(.42,.51,.58),vec3(.67,.74,.78),base.g),base.r*.66);return;}
+ else if(m==105){
+    float edge=1.-smoothstep(.77,1.02,abs(n.x));
+    float lug=1.-smoothstep(.09,.23,abs(fract(n.y*2.80+abs(n.x)*.85)-.5));
+    float flute=1.-smoothstep(.08,.20,abs(fract(n.x*3.25)-.5));
+    vec3 packedSnow=mix(vec3(.55,.61,.66),vec3(.69,.74,.78),base.g);
+    pixel=vec4(packedSnow*(1.-.18*lug-.10*flute),base.r*edge*(.42+.23*lug));return;
+ }
  else if(m==43){pixel=vec4(vec3(.44,.34,.24),base.r);return;}
  else if(m==44){vec3 dirt=mix(vec3(.30,.22,.14),vec3(.135,.091,.064),base.g);if(xyz.x>1060.)dirt=mix(dirt,mix(vec3(.55,.52,.44),vec3(.30,.29,.26),base.g),quarryMask(xyz.xz));pixel=vec4(dirt,base.r);return;}
  else if(m==16||m==41){
@@ -302,10 +315,10 @@ void main(){
         albedo=mix(albedo,vec3(.31,.21,.118),mask.b/mask.r)*(.16+lit*1.55)*(.96+.27*n.y);
         N=normalize(vec3(n.x,.53+n.y,.32)+vec3(.81,.65,-1.13)*(lit-.53));
         if(m==106){
-            float snowMask=smoothstep(.46,.76,lit*.68+n.y*.12+tex(xyz.xz*1.7+xyz.y*.82)*.31);
-            snowMask*=1.-.72*clamp(mask.b/mask.r,0.,1.);
+            float snowMask=smoothstep(.35,.67,lit*.68+n.y*.16+tex(xyz.xz*1.7+xyz.y*.82)*.34);
+            snowMask*=1.-.58*clamp(mask.b/mask.r,0.,1.);
             vec3 frost=mix(vec3(.71,.79,.84),vec3(.94,.97,.99),clamp(lit,0.,1.));
-            albedo=mix(albedo*vec3(.72,.87,.83),frost,snowMask*.91);
+            albedo=mix(albedo*vec3(.72,.87,.83),frost,snowMask*.71);
             rough=.84;
         }
     }else if(m==40){
@@ -573,33 +586,101 @@ void main(){
         vec3 T=normalize(abs(N.x)<.65?vec3(1.,0.,0.)-N*N.x:vec3(0.,0.,1.)-N*N.z);
         N=normalize(N+(T*(micro.r*2.-1.)+cross(N,T)*(micro.g*2.-1.))*.16);
     }else if(m==100){
-        // Two photographed snow surfaces, one world-space blend. Actual
-        // per-vertex powder, packed snow and ice are shared with tire physics.
+        // A surveyed road cross-section supplies distance to its center in
+        // metres independently from world-space snow scans. A geometric rut
+        // is therefore also a continuous track in the material on curves.
         float powder=base.r,compacted=base.g,ice=base.b;
         powder=min(1.-ice,powder+smoothstep(.20,.90,winterWeather.y)*.10*(1.-ice));
         compacted=min(compacted,max(0.,1.-ice-powder));
         float snowCoverage=clamp(powder+compacted+ice,0.,1.);
+        float laneDistance=abs(lateral)*12.;
+        float wheel=abs(laneDistance-1.15)<abs(laneDistance-3.05)?1.15:3.05;
+        if(abs(laneDistance-4.75)<abs(laneDistance-wheel))wheel=4.75;
+        float rel=laneDistance-wheel+.07*(texture(variation,uv*.21).r-.5);
+        float road=smoothstep(.09,.50,compacted)*(1.-ice);
+        float rut=(1.-smoothstep(.09,.32,abs(rel)))*road*(wheel>4.5?.64:1.);
+        float shoulder=smoothstep(.30,.87,powder)*smoothstep(3.5,5.1,laneDistance)*(1.-smoothstep(8.5,11.7,laneDistance));
         vec2 st=uv*.48+vec2(.14*sin(uv.y*.12),.16*cos(uv.x*.095));
         vec3 soft=texture(earthColor,vec3(st,11.)).rgb;
         vec3 compact=texture(earthColor,vec3(st*.91,12.)).rgb;
         vec3 ns=texture(earthNrm,vec3(st,11.)).rgb;
         vec3 np=texture(earthNrm,vec3(st*.91,12.)).rgb;
-        float macro=0.90+.10*sin(uv.x*.069+sin(uv.y*.041))*cos(uv.y*.073);
-        vec3 fresh=mix(vec3(.86,.91,.94),soft*vec3(1.16,1.18,1.20),.46)*macro;
-        vec3 hard=mix(vec3(.66,.71,.76),compact*vec3(1.03,1.10,1.14),.49);
+        float weathering=.91+.09*texture(variation,uv*.067).g;
+        // Reference: naturally white powder and blue-grey compressed lanes,
+        // not an asphalt road with an opaque white strip.
+        vec3 fresh=mix(vec3(.87,.90,.93),soft*vec3(1.17,1.18,1.19),.70)*weathering;
+        vec3 hard=mix(vec3(.79,.82,.85),mix(soft,compact,.33)*vec3(1.11,1.12,1.14),.46);
+        vec2 slope=(mix(ns.xy,np.xy,compacted/(compacted+powder+.001))*2.-1.)*(1.-ice)*snowCoverage;
+        float ao=1.;
+        if(compacted>.06&&dist<65.){
+            // Small-scale broken snow crystals beneath the broad surveyed
+            // rut; independent from the road direction and tread phase.
+            vec2 microUV=uv*1.52;
+            vec3 crystal=textureGrad(earthNrm,vec3(microUV,13.),soilDx*1.52,soilDy*1.52).rgb;
+            vec3 snowGrain=textureGrad(earthColor,vec3(microUV,13.),soilDx*1.52,soilDy*1.52).rgb;
+            float detail=(1.-smoothstep(30.,65.,dist))*compacted;
+            slope+=(crystal.xy*2.-1.)*detail*.44;
+            hard*=mix(1.,.84+.22*dot(snowGrain,vec3(.299,.587,.114)),detail*.75);
+        }
+        if(shoulder>.03&&dist<120.){
+            vec2 churn=st*1.07+vec2(.13,.27);
+            vec3 c=textureGrad(earthColor,vec3(churn,13.),soilDx*.5136,soilDy*.5136).rgb;
+            vec3 nrm=textureGrad(earthNrm,vec3(churn,13.),soilDx*.5136,soilDy*.5136).rgb;
+            vec3 relief=textureGrad(earthRelief,vec3(churn,6.),soilDx*.5136,soilDy*.5136).rgb;
+            float k=shoulder*(1.-smoothstep(65.,120.,dist));
+            fresh=mix(fresh,c*vec3(1.16,1.18,1.20),k*.73);
+            slope=mix(slope,nrm.xy*2.-1.,k*.78);
+            ao=mix(ao,.49+.51*relief.b,k);
+        }
         float rime=texture(variation,uv*.115).r;
         float crackA=1.-smoothstep(.018,.072,abs(sin(uv.x*.27+uv.y*.19+texture(variation,uv*.055).g*6.)));
         float crackB=1.-smoothstep(.014,.050,abs(sin(uv.x*.11-uv.y*.31+texture(variation,uv*.077).b*4.)));
         float fractured=clamp(crackA*.72+crackB*.46,0.,1.);
-        vec3 frozen=mix(vec3(.34,.48,.58),vec3(.72,.82,.88),rime*.40+fractured*.48);
+        vec3 frozen=mix(vec3(.36,.49,.58),vec3(.72,.82,.88),rime*.40+fractured*.48);
         frozen=mix(frozen,soft*vec3(.96,1.02,1.10),smoothstep(.68,.91,texture(variation,uv*.034).r)*.34);
-        vec3 bare=texture(pavement,uv*.21).rgb*vec3(.62,.69,.77);
+        vec3 bare=mix(texture(pavement,uv*.21).rgb*vec3(.62,.69,.77),hard*.78,road*.77);
         albedo=bare*(1.-snowCoverage)+fresh*powder+hard*compacted+frozen*ice;
-        albedo*=1.-.17*abs(lateral)*compacted;
-        vec2 slope=(mix(ns.xy,np.xy,compacted/(compacted+powder+.001))*2.-1.)*(1.-ice)*snowCoverage;
-        N=groundNormal(N,slope,.62);
-        rough=mix(.88,.14,ice);
-        soilAO=.95+.05*rime;
+        // Longitudinal prior wheel passages are visible before the player
+        // drives here. Anti-alias fine passenger-car grooves against distance.
+        float groove=0.,line=0.,treadAO=0.;
+        if(rut>.015&&dist<95.){
+            float dx=dFdx(laneDistance),dy=dFdy(laneDistance);
+            float det=soilDx.x*soilDy.y-soilDx.y*soilDy.x;
+            vec2 grad=vec2(dx*soilDy.y-dy*soilDx.y,soilDx.x*dy-soilDy.x*dx)/max(abs(det),1e-7)*sign(det);
+            vec2 crossRoad=length(grad)>.01?normalize(grad):vec2(1.,0.);
+            vec2 forwardRoad=vec2(-crossRoad.y,crossRoad.x);
+            float y=dot(uv,forwardRoad);
+            float irregular=texture(grain,uv*.94).r;
+            float wear=0.56+0.44*texture(variation,uv*.71).g;
+            float fade=(1.-smoothstep(30.,95.,dist))*wear*rut;
+            float pitch=y*15.7+abs(rel)*8.6+.19*sin(rel*21.)+.13*irregular;
+            float stripe=abs(fract(pitch)-.5);
+            float aa=clamp(max(.055,(length(soilDx)+length(soilDy))*12.8),.055,.34);
+            groove=(1.-smoothstep(.065,.065+aa,stripe))*fade;
+            float longPitch=rel*18.4+.10*irregular;
+            line=(1.-smoothstep(.075,.15+aa*.55,abs(fract(longPitch)-.5)))*fade;
+            float flank=(1.-smoothstep(.035,.16,abs(abs(rel)-.36)))*road;
+            slope+=crossRoad*(sign(rel)*flank*.10)+forwardRoad*(groove-.35*fade)*.13;
+            // Actual photographed compacted snow microrelief, sampled as
+            // a narrow, neutral-colored imprint. Passenger-car pitch and
+            // widths are independent of the source's large tire spacing.
+            if(dist<60.){
+                vec2 imprint=vec2(.13+rel*.52,y*1.85);
+                vec2 gx=vec2(dx*.52,dot(soilDx,forwardRoad)*1.85);
+                vec2 gy=vec2(dy*.52,dot(soilDy,forwardRoad)*1.85);
+                vec3 scan=textureGrad(earthRelief,vec3(imprint,7.),gx,gy).rgb;
+                float imprintStrength=fade*(1.-smoothstep(24.,60.,dist));
+                vec2 relief=scan.xy*2.-1.;
+                slope+=(crossRoad*relief.x+forwardRoad*relief.y)*imprintStrength*.34;
+                treadAO=(1.-scan.b)*imprintStrength;
+            }
+        }
+        float wear=0.80+.20*texture(variation,uv*.46).g;
+        albedo*=1.-rut*(.12*wear)-.095*groove-.055*line-.18*treadAO;
+        albedo+=vec3(.031,.035,.039)*(1.-smoothstep(.03,.14,abs(abs(rel)-.39)))*road;
+        N=groundNormal(N,slope,.96);
+        rough=mix(.90,.14,ice);
+        soilAO=ao*(1.-.07*rut-.035*groove-.09*treadAO);
     }else if(m==101){
         albedo*=.89+.12*tex(uv*3.1+xyz.y*.54);rough=.88;
     }else if(m==90||m==91||m==2){
@@ -704,7 +785,7 @@ void main(){
     float ambient=terrainMat?.98+.10*quarryLight:.84;
     c=albedo*(skyLight*ambient*soilAO+vec3(1.095,.872,.621)*sqrt(nl)*shadeVal);
     if(winterWeather.x>.001){
-        vec3 cool=albedo*(vec3(.72,.78,.85)*ambient*soilAO+vec3(.94,.99,1.04)*sqrt(nl)*mix(shadeVal,.82,winterWeather.y*.75)*(.75-.52*winterWeather.y));
+        vec3 cool=albedo*(vec3(.82,.86,.90)*ambient*soilAO+vec3(.95,.98,1.0)*sqrt(nl)*mix(shadeVal,.88,.66)*(.29-.14*winterWeather.y));
         c=mix(c,cool,winterWeather.x);
     }
     if(m==100){
@@ -730,7 +811,8 @@ void main(){
             float up=smoothstep(-.48,.89,N.y);
             // Neutral metallic base lets the imported material retain its actual hue.
             // Highlights are warm sunlight, not a fixed red pigment tint.
-            c=albedo*(skyLight*.52+vec3(1.0,.89,.77)*(.16+.38*nl*shadeVal));
+            c=albedo*(skyLight*.52+mix(vec3(1.0,.89,.77),vec3(.97,1.,1.04),winterWeather.x)*(.16+.38*nl*shadeVal));
+            c+=vec3(.082,.091,.10)*winterWeather.x*(.64+.36*up);
             c+=mix(albedo,vec3(.44),.18)*vec3(.64,.59,.53)*pow(nh,28.)*shadeVal;
             F+=.09*up;
         }
@@ -994,8 +1076,8 @@ void main(){
     c+=fill*(albedo*bounce+vec3(.012,.013,.017)*(wet?.5:1.));
  }
  if(winterWeather.x>.001){
-    haze=mix(haze,mix(vec3(.71,.79,.87),vec3(.70,.76,.82),winterWeather.y),winterWeather.x);
-    float localFog=1.-exp(-dist*(.00145+.014*winterWeather.y*winterWeather.y));
+    haze=mix(haze,mix(vec3(.75,.80,.85),vec3(.74,.78,.82),winterWeather.y),winterWeather.x);
+    float localFog=1.-exp(-dist*(.00215+.014*winterWeather.y*winterWeather.y));
     air=mix(air,localFog,winterWeather.x);
  }
  c=mix(c,haze,air);

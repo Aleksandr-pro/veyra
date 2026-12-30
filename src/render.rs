@@ -47,6 +47,7 @@ impl WorldProgram {
         p.sampler(c"foliage", 9);
         for (name,unit) in [(c"earthColor",10),(c"earthNrm",11),(c"ruralColor",12),(c"ruralNrm",13)]{p.sampler(name,unit);}
         p.sampler(c"earthRelief",14);
+        p.sampler(c"winterPanorama",15);
         Self {
             vp: p.loc(c"vp"),
             model: p.loc(c"model"),
@@ -113,6 +114,7 @@ pub struct Renderer {
     pub water_triangles:usize,
     noise: u32,
     materials: [u32; 6],
+    winter_env:u32,
     earth_materials:[u32;3],
     rural_materials:[u32;2],
     foliage: u32,
@@ -276,7 +278,7 @@ impl Renderer {
             });
             let sky = Program::new(TRI, include_str!("../shaders/sky_summer.frag"));
             sky.sampler(c"panorama", 6);
-            let other_sky=Program::new(TRI,include_str!("../shaders/sky.frag"));other_sky.sampler(c"panorama",6);
+            let other_sky=Program::new(TRI,include_str!("../shaders/sky.frag"));other_sky.sampler(c"panorama",6);other_sky.sampler(c"winterPanorama",15);
             let post = Program::new(TRI, include_str!("../shaders/present.frag"));
             post.sampler(c"scene", 0);
             let ui = Program::new(
@@ -356,6 +358,7 @@ impl Renderer {
                 visible_chunks:0,culled_chunks:0,map_triangles:0,water_triangles:0,
                 noise,
                 materials: crate::materials::upload(),
+                winter_env:crate::materials::upload_winter_env(),
                 earth_materials:crate::materials::upload_earth(),
                 rural_materials:crate::materials::upload_rural(),
                 foliage: crate::foliage::upload(),
@@ -485,8 +488,16 @@ impl Renderer {
             // Preserve the existing ranges, LOD cutovers and sea/garage
             // reflection rules; tighten only actual visibility within them.
             if parent.lod!=0 {
-                let near=parent.lod_center.distance(cam.pos.xz())<if parent.lod>=7{[116.,156.,196.][quality]}else{[92.,128.,164.][quality]};
-                if matches!(parent.lod,1|3|7)!=near{continue;}
+                let distance=parent.lod_center.distance(cam.pos.xz());
+                if parent.lod>=7{
+                    let chosen=if parent.lod>=11{
+                        if distance<[150.,195.,240.][quality]{11}else{12}
+                    }else if distance<[82.,108.,142.][quality]{7}else if distance<[150.,195.,240.][quality]{9}else{8};
+                    if parent.lod!=chosen{continue;}
+                }else{
+                    let near=distance<[92.,128.,164.][quality];
+                    if matches!(parent.lod,1|3)!=near{continue;}
+                }
             }
             let delta=parent.center-cam.pos;let dist=delta.length();
             if parent.center.x>500.&&parent.range==152.&&dist>[86.,122.,152.][quality]+parent.radius{continue;}
@@ -654,7 +665,7 @@ impl Renderer {
                 && !(cam.pos.x>1080. && crate::taiga::radius(cam.pos.xz())<0.68 && cam.pos.xz().distance(crate::taiga::LAKE)>110.)
                 && !(cold>0.99&&crate::winter::radius(cam.pos.xz())<0.54
                     && cam.pos.y-g.world.ground(cam.pos.xz())<7.)
-                && self.sea.reflection_visible(cam.vp,cam.pos);
+                && self.sea.reflection_visible(cam.vp,cam.pos,410.*(1.-cold*(0.18+0.50*storm)));
             if coast_view {
                 let div = if quality == 1 { 4 } else { 3 };
                 self.bay.resize((w / div).max(1), (h / div).max(1));
@@ -738,6 +749,7 @@ impl Renderer {
             }
             for (i,&t) in self.earth_materials[..2].iter().enumerate(){bind_array(10+i as u32,t);}
             bind_array(14,self.earth_materials[2]);
+            bind(15,self.winter_env);
             for (i,&t) in self.rural_materials.iter().enumerate(){bind_array(12+i as u32,t);}
             bind(0, self.noise);
             bind(1, self.shadow.depth);

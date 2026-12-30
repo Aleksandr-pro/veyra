@@ -56,19 +56,24 @@ pub fn natural(p:Vec2)->f32{
  (h*(1.-shore)-6.*shore)*(1.-lake)+20.*lake
 }
 #[derive(Clone,Copy,Debug)]
-pub struct Cover{pub powder:f32,pub packed:f32,pub ice:f32,pub track:f32,pub cold:f32}
+pub struct Cover{pub powder:f32,pub packed:f32,pub ice:f32,pub track:f32,pub cold:f32,pub lateral:f32}
 pub fn cover(w:&World,p:Vec2,d:f32)->Cover{
  let cold=climate(p);
- let mut road=0.;let mut track=0.;let mut narrow=0.;
+ let mut road=0.;let mut track=0.;let mut narrow=0.;let mut lateral=12.;
  if d<18. {
    let q=w.nearest(p);
    if q.route>=BRIDGE_ROUTE{
      let width=half_width(q.route,p.x);
      road=1.-smooth((d-width+1.0)/2.8);
-     let lateral=(p-q.pos).dot(crate::road::right(q.dir)).abs();
-     let lanes=if q.route==BRIDGE_ROUTE { [2.0,4.5,7.0,9.5] } else { [1.1,3.1,1.1,3.1] };
-     let near=lanes.iter().map(|x|(lateral-x).abs()).fold(10.,f32::min);
-     track=(1.-smooth(near/0.48))*road;
+     lateral=d.clamp(0.,12.);
+     let a=(lateral-1.15).abs();let b=(lateral-3.05).abs();
+     let minor=(lateral-4.75).abs();
+     track=if q.route==BRIDGE_ROUTE{
+        let near=[2.0f32,4.5,7.0,9.5].iter().map(|x|(lateral-x).abs()).fold(10.,f32::min);
+        (1.-smooth(near/0.48))*road
+     }else{
+        ((1.-smooth(a.min(b)/0.48)).max((1.-smooth(minor/0.45))*0.52))*road
+     };
      narrow=if q.route==23||q.route==25 {0.38}else{0.};
    }
  }
@@ -79,7 +84,7 @@ pub fn cover(w:&World,p:Vec2,d:f32)->Cover{
  let packed=road*(0.63+0.26*track-narrow)*(1.-lake)*cold;
  let powder=(1.-road*(0.79+0.17*track))*(1.-lake)*cold;
  let scale=cold/(powder+packed+ice).max(cold).max(0.00001);
- Cover{powder:powder*scale,packed:packed*scale,ice:ice*scale,track,cold}
+ Cover{powder:powder*scale,packed:packed*scale,ice:ice*scale,track,cold,lateral}
 }
 pub fn surface(w:&World,p:Vec2,d:f32)->Surface{
  let c=cover(w,p,d);
@@ -94,10 +99,94 @@ pub fn ground_height(w:&World,p:Vec2,d:f32)->f32{
       let width=half_width(q.route,p.x);
       let e=smooth((d-width+0.8)/9.);
       let c=cover(w,p,d);
-      let rut=-0.035*c.track;
-      let drift=0.18*smooth((d-width+1.2)/2.0)*(1.-smooth((d-width-2.0)/3.0));
-      return (q.height+rut)*(1.-e)+h*e+drift;
+      // The old three-metre grid only represented the mean snow height.
+      // Directional ruts, plowed drifts and clumpy verge are now represented
+      // at sub-metre scale. Keep the route grade and frozen lake unchanged.
+      let lake=smooth((lake_radius(p)-0.95)/0.38);
+      let shoreline=smooth((p.x-2950.)/55.);
+      let profile=lake*shoreline;
+      let rut=-0.025*c.track-0.024*c.track*profile;
+      let edge=d-width;
+      let wind=0.5+0.5*(p.x*0.38+p.y*0.29).sin()*(p.y*0.49-p.x*0.21).cos();
+      let clump=0.5+0.5*(p.x*2.17+p.y*1.89).sin()*(p.y*2.28-p.x*1.48).cos();
+      let windrow=smooth((edge+0.70)/1.08)*(1.-smooth((edge-0.72)/2.25));
+      let drift=(0.18+profile*(0.18+0.24*wind+0.07*clump))*windrow;
+      let crumb=profile*(0.038*clump+0.018*(p.x*3.19-p.y*3.14).sin())*
+          smooth((edge+0.6)/1.4)*(1.-smooth((edge-2.2)/3.0));
+      // Subtle crown, wide safe shoulders, real shallow rut height.
+      let crown=profile*0.035*(1.-smooth(d/width));
+      return (q.height+rut+crown)*(1.-e)+h*e+drift+crumb;
    }
  }
  h
+}
+
+// Sparse sub-metre road/snow-bank contact field. It replaces coarse
+// triangles only around the road, not the whole 1km² island. The rendered
+// mesh and physics use the exact same diagonal and heights.
+pub const DETAIL_SUB:usize=4;
+pub const DETAIL_STEP:f32=STEP/DETAIL_SUB as f32;
+const SIDE:usize=DETAIL_SUB+1;
+const NIL:u32=u32::MAX;
+#[derive(Default)]
+pub struct RoadDetail {
+    index:Vec<u32>,
+    cells:Vec<[f32;SIDE*SIDE]>,
+}
+impl RoadDetail {
+    fn k(i:usize,j:usize)->usize{j*(NX-1)+i}
+    pub fn build(w:&World)->Self {
+        let mut index=vec![NIL;(NX-1)*(NZ-1)];
+        let mut cells=Vec::new();
+        // Keep a clean ice arena and the tall bridge independent of road cuts.
+        for j in 0..NZ-1 {for i in 0..NX-1 {
+            let p=grid(i+j*NX)+Vec2::splat(1.5);
+            let d=w.road_distance(p);
+            if p.x<2955.||d>14.5||radius(p)>1.04||lake_radius(p)<1.06{continue}
+            let q=w.nearest(p);
+            if q.route<BRIDGE_ROUTE||d>half_width(q.route,p.x)+4.6{continue}
+            index[Self::k(i,j)]=cells.len()as u32;
+            cells.push([0.;SIDE*SIDE]);
+        }}
+        let selected=|i:i32,j:i32|i>=0&&j>=0&&i<(NX-1)as i32&&j<(NZ-1)as i32&&index[Self::k(i as usize,j as usize)]!=NIL;
+        for j in 0..NZ-1 {for i in 0..NX-1 {
+            let at=index[Self::k(i,j)];if at==NIL{continue;}
+            let origin=grid(i+j*NX);
+            let a=w.winter_bed[i+j*NX];let b=w.winter_bed[i+(j+1)*NX];
+            let c=w.winter_bed[i+1+(j+1)*NX];let d=w.winter_bed[i+1+j*NX];
+            let mut cell=[0.;SIDE*SIDE];
+            for z in 0..=DETAIL_SUB{for x in 0..=DETAIL_SUB{
+                let u=x as f32/DETAIL_SUB as f32;let v=z as f32/DETAIL_SUB as f32;
+                // All common edges between fine cells have identical samples.
+                // An outer edge is exactly the old coarse linear edge; no T-junction gap.
+                let h=if x==0&&z==0{a}else if x==DETAIL_SUB&&z==0{d}
+                else if x==0&&z==DETAIL_SUB{b}else if x==DETAIL_SUB&&z==DETAIL_SUB{c}
+                else if x==0&&!selected(i as i32-1,j as i32){a+(b-a)*v}
+                else if x==DETAIL_SUB&&!selected(i as i32+1,j as i32){d+(c-d)*v}
+                else if z==0&&!selected(i as i32,j as i32-1){a+(d-a)*u}
+                else if z==DETAIL_SUB&&!selected(i as i32,j as i32+1){b+(c-b)*u}
+                else{let p=origin+vec2(x as f32,z as f32)*DETAIL_STEP;ground_height(w,p,w.road_distance(p))};
+                cell[z*SIDE+x]=h;
+            }}
+            cells[at as usize]=cell;
+        }}
+        Self{index,cells}
+    }
+    pub fn cell(&self,i:usize,j:usize)->Option<&[f32;SIDE*SIDE]>{
+        if i>=NX-1||j>=NZ-1{return None}
+        let at=*self.index.get(Self::k(i,j))?;
+        self.cells.get(at as usize)
+    }
+    pub fn len(&self)->usize{self.cells.len()}
+    pub fn sample(&self,p:Vec2)->Option<f32>{
+        if !contains(p){return None}
+        let q=(p-ORIGIN)/STEP;
+        let i=(q.x as usize).min(NX-2);let j=(q.y as usize).min(NZ-2);
+        let cell=self.cell(i,j)?;
+        let local=(q-vec2(i as f32,j as f32))*DETAIL_SUB as f32;
+        let x=(local.x as usize).min(DETAIL_SUB-1);let z=(local.y as usize).min(DETAIL_SUB-1);
+        let u=local.x-x as f32;let v=local.y-z as f32;let k=x+z*SIDE;
+        let a=cell[k];let b=cell[k+SIDE];let c=cell[k+SIDE+1];let d=cell[k+1];
+        Some(a*(1.-u.max(v))+c*u.min(v)+b*(v-u).max(0.)+d*(u-v).max(0.))
+    }
 }

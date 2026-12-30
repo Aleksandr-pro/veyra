@@ -4,7 +4,7 @@ in vec3 xyz;
 in vec2 swell;
 in vec4 projected;
 uniform vec4 eye,sun,params,bedOffset,winterBedInfo,winterWeather;
-uniform sampler2D waves,depthMap,surfaceView,skyMap,winterBed;
+uniform sampler2D waves,depthMap,surfaceView,skyMap,winterBed,winterPanorama;
 out vec4 pixel;
 void main(){
  vec3 V=eye.xyz-xyz;
@@ -31,7 +31,7 @@ void main(){
  float fresnel=.022+.978*pow(1.-nv,5.);
  vec3 tint=mix(vec3(.067,.486,.455),vec3(.02,.232,.302),smoothstep(.05,5.9,depth));
  vec2 st=vec2(.522+atan(R.x,-R.z)*.159155,.5-asin(clamp(R.y,.012,1.))*.31831);
- vec3 sky=textureLod(skyMap,st,2.2).rgb;
+ vec3 sky=mix(textureLod(skyMap,st,2.2).rgb,textureLod(winterPanorama,st,2.2).rgb,winterWeather.x);
  tint*=mix(vec3(1.),vec3(.42,.42,.61),params.x);
  sky=mix(sky,sky*vec3(.48,.38,.535)+vec3(.34,.084,.035)*pow(max(dot(R,sun.xyz),0.),6.),params.x);
  vec3 env=sky;
@@ -40,7 +40,7 @@ void main(){
     vec2 at=p+vec2(dot(slope,vec2(V.z,-V.x)),dot(slope,V.xz))*vec2(.05,.095);
     float edge=max(abs(at.x-.5),abs(at.y-.5));
     vec3 reflected=texture(surfaceView,clamp(at,.001,.999)).rgb;
-    env=mix(sky,reflected,(1.-smoothstep(.45,.505,edge))*(1.-smoothstep(210.,410.,dist)));
+    env=mix(sky,reflected,(1.-smoothstep(.45,.505,edge))*(1.-smoothstep(winterWeather.z*(210./410.),winterWeather.z,dist)));
  }
  vec3 c=mix(tint,env,.105+.795*fresnel);
  vec3 H=normalize(V+sun.xyz);

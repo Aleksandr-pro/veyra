@@ -218,6 +218,7 @@ pub struct World {
     pub(crate) bed: Vec<f32>,
     quarry_bed: Vec<f32>,
     pub(crate) winter_bed: Vec<f32>,
+    pub(crate) winter_detail:crate::winter::RoadDetail,
     pub winter_tree_count:usize,
     clearings: Vec<Vec<Obstacle>>,
     pub wet: bool,
@@ -239,7 +240,8 @@ impl Default for World {
     }
 }
 impl World {
-    pub fn new() -> Self {
+    pub fn new() -> Self {Self::new_internal(true)}
+    fn new_internal(detail:bool) -> Self {
         let paths = vec![
             sample(MAIN, true),
             sample(PASS, false),
@@ -293,7 +295,7 @@ impl World {
         let mut world = Self {
             bed: Vec::new(),
             quarry_bed: Vec::new(),
-            winter_bed:Vec::new(),winter_tree_count:0,
+            winter_bed:Vec::new(),winter_detail:Default::default(),winter_tree_count:0,
             clearings:vec![vec![];SIZE_X*SIZE_Z],
             wet: false,
             garage_open:0.,
@@ -328,6 +330,7 @@ impl World {
             let p=crate::winter::grid(i);
             crate::winter::ground_height(&world,p,world.road_distance(p))
         }).collect();
+        if detail{world.winter_detail=crate::winter::RoadDetail::build(&world);}
         world
     }
     /// Controlled straight, level tarmac for headless vehicle calibration.
@@ -340,7 +343,7 @@ impl World {
     /// Only explicit headless fixtures use this, not the real game map.
     #[doc(hidden)]
     pub fn flat_test_surface(wet: bool, surface: Surface) -> Self {
-        let mut w = Self::new();
+        let mut w = Self::new_internal(false);
         w.wet = wet;
         w.flat_test = true;
         w.flat_test_surface = surface;
@@ -549,6 +552,7 @@ impl World {
         if self.flat_test{return 6.;}
         if p.x>1989. {
             if crate::winter::contains(p)&&!self.winter_bed.is_empty(){
+                if let Some(h)=self.winter_detail.sample(p){return h;}
                 let q=(p-crate::winter::ORIGIN)/crate::winter::STEP;
                 let nx=crate::winter::NX;let nz=crate::winter::NZ;
                 let i=(q.x as usize).min(nx-2);let j=(q.y as usize).min(nz-2);
@@ -720,6 +724,7 @@ impl World {
     pub fn nearby(&self, p: Vec2) -> &[Obstacle] {
         &self.solids[idx(p)]
     }
+    pub fn winter_detail_cells(&self)->usize{self.winter_detail.len()}
     pub fn drive_bounds(&self,p:Vec2)->bool {
         p.x>=-381. && p.x<=4050. && if p.x>1750.{(-350.0..=1530.).contains(&p.y)}else if p.x>855.{(-350.0..=630.).contains(&p.y)}else if p.x>500.{(-381.0..=420.0).contains(&p.y)}else{p.y.abs()<=381.}
     }

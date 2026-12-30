@@ -190,7 +190,11 @@ impl Effects {
             let fade=smooth(mark.life/(mark.total*0.19));
             let alpha=(mark.amount*if mark.snow{176.}else if mark.soil{102.}else{143.}*fade).clamp(0.,255.) as u32;
             let color=if mark.snow{(105<<24)|(alpha<<16)|((mark.mud.clamp(0.,1.)*255.) as u32)<<8}else if mark.soil{(44<<24)|(alpha<<16)|((mark.mud.clamp(0.,1.)*255.) as u32)<<8}else{TIREMARK|(alpha<<16)};
-            self.mesh.smooth(mark.corners,[Vec3::Y;4],color);
+            if mark.snow {
+                // UV-like cross-section/longitudinal coordinates fit the
+                // existing packed vertex without allocating a decal texture.
+                self.mesh.smooth(mark.corners,[-Vec3::X-Vec3::Y,Vec3::X-Vec3::Y,Vec3::X+Vec3::Y,-Vec3::X+Vec3::Y],color);
+            }else{self.mesh.smooth(mark.corners,[Vec3::Y;4],color);}
         }
         let right=dir.cross(Vec3::Y).normalize_or_zero();
         // Bounded camera-sorted transient particles. Decals are always drawn
