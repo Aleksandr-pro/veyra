@@ -1,0 +1,66 @@
+{
+  "author": "VEYRA original procedural prototype",
+  "source": "Original authored mesh; Toyota brochure dimensions, CC0 visual references from Throwawayacc222; no third-party mesh geometry",
+  "references": [
+    "https://commons.wikimedia.org/wiki/File:2018_Toyota_Land_Cruiser_200_Executive_Lounge_white_front.jpg",
+    "https://commons.wikimedia.org/wiki/File:2018_Toyota_Land_Cruiser_200_Executive_Lounge_white_side.jpg",
+    "https://cdn.onlymanuals.com/toyota/other_model/toyota_land_cruiser_200_brochure_2015_2015"
+  ],
+  "vehicle": "Toyota Land Cruiser J200 facelift inspired prototype",
+  "wheel_centers": [
+    [
+      -0.825,
+      0.4,
+      -1.425
+    ],
+    [
+      -0.825,
+      0.4,
+      1.425
+    ],
+    [
+      0.825,
+      0.4,
+      -1.425
+    ],
+    [
+      0.825,
+      0.4,
+      1.425
+    ]
+  ],
+  "groups": {
+    "body": {
+      "vertices": 17869,
+      "triangles": 30584,
+      "bounds": [
+        [
+          -1.2000000476837158,
+          0.2549999952316284,
+          -2.574312448501587
+        ],
+        [
+          1.2000000476837158,
+          1.9669970273971558,
+          2.4073500633239746
+        ]
+      ]
+    },
+    "wheel": {
+      "vertices": 2496,
+      "triangles": 3328,
+      "bounds": [
+        [
+          -0.15000000596046448,
+          -0.3979990780353546,
+          -0.39799821376800537
+        ],
+        [
+          0.16699999570846558,
+          0.3979990780353546,
+          0.39799821376800537
+        ]
+      ]
+    }
+  }
+}

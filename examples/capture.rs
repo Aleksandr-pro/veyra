@@ -472,6 +472,32 @@ fn main() {
             for _ in 0..180 {game.advance(physics::DT);}
             if hood{for _ in 0..3{game.key(6,true);game.key(6,false);}}
         }
+        if mode.starts_with("fleet-") {
+            let id=if mode.contains("bmw"){vehicle::VehicleId::M5Competition}
+                else if mode.contains("mercedes"){vehicle::VehicleId::S5004Matic}
+                else if mode.contains("toyota"){vehicle::VehicleId::LandCruiser200}
+                else {vehicle::VehicleId::BlackPanther};
+            if id!=vehicle::VehicleId::BlackPanther{assert!(fleet_assets::available(id));game.restore_vehicle(id);}
+            if mode=="fleet-menu"||mode=="fleet-lineup" {
+                game.car=physics::Car::on_surface_vehicle(&game.world,glam::vec2(553.,205.),-std::f32::consts::FRAC_PI_2,id);
+                game.world.garage_open=1.;
+                for _ in 0..180 {game.advance(physics::DT);}
+                if mode=="fleet-menu"{assert!(game.open_fleet());}
+            }else{
+                // Actual selected car on the original road with all contact
+                // geometry and vehicle-specific suspension, not mesh studio.
+                let spot=glam::vec2(642.,177.2);
+                let nearest=road::World::nearest(&game.world,spot);
+                game.car=physics::Car::on_surface_vehicle(&game.world,spot,road::heading(nearest.dir),id);
+                for _ in 0..240 {game.advance(physics::DT);}
+                game.frame(&mut renderer,w as u32,h as u32,0.);
+                let unit=(h as f32/720.).min(w as f32/1040.);
+                let x=w as f32*0.45;let y=h as f32*0.40;
+                let orbit=if mode.ends_with("front"){2.42}else if mode.ends_with("side"){1.48}else{0.67};
+                game.touch(90,x,y,true);game.touch_move(90,x+orbit/0.007*unit,y);
+                game.touch(90,x+orbit/0.007*unit,y,false);
+            }
+        }
         if mode == "map" {
             game.key(12, true);
         }

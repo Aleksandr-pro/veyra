@@ -15,6 +15,9 @@ pub mod physics;
 mod render;
 pub mod road;
 pub mod terrain;
+pub mod vehicle;
+pub mod fleet_assets;
+mod fleet;
 pub mod scenery;
 mod sea;
 pub mod suspension;
@@ -59,6 +62,7 @@ fn map_layout(layout:Vec2)->(Vec2,Vec2,f32) {
 }
 pub struct Game {
     map_open: bool,
+    fleet_open:bool,
     controls_open: bool,
     wheel_controls: bool,
     assisted_steering: bool,
@@ -109,6 +113,7 @@ impl Game {
     pub fn new() -> Self {
         let mut world = World::new();
         let first_map = Some(scenery::build(&mut world));
+        world.set_parked_vehicles(vehicle::VehicleId::BlackPanther);
         let (p, yaw) = world.start();
         let car = Car::on_surface(&world, p, yaw);
         let view_pitch = car.ride.pitch.atan();
@@ -118,6 +123,7 @@ impl Game {
             first_map,
             input: Input::default(),
             map_open: false,
+            fleet_open:false,
             controls_open: false,
             wheel_controls: true,
             assisted_steering: true,
@@ -183,7 +189,8 @@ impl Game {
             }
         };
         self.cancel_input();
-        self.car = Car::on_surface(&self.world, p, yaw);
+        self.car=Car::on_surface_vehicle(&self.world,p,yaw,self.car.vehicle);
+        self.world.set_parked_vehicles(self.car.vehicle);
         self.world.garage_open=if garage::wants_open(p){1.}else{0.};
         self.view_yaw = yaw;
         self.view_pitch = self.car.ride.pitch.atan();
@@ -193,7 +200,7 @@ impl Game {
         self.angle = 0.;
         self.effects = effects::Effects::default();
         self.motion = feedback::Motion::default();
-        self.map_open = false;
+        self.map_open=false;self.fleet_open=false;
         self.controls_open = false;
         self.paused = false;
     }
@@ -201,13 +208,14 @@ impl Game {
         self.cancel_input();
         self.audio.quiet();
         self.motion.pulse = 0;
-        self.map_open = false;
+        self.map_open=false;self.fleet_open=false;
         self.controls_open = false;
         self.paused = true;
         self.acc = 0.;
     }
     pub fn pause(&mut self) {
         if self.paused {
+            if self.fleet_open {self.fleet_open=false;self.paused=false;self.cancel_input();return;}
             if self.controls_open {
                 self.controls_open = false;
                 self.cancel_input();
@@ -227,7 +235,7 @@ impl Game {
         self.wheel_visual = 0.;
     }
     fn cycle_camera(&mut self) {
-        self.camera = (self.camera + 1) % 4;
+        self.camera=(self.camera+1)%if self.car.vehicle==vehicle::VehicleId::BlackPanther{4}else{2};
         self.orbit = 0.;
         self.look_up = 0.;
         self.motion.reset_boom();
@@ -263,6 +271,33 @@ impl Game {
             _ => (),
         }
         self.keys |= 1 << id;
+    }
+    pub fn active_vehicle(&self)->vehicle::VehicleId{self.car.vehicle}
+    /// A stored selection is restored at the reserved garage spot. A model
+    /// missing from this build is ignored, never substituted silently.
+    pub fn restore_vehicle(&mut self,id:vehicle::VehicleId){
+        if id==vehicle::VehicleId::BlackPanther||!fleet_assets::available(id){return;}
+        self.switch_vehicle(id);
+    }
+    fn fleet_access(&self)->bool{
+        fleet_assets::enabled()&&garage::near(self.car.pos)&&self.car.speed()<0.8
+    }
+    pub fn open_fleet(&mut self)->bool{
+        if !self.fleet_access()||self.paused{return false;}
+        self.suspend();self.fleet_open=true;true
+    }
+    fn switch_vehicle(&mut self,id:vehicle::VehicleId)->bool{
+        if !fleet_assets::available(id){return false;}
+        if id!=self.car.vehicle{
+            self.cancel_input();
+            self.car=Car::on_surface_vehicle(&self.world,fleet::park_position(id),fleet::PARK_YAW,id);
+            self.world.set_parked_vehicles(id);self.world.garage_open=1.;
+            self.view_yaw=self.car.yaw;self.view_pitch=self.car.ride.pitch.atan();
+            self.orbit=0.;self.look_up=0.;self.camera=0;
+            self.motion=feedback::Motion::default();self.effects=effects::Effects::default();
+            self.angle=0.;self.combo=0.;self.acc=0.;
+        }
+        self.fleet_open=false;self.map_open=false;self.controls_open=false;self.paused=false;self.cancel_input();true
     }
     pub fn control_preferences(&self) -> ControlPreferences {
         ControlPreferences {
@@ -336,7 +371,13 @@ impl Game {
         }
         let (w, h) = (self.layout.x, self.layout.y);
         let hit = |x, y, r: f32| p.distance_squared(vec2(x, y)) < r * r;
-        let kind = if self.map_open {
+        let kind = if self.fleet_open {
+            if let Some(id)=fleet::menu_hit(self.layout,p){self.switch_vehicle(id);}
+            else if (p-self.layout*0.5-vec2(0.,245.)).abs().cmpgt(vec2(137.,30.)).any()==false{self.pause();}
+            Action::Button
+        }else if !self.paused&&self.fleet_access()&&(p-vec2(w*0.5,94.)).abs().cmple(vec2(125.,22.)).all(){
+            self.open_fleet();Action::Button
+        }else if self.map_open {
             let (c,origin,scale) = map_layout(self.layout);
             let d = p - c;
             if d.x.abs() < 164. && (d.y - 235.).abs() < 29. {

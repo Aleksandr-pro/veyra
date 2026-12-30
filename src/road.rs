@@ -213,6 +213,7 @@ pub struct World {
     buckets: Vec<Vec<usize>>,
     solids: Vec<Vec<Obstacle>>,
     barriers: Vec<Vec<Barrier>>,
+    parked_barriers:Vec<Barrier>,
 }
 impl Default for World {
     fn default() -> Self {
@@ -267,6 +268,7 @@ impl World {
             buckets,
             solids: vec![vec![]; SIZE_X * SIZE_Z],
             barriers: vec![vec![]; SIZE_X * SIZE_Z],
+            parked_barriers:Vec::new(),
         };
         world.bed = (0..GRID_X * GRID_Z)
             .map(|i| {
@@ -533,6 +535,18 @@ impl World {
             self.barrier(p + u * s - v, p + u * s + v, 0.04, Material::Masonry);
             self.barrier(p + v * s - u, p + v * s + u, 0.04, Material::Masonry);
         }
+    }
+    pub fn set_parked_vehicles(&mut self,active:crate::vehicle::VehicleId){
+        self.parked_barriers.clear();
+        for id in crate::fleet::parked(active){
+            let spec=id.spec();let p=crate::fleet::park_position(id)-vec2(spec.shape_center,0.);
+            let h=vec2(spec.shape_half.y+spec.shape_round,spec.shape_half.x+spec.shape_round);
+            let corners=[p-h,p+vec2(h.x,-h.y),p+h,p+vec2(-h.x,h.y)];
+            for i in 0..4{self.parked_barriers.push(Barrier{a:corners[i],b:corners[(i+1)%4],radius:0.02,kind:Material::Post});}
+        }
+    }
+    pub(crate) fn parked_barriers(&self,p:Vec2)->&[Barrier]{
+        if crate::garage::near(p){&self.parked_barriers}else{&[]}
     }
     pub(crate) fn barriers(&self, p: Vec2) -> &[Barrier] {
         &self.barriers[idx(p)]

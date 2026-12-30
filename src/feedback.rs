@@ -116,7 +116,8 @@ impl Motion {
         orbit: f32,
         look: f32,
     ) -> (Vec3, Vec3, Vec3, f32) {
-        let fast = self.speed;
+        let fast=self.speed;
+        let spec=c.spec();let tall=(spec.height-1.15).max(0.);let extra_len=(spec.length-4.49).max(0.);
         let (back, h, look_dist, fov) = if view == 1 {
             (
                 8.30 + fast * 1.10,
@@ -141,8 +142,8 @@ impl Motion {
         let side = lift(right(forward(c.yaw)), 0.);
         let a = self.accel;
         let manual = smooth(orbit.abs() / 0.6);
-        let boom = back + a.y * 0.52 - self.shift * 0.07;
-        let height = h - back * grade * 0.61 - a.y * 0.09;
+        let boom=back+extra_len*0.52+a.y*0.52-self.shift*0.07;
+        let height=h+tall*0.58-back*grade*0.61-a.y*0.09;
         let eye = base - track * boom
             + Vec3::Y * (height + self.shake.y * 0.62)
             + side * (self.shake.x * 0.58 - a.x * 0.18);
@@ -155,7 +156,7 @@ impl Motion {
             + side * lead
             + Vec3::Y * (grade * 2.0 + (boom + look_dist) * look - a.y * 0.025);
         // A point above the supercar roof is safe even with a retracted boom.
-        let anchor = lift(c.pos, raw_height + 1.46);
+        let anchor = lift(c.pos, raw_height+1.46+tall*0.8);
         (anchor, eye, target, fov)
     }
 
@@ -179,7 +180,7 @@ impl Motion {
             }
             // Physical barrier capsules distinguish tall trunks/lampposts from
             // short rails (their circular scenery reserves alone cannot).
-            for b in world.barriers(flat).iter().chain(crate::garage::gate_barrier(world.garage_open,flat).iter()) {
+            for b in world.barriers(flat).iter().chain(world.parked_barriers(flat).iter()).chain(crate::garage::gate_barrier(world.garage_open,flat).iter()) {
                 let top = match b.kind {
                     Material::Wood => 12.,
                     Material::Post => 4.2,

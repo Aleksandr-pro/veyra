@@ -1,8 +1,5 @@
 // Vehicle frame: x right, y forward. Positive yaw turns the nose to the right.
 use super::*;
-const HALF: Vec2 = Vec2::new(0.82, 1.925);
-const ROUND: f32 = 0.32;
-const NOSE: f32 = 0.12 + BODY_CG_SHIFT;
 #[derive(Clone, Copy)]
 struct Hit {
     n: Vec2,   // outward, in world coordinates
@@ -13,16 +10,17 @@ struct Hit {
 
 // Separating axes for a rounded rectangle against a capsule. The segment
 // degenerates to a point for a tree. Endpoints supply the corner axes.
-fn contact(pos: Vec2, f: Vec2, b: &Barrier) -> Option<Hit> {
+fn contact(pos:Vec2,f:Vec2,b:&Barrier,spec:&crate::vehicle::VehicleSpec)->Option<Hit>{
+    let half=spec.shape_half;let round=spec.shape_round;let nose=spec.shape_center;
     let r = right(f);
-    let local = |v: Vec2| vec2(v.dot(r), v.dot(f) - NOSE);
+    let local = |v: Vec2| vec2(v.dot(r), v.dot(f) - nose);
     let global = |v: Vec2| r * v.x + f * v.y;
     let a = local(b.a - pos);
     let z = local(b.b - pos);
-    let radius = ROUND + b.radius;
+    let radius = round+b.radius;
     let lo = a.min(z);
     let hi = a.max(z);
-    if lo.cmpgt(HALF + radius).any() || hi.cmplt(-HALF - radius).any() {
+    if lo.cmpgt(half+radius).any() || hi.cmplt(-half-radius).any() {
         return None;
     }
     let mut depth = f32::INFINITY;
@@ -32,8 +30,8 @@ fn contact(pos: Vec2, f: Vec2, b: &Barrier) -> Option<Hit> {
         Vec2::X,
         Vec2::Y,
         vec2(-d.y, d.x),
-        a.clamp(-HALF, HALF) - a,
-        z.clamp(-HALF, HALF) - z,
+        a.clamp(-half,half) - a,
+        z.clamp(-half,half) - z,
     ];
     for axis in axes {
         let sq = axis.length_squared();
@@ -41,7 +39,7 @@ fn contact(pos: Vec2, f: Vec2, b: &Barrier) -> Option<Hit> {
             continue;
         }
         let u = axis / sq.sqrt();
-        let extent = HALF.dot(u.abs()) + radius;
+        let extent = half.dot(u.abs()) + radius;
         let (p, q) = (a.dot(u), z.dot(u));
         let neg = extent - p.min(q);
         let pos = extent + p.max(q);
@@ -55,14 +53,14 @@ fn contact(pos: Vec2, f: Vec2, b: &Barrier) -> Option<Hit> {
     }
     // Use the contact patch, including parallel faces, not a fixed bumper lever.
     let closest = |l: f32, h: f32| 0f32.clamp(l, h);
-    let mut point = -HALF * n.signum();
+    let mut point = -half* n.signum();
     if n.x.abs() < 0.0001 {
-        point.x = closest(lo.x, hi.x).clamp(-HALF.x, HALF.x);
+        point.x = closest(lo.x, hi.x).clamp(-half.x,half.x);
     }
     if n.y.abs() < 0.0001 {
-        point.y = closest(lo.y, hi.y).clamp(-HALF.y, HALF.y);
+        point.y = closest(lo.y, hi.y).clamp(-half.y,half.y);
     }
-    let arm = global(point - n * ROUND) + f * NOSE;
+    let arm = global(point - n*round) + f*nose;
     Some(Hit {
         n: global(n),
         arm,
@@ -121,8 +119,8 @@ impl Car {
             for _ in 0..4 {
                 let mut worst = None;
                 let mut depth = 0.;
-                for b in world.barriers(self.pos).iter().chain(crate::garage::gate_barrier(world.garage_open,self.pos).iter()) {
-                    if let Some(hit) = contact(self.pos, f, b) {
+                for b in world.barriers(self.pos).iter().chain(world.parked_barriers(self.pos).iter()).chain(crate::garage::gate_barrier_for(world.garage_open,self.pos,self.spec().gate_clearance).iter()) {
+                    if let Some(hit) = contact(self.pos,f,b,self.spec()) {
                         if hit.depth > depth {
                             depth = hit.depth;
                             worst = Some(hit);
@@ -139,8 +137,11 @@ impl Car {
     // Stop the inward component there instead of winding up the springs.
     pub(super) fn bank(&mut self, world: &World, f: Vec2) {
         let r = right(f);
-        for x in [-0.98, 0.98] {
-            for y in [-2.04 + BODY_CG_SHIFT, 2.24 + BODY_CG_SHIFT] {
+        let spec=self.spec();let legacy=self.vehicle==crate::vehicle::VehicleId::BlackPanther;
+        let width=if legacy{0.98}else{spec.width*0.49};
+        let extent=if legacy{[-2.04+BODY_CG_SHIFT,2.24+BODY_CG_SHIFT]}else{[-spec.length*0.48+spec.shape_center,spec.length*0.48+spec.shape_center]};
+        for x in [-width,width] {
+            for y in extent {
                 let arm = r * x + f * y;
                 let p = self.pos + arm;
                 let h = world.ground(p);

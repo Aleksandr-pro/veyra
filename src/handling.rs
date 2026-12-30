@@ -2,7 +2,7 @@
 //! Normal mode uses driver-requested curvature and a speed/grip-limited yaw
 //! reference; simulation mode has direct, speed-bounded steering. Both pass
 //! the same real front wheel angles to the unchanged Ackermann/force solver.
-use super::{Car, Input, FRONT, REAR, STEERING_LOCK};
+use super::{Car, Input};
 use crate::road::smooth;
 
 pub(super) struct Steering {
@@ -32,13 +32,14 @@ impl Steering {
         // Preserve the calibrated parking lock and geometry, including reverse.
         // Maximum manual lock fades with speed so a full touch input stays
         // drivable even when the extra steering aid is switched off.
-        let max_lock = 0.028
+        let spec=car.spec();
+        let max_lock = (0.028
             + 0.562 / (1. + (speed / 10.6).powi(2))
             + if cmd.drift {
                 0.17 * smooth(speed / 6.) * (1. - smooth((speed - 18.) / 30.))
             } else {
                 0.
-            };
+            })*(spec.steer_lock/0.59);
         let stick = cmd.steer.clamp(-1., 1.);
         let authority = stick * (0.76 + 0.24 * stick.abs());
         // Direct at very high speed still has a touch-safe steering ratio;
@@ -75,8 +76,8 @@ impl Steering {
                 - 0.12 * cmd.gas.clamp(0., 1.).powi(2))
             .clamp(0.48, 1.)
             .sqrt();
-            let available_lat = 9.81 * 1.08 * grip * reserve;
-            let kinematic = u.abs() * max_lock.min(STEERING_LOCK).tan() / (FRONT + REAR);
+            let available_lat=9.81*1.08*grip*reserve*(spec.tire_mu/1.22);
+            let kinematic = u.abs() * max_lock.min(spec.steer_lock).tan()/spec.wheelbase();
             yaw_reference = authority * kinematic.min(available_lat / speed.max(3.));
             if cmd.drift || cmd.hand {
                 // Deliberate slides don't use the tight normal-mode yaw
@@ -92,7 +93,7 @@ impl Steering {
                 // Bicycle feedforward plus a small tire-slip allowance.
                 // The allowance represents steering at finite slip angle;
                 // the real tire solver still determines actual force.
-                let geometric = ((FRONT + REAR) * yaw_reference / u.abs().max(3.)).atan();
+                let geometric = (spec.wheelbase()*yaw_reference / u.abs().max(3.)).atan();
                 let tire_hint = (yaw_reference * speed / available_lat.max(1.)).clamp(-1., 1.)
                     * (0.023 + 0.007 * smooth(speed / 30.));
                 let yaw_error = yaw_reference - car.spin;
@@ -111,11 +112,11 @@ impl Steering {
                 angle = direct + (target - direct) * assist;
                 // Recovery steering can exceed the normal envelope briefly,
                 // but remains limited even during a very high-speed spin.
-                let envelope = (max_lock + 0.04 + slip_severity * 0.13).min(STEERING_LOCK);
+                let envelope = (max_lock + 0.04 + slip_severity * 0.13).min(spec.steer_lock);
                 angle = angle.clamp(-envelope, envelope);
             }
         }
-        let angle = angle.clamp(-STEERING_LOCK, STEERING_LOCK);
+        let angle = angle.clamp(-spec.steer_lock,spec.steer_lock);
         let centering = (car.steer - angle) * car.steer > 0.;
         let base_rate = (2.9 - speed * 0.054).max(0.85) + 0.74 * (1. - smooth(speed / 15.));
         // Progressive steering slew (rad/s) preserves physical load transfer.
@@ -123,7 +124,7 @@ impl Steering {
         // limit; wet surfaces tone the steering speed down slightly.
         let slew = (base_rate * if centering { 1.15 } else { 1. }
             + assist * (if centering { 0.33 } else { 0.16 }) * if wet { 0.80 } else { 1. })
-        .min(3.68);
+        .min(3.68)*spec.steer_rate;
         let response = 20. + assist * 5.;
         Self {
             angle,

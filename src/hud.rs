@@ -455,14 +455,15 @@ impl Hud {
         self.rect(center, g.layout, 0xbc080f19);
         let w = min_menu(g.layout.x);
         self.text("V E Y R A", center - vec2(0., 275.), 37., WHITE, true, 2.);
+        let spec=g.car.spec();let performance=format!("{} / AWD / {:.0} CV",spec.name,spec.power_kw*1.35962);
         self.label(
-            "BLACK PANTHER / AWD / 1001 CV",
+            &performance,
             center - vec2(0., 222.),
             16.,
             ACCENT,
         );
         self.label(
-            "МОДЕЛЬ: SDC PERFORMANCE / CC BY 4.0",
+            if g.car.vehicle==crate::vehicle::VehicleId::BlackPanther {"МОДЕЛЬ: SDC PERFORMANCE / CC BY 4.0"}else{"МОДЕЛЬ: VEYRA / ОРИГИНАЛЬНЫЙ КУЗОВ"},
             center - vec2(0., 194.),
             13.,
             SOFT,
@@ -520,8 +521,39 @@ impl Hud {
             SOFT,
         );
     }
+    fn fleet_menu(&mut self,g:&Game){
+        let(c,w,_) = crate::fleet::menu_layout(g.layout);
+        self.rect(c,g.layout,0xed101721);
+        self.text("V E Y R A",c-vec2(0.,285.),32.,ACCENT,true,2.2);
+        self.label("ЛИЧНЫЙ АВТОПАРК",c-vec2(0.,233.),32.,WHITE);
+        self.label("БЕРЁЗОВКА / МОЙ ГАРАЖ",c-vec2(0.,199.),15.,SOFT);
+        let colors=[0xffa4acbc,0xff537fa9,0xffc7a77a,0xff79a18d];
+        let categories=["V10 / SUPERCAR","V8 / SPORT","I6 / COMFORT","V8 DIESEL / 4WD"];
+        for (i,p) in crate::fleet::card_centers(g.layout).into_iter().enumerate(){
+            let id=crate::vehicle::VehicleId::ALL[i];let spec=id.spec();
+            let active=g.car.vehicle==id;let installed=crate::fleet_assets::available(id);
+            self.rect(p,vec2(w,310.),if active{0xff283845}else{0xff1c2935});
+            self.rect(p-vec2(0.,153.),vec2(w,4.),if active{ACCENT}else{colors[i]});
+            self.label(&format!("БОКС {:02}",i+1),p-vec2(0.,127.),13.,colors[i]);
+            self.text(spec.brand,p-vec2(0.,96.),17.,SOFT,false,1.0);
+            let title_size=if spec.name.len()>17{17.}else{20.};
+            self.text(spec.name,p-vec2(0.,66.),title_size,WHITE,true,0.0);
+            self.line(p-vec2(w*0.43,31.),p+vec2(w*0.43,-31.),1.,0x7799aeb8);
+            self.label(&format!("{:.0} CV",spec.power_kw*1.35962),p+vec2(0.,-3.),26.,ACCENT);
+            self.label(&format!("{:.0} NM / {:.0} KG",spec.peak_torque,spec.mass),p+vec2(0.,32.),15.,WHITE);
+            self.label(categories[i],p+vec2(0.,61.),12.,SOFT);
+            let button=p+vec2(0.,113.);
+            self.pill(button,w-26.,44.,if active{0xff3f5b64}else if installed{0xffeac28b}else{0xff414b54});
+            self.label(if active{"ВЫБРАН"}else if installed{"ВЫБРАТЬ"}else{"НЕДОСТУПЕН"},button,15.,if installed&&!active{0xff16232a}else{WHITE});
+        }
+        self.pill(c+vec2(0.,245.),274.,54.,WHITE);
+        self.label("НАЗАД",c+vec2(0.,245.),18.,0xff1b2730);
+        self.label("HURACAN: SDC PERFORMANCE / CC BY 4.0",c+vec2(0.,300.),12.,SOFT);
+        self.label("BMW / MERCEDES / TOYOTA: ОРИГИНАЛЬНЫЕ 3D МОДЕЛИ VEYRA",c+vec2(0.,320.),12.,SOFT);
+    }
     pub fn draw(&mut self, g: &Game, res: (i32, i32)) {
         self.0.clear();
+        if g.fleet_open{self.fleet_menu(g);return;}
         if g.map_open {
             self.route_map(g);
             return;
@@ -544,6 +576,11 @@ impl Hud {
                 else if g.world.garage_open<0.64 {"ГАРАЖ / ВОРОТА ОТКРЫВАЮТСЯ".into()}
                 else {"МОЙ ГАРАЖ / 4 МЕСТА".into()};
             self.label(&text,p,14.,ACCENT);
+            if g.fleet_access(){
+                let q=vec2(w*0.5,94.);
+                self.pill(q,250.,43.,0xea283b48);
+                self.label("АВТОПАРК / ВЫБРАТЬ",q,15.,WHITE);
+            }
         }
         let p = vec2(w - 74., 67.);
         self.button(p, 34., false);
@@ -635,7 +672,7 @@ impl Hud {
                 let j = i as f32;
                 let t = j / 32.;
                 let p = vec2(main.x + (j - 15.5) * 7., h - 76.);
-                let col = if t < g.car.rpm / 8200. {
+                let col = if t<g.car.rpm/if g.car.vehicle==crate::vehicle::VehicleId::BlackPanther{8200.}else{g.car.spec().redline*0.965} {
                     if i >= 25 {
                         ORANGE
                     } else {
@@ -657,7 +694,7 @@ impl Hud {
             if g.drift { 0xdded4c20 } else { 0xc216202b },
         );
         self.text(
-            if g.drift { "DRIFT" } else { "SPORT" },
+            if g.drift{"DRIFT"}else{match g.car.vehicle{crate::vehicle::VehicleId::BlackPanther|crate::vehicle::VehicleId::M5Competition=>"SPORT",crate::vehicle::VehicleId::S5004Matic=>"COMFORT",crate::vehicle::VehicleId::LandCruiser200=>"4WD"}},
             mode,
             17.,
             WHITE,

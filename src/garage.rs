@@ -45,8 +45,9 @@ pub fn step_gate(open:f32,p:Vec2,dt:f32)->f32 {
     let target=if wants_open(p)|| (open>0.&&p.x>BACK-5.&&p.x<FRONT+17.&&(p.y-CENTER.y).abs()<HALF_WIDTH+7.) {1.}else{0.};
     (open+(target-open).clamp(-dt*0.42,dt*0.62)).clamp(0.,1.)
 }
-pub(crate) fn gate_barrier(open:f32,p:Vec2)->Option<Barrier> {
-    if open*DOOR_H>=1.82 || (p.x-FRONT).abs()>5.5 || (p.y-CENTER.y).abs()>HALF_WIDTH+4. {return None;}
+pub(crate) fn gate_barrier(open:f32,p:Vec2)->Option<Barrier>{gate_barrier_for(open,p,1.82)}
+pub(crate) fn gate_barrier_for(open:f32,p:Vec2,clearance:f32)->Option<Barrier> {
+    if open*DOOR_H>=clearance || (p.x-FRONT).abs()>5.5 || (p.y-CENTER.y).abs()>HALF_WIDTH+4. {return None;}
     Some(Barrier{a:vec2(FRONT,CENTER.y-HALF_WIDTH),b:vec2(FRONT,CENTER.y+HALF_WIDTH),radius:0.06,kind:Material::Rail})
 }
 pub fn bay(p:Vec2)->Option<usize>{

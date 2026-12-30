@@ -334,7 +334,10 @@ unsafe fn render_loop(
     {
         game.set_control_preferences(p);
     }
-    let mut settings_saved = game.control_preferences();
+    let mut settings_saved=game.control_preferences();
+    let fleet_path=settings_path.as_ref().map(|p|p.with_file_name("veyra-fleet.bin"));
+    if let Some(id)=fleet_path.as_deref().and_then(crate::fleet::load){game.restore_vehicle(id);}
+    let mut fleet_saved=game.active_vehicle();
     let mut egl: Option<Egl> = None;
     let (mut queue, mut window): (Handle, Handle) = (null_mut(), null_mut());
     let (mut resumed, mut focused) = (false, false);
@@ -391,6 +394,10 @@ unsafe fn render_loop(
             }
         }
         let active = resumed && focused && !window.is_null();
+        if fleet_saved!=game.active_vehicle(){
+            if let Some(p)=fleet_path.as_deref(){if crate::fleet::save(p,game.active_vehicle()).is_err(){error("Could not save fleet selection");}}
+            fleet_saved=game.active_vehicle();
+        }
         if !queue.is_null() && event == 1 {
             dispatch(&mut game, queue, active);
         }

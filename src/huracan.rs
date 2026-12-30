@@ -10,7 +10,7 @@ const COCKPIT: &[u8] = include_bytes!("../assets/vehicles/huracan/cockpit.vymx.z
 const STEERING: &[u8] = include_bytes!("../assets/vehicles/huracan/steering.vymx.zlib");
 const CALIPER: &[u8] = include_bytes!("../assets/vehicles/huracan/caliper.vymx.zlib");
 
-fn decode(compressed: &[u8]) -> Option<Mesh> {
+pub(crate) fn decode(compressed: &[u8]) -> Option<Mesh> {
     let data = decompress_to_vec_zlib_with_limit(compressed, 4 * 1024 * 1024).ok()?;
     if data.len() < 12 || &data[..4] != b"VYMX" {
         return None;

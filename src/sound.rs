@@ -2,6 +2,7 @@
 // The mixer owns its oscillator state. The game only writes atomic parameters.
 use crate::{physics::Car, road::Material};
 use std::sync::atomic::{AtomicU32, Ordering};
+static ENGINE_KIND:AtomicU32=AtomicU32::new(0);
 static RPM: AtomicU32 = AtomicU32::new(930);
 static LOAD: AtomicU32 = AtomicU32::new(0);
 static SKID: AtomicU32 = AtomicU32::new(0);
@@ -63,6 +64,7 @@ impl Audio {
                 }
             }
         }
+        ENGINE_KIND.store(car.vehicle as u32,Ordering::Relaxed);
         RPM.store(car.rpm as u32, Ordering::Relaxed);
         LOAD.store((car.engine_load * 1000.) as u32, Ordering::Relaxed);
         SURFACE.store(
@@ -172,6 +174,45 @@ impl Voices {
         }
         Self { closed, open, intake }
     }
+    // New waveforms are original regular-fire pressure models. The BMW
+    // cross-plane V8 has different bank timing/gains; the S500 I6 is smooth,
+    // and the Land Cruiser V8 diesel has sharp combustion-rise/clatter.
+    // This synthesizes timbre, not an official recording.
+    fn regular(kind:usize)->Self{
+        let mut closed=[0.;TABLE];let mut open=[0.;TABLE];let mut intake=[0.;TABLE];
+        let cylinders=if kind==2{6}else{8};
+        let pattern=[0,1,1,0,1,0,0,1];
+        for h in 1..=42{
+            let k=h as f32;let mut ex=(0.,0.);let mut ind=(0.,0.);
+            for c in 0..cylinders{
+                let bank=if kind==2{0}else{pattern[c]};
+                let fire=c as f32/cylinders as f32;
+                let gain=if kind==2{1.-0.017*(c%3)as f32}else{[1.0,0.90,1.055,0.92,0.98,1.02,0.93,1.03][c]};
+                let e=TAU*k*(fire+if bank==1{if kind==3{0.013}else{0.006}}else{0.});
+                let i=TAU*k*(fire+0.071);
+                ex.0+=gain*e.cos();ex.1-=gain*e.sin();
+                ind.0+=gain*i.cos();ind.1-=gain*i.sin();
+            }
+            let width=match kind{1=>0.018,2=>0.024,_=>0.0075};
+            let c_gain=(-0.5*(TAU*width*1.35*k).powi(2)).exp()/(1.+k*0.035);
+            let o_gain=(-0.5*(TAU*width*k).powi(2)).exp()/(1.+k*if kind==3{0.020}else{0.05});
+            let i_gain=(-0.5*(TAU*0.017*k).powi(2)).exp()*(k/(k+8.));
+            let lag=(k/if kind==2{12.}else{18.}).atan();
+            for j in 0..TABLE{
+                let a=TAU*k*j as f32/TABLE as f32;
+                let c=a-lag-(k/10.).atan();let o=a-lag;let i=a-(k/13.).atan();
+                closed[j]+=(ex.0*c.cos()-ex.1*c.sin())*c_gain;
+                open[j]+=(ex.0*o.cos()-ex.1*o.sin())*o_gain;
+                intake[j]+=(ind.0*i.cos()-ind.1*i.sin())*i_gain;
+            }
+        }
+        for t in [&mut closed,&mut open,&mut intake]{
+            let energy=t.iter().map(|x|x*x).sum::<f32>()/TABLE as f32;
+            let scale=0.42/energy.sqrt().max(0.0001);
+            for x in t {*x*=scale;}
+        }
+        Self{closed,open,intake}
+    }
     #[inline]
     fn sample(table: &[f32; TABLE], phase: f32) -> f32 {
         let index = phase * TABLE as f32;
@@ -239,6 +280,7 @@ fn noise(seed: &mut u32) -> f32 {
 
 pub struct Synth {
     voices: Voices,
+    regular:[Voices;3],
     phase: f32,
     pulse_cell: u32,
     pulse_gain: f32,
@@ -288,7 +330,7 @@ pub struct Synth {
 impl Default for Synth {
     fn default() -> Self {
         Self {
-            voices: Voices::new(), phase: 0., pulse_cell: 0, pulse_gain: 1.,
+            voices:Voices::new(),regular:std::array::from_fn(|i|Voices::regular(i+1)),phase:0., pulse_cell: 0, pulse_gain: 1.,
             pulse_target: 1., rpm: 930., gas: 0., pedal: 0.,
             lift: 0., cut: 0., rumble: 0., cabin: 0., cabin_filter: 0.,
             cabin_low: 0., slow: 0., body: 0., mid: 0., bright: 0.,
@@ -317,7 +359,9 @@ impl Synth {
             out.fill(0.);
             return;
         }
-        let rpm = (RPM.load(Ordering::Relaxed) as f32).clamp(850., 8400.);
+        let kind=ENGINE_KIND.load(Ordering::Relaxed).min(3)as usize;
+        let (idle,redline)=[(850.,8400.),(790.,7200.),(710.,6800.),(690.,4300.)][kind];
+        let rpm=(RPM.load(Ordering::Relaxed)as f32).clamp(idle,redline);
         let load = (LOAD.load(Ordering::Relaxed) as f32 * 0.001).min(1.);
         let surface = SURFACE.load(Ordering::Relaxed);
         let ground = (surface & 255) as f32 / 255.;
@@ -419,7 +463,7 @@ impl Synth {
             let mid = lp(&mut self.mid, n, mid_a);
             let bright = lp(&mut self.bright, n, bright_a);
             let diff = bright - mid;
-            let rev = ((self.rpm - 930.) / 7400.).clamp(0., 1.);
+            let rev=if kind==0{((self.rpm-930.)/7400.).clamp(0.,1.)}else{((self.rpm-idle)/(redline-idle)).clamp(0.,1.)};
             let opening = (self.gas * 0.78 + self.pedal * 0.25 + rev * 0.24).clamp(0., 1.);
             let flow = 0.18 + opening * 0.82;
             // Slight pressure irregularity at idle, vanishing toward high
@@ -427,13 +471,12 @@ impl Synth {
             self.phase += self.rpm * (1. + slow * (0.58 - 0.51 * rev)) * inv_rate / 120.;
             if self.phase >= 1. { self.phase -= 1.; }
             let p = self.phase;
-            let muted = Voices::sample(&self.voices.closed, p);
-            let raw = Voices::sample(&self.voices.open, p);
-            let ind = Voices::sample(&self.voices.intake, p);
+            let voices=if kind==0{&self.voices}else{&self.regular[kind-1]};
+            let muted=Voices::sample(&voices.closed,p);let raw=Voices::sample(&voices.open,p);let ind=Voices::sample(&voices.intake,p);
             // Small non-repeating cylinder-pressure differences, smoothed
             // over a millisecond so no digital clicks are introduced.
             let pair = (p * 5.) as u32;
-            let cell = pair * 2 + ((p * 5. - pair as f32) >= 0.625) as u32;
+            let cell=if kind==0{pair*2+((p*5.-pair as f32)>=0.625)as u32}else{(p*if kind==2{6.}else{8.})as u32};
             if cell != self.pulse_cell {
                 self.pulse_cell = cell;
                 self.pulse_target = 1. + n * (0.16 - self.gas * 0.08);
@@ -456,9 +499,10 @@ impl Synth {
                 + (body - slow) * (0.055 + 0.14 * flow)
                 + diff * (0.030 + 0.13 * flow) * (0.25 + pressure.abs().min(1.))
                 + (n - bright) * (0.014 + rev * self.gas * 0.035);
+            let motor=if kind==0{motor}else if kind==1{motor*0.92}else if kind==2{motor*0.64}else{motor*0.79+(body-slow)*0.07*flow+(bright-mid)*pressure.abs().min(1.)*0.055};
             // Rare, short exhaust burble under high-rpm lift. The probability
             // is in events/sec, not samples or frames; no steady firecracker.
-            if self.lift > 0.36 && self.pedal < 0.13 && self.pop < 0.025 && gain > 0.
+            if kind!=3&&kind!=2&&self.lift > 0.36 && self.pedal < 0.13 && self.pop < 0.025 && gain > 0.
                 && n > 1. - (0.7 + self.lift * 1.8) * 2. * inv_rate
             {
                 self.pop = (0.10 + rev * 0.19) * self.lift;
@@ -692,4 +736,12 @@ fn same_rpm_load_and_cabin_change_the_mix() {
     assert!(pcm[24000..].iter().all(|x| x.abs() < 0.0001));
     v10.fill(&mut pcm, f32::NAN);
     assert!(pcm.iter().all(|x| *x == 0.));
+}
+
+#[test]
+fn fleet_engine_waveforms_differ_and_are_finite(){
+    let b=Voices::regular(1);let s=Voices::regular(2);let t=Voices::regular(3);
+    for v in [&b,&s,&t]{assert!(v.open.iter().all(|x|x.is_finite()));}
+    let diff=|a:&Voices,b:&Voices|a.open.iter().zip(&b.open).map(|(a,b)|(a-b).abs()).sum::<f32>()/TABLE as f32;
+    assert!(diff(&b,&s)>0.15&&diff(&b,&t)>0.04);
 }

@@ -1,0 +1,54 @@
+{
+  "source": "Original VEYRA prototype; no third-party mesh or texture",
+  "license": "Project-owned original geometry",
+  "coordinate": "metres,+Y up,+Z rear, midpoint wheelbase",
+  "wheel_centers": {
+    "front": [
+      0.8125,
+      0.35025,
+      -1.491
+    ],
+    "rear": [
+      0.797,
+      0.35375,
+      1.491
+    ]
+  },
+  "geometry": [
+    {
+      "name": "body",
+      "triangles": 81662,
+      "vertices": 49478,
+      "compressed_bytes": 522365,
+      "raw_sha256": "ec871149005a751f91526e7aa3135c94a745313a3460ab5e599ee0c87f5dce68"
+    },
+    {
+      "name": "wheel-front",
+      "triangles": 9136,
+      "vertices": 7461,
+      "compressed_bytes": 68835,
+      "raw_sha256": "5d49afc3eaa9cbe39dd9694a1ddf84b9e28cc3184538dc120693af51777d938b"
+    },
+    {
+      "name": "wheel-rear",
+      "triangles": 9136,
+      "vertices": 7461,
+      "compressed_bytes": 68744,
+      "raw_sha256": "f0589cd074bc4e64b5e6b3449866a2f26048b6eea1d15b21749cdcab68790798"
+    },
+    {
+      "name": "caliper-front",
+      "triangles": 738,
+      "vertices": 498,
+      "compressed_bytes": 5524,
+      "raw_sha256": "fc7b2691af1cd5a108d3c428deebea2e507682aba4da1c2eb93fe4d84fe19f1d"
+    },
+    {
+      "name": "caliper-rear",
+      "triangles": 738,
+      "vertices": 498,
+      "compressed_bytes": 5543,
+      "raw_sha256": "0b6b3c861278ee159d5cb7d4e983cc68fce0fee13f21dc91fbb9743a076da966"
+    }
+  ]
+}

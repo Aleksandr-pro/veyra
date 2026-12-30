@@ -56,6 +56,7 @@ awk '
 # Include third-party asset and library attribution even when the APK is shared standalone.
 mkdir -p "$tmp/credits"
 cp "$root/assets/vehicles/huracan/ATTRIBUTION.md" "$tmp/credits/Huracan-ATTRIBUTION.md"
+cp "$root/assets/vehicles/FLEET-ATTRIBUTION.md" "$tmp/credits/Fleet-ATTRIBUTION.md"
 cp "$root/assets/terrain/ATTRIBUTION.md" "$tmp/credits/Terrain-ATTRIBUTION.md"
 cp "$root/assets/rural/ATTRIBUTION.md" "$tmp/credits/Rural-ATTRIBUTION.md"
 cp "$root/assets/workshop/ATTRIBUTION.md" "$tmp/credits/Workshop-ATTRIBUTION.md"

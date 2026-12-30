@@ -1,6 +1,6 @@
 // Four contact patches, planar chassis, SI units. Tire forces respond to wheel speed,
 // local lateral slip and load. Residual grip is shared by longitudinal/lateral forces.
-use crate::{road::*, suspension::Suspension, terrain::Surface};
+use crate::{road::*, suspension::Suspension, terrain::Surface,vehicle::{VehicleId,VehicleSpec}};
 use glam::{vec2, Vec2};
 #[path = "contact.rs"]
 mod contact;
@@ -13,6 +13,7 @@ pub const DT: f32 = 1. / 120.;
 pub const BLACK_PANTHER_MASS: f32 = 1660.;
 pub(crate) const MASS: f32 = BLACK_PANTHER_MASS;
 const STOCK_MASS: f32 = 1628.; // 1553 kg instrumented curb reference + ~75 kg driver
+#[cfg(test)]
 const IZ: f32 = 2710.;
 pub(crate) const FRONT: f32 = 1.58;
 pub(crate) const REAR: f32 = 1.14;
@@ -38,7 +39,6 @@ pub fn wheel_radius(i: usize) -> f32 {
 const RATIOS: [f32; 7] = [15.3057, 10.2046, 7.7224, 6.0636, 4.7922, 3.8612, 3.3096];
 const TUNED_SEVENTH: f32 = 2.95; // assumed longer top gear in twin-turbo build
 const REV_RATIO: f32 = 11.9;
-const EFFICIENCY: f32 = 0.84;
 const REDLINE: f32 = 8500.;
 pub const STEERING_LOCK: f32 = 0.59;
 const RPMS: [f32; 10] = [
@@ -78,6 +78,7 @@ pub struct Wheel {
 #[derive(Clone)]
 pub struct Car {
     pub ride: Suspension,
+    pub vehicle:VehicleId,
     pub pos: Vec2,
     pub vel: Vec2,
     pub yaw: f32,
@@ -121,6 +122,7 @@ impl Car {
     pub fn new(pos: Vec2, yaw: f32) -> Self {
         Self {
             ride: Suspension::default(),
+            vehicle:VehicleId::BlackPanther,
             pos,
             yaw,
             vel: Vec2::ZERO,
@@ -152,12 +154,24 @@ impl Car {
             back_timer: 0.,
         }
     }
-    pub fn on_surface(world: &World, pos: Vec2, yaw: f32) -> Self {
-        let mut c = Self::new(pos, yaw);
-        let f = forward(yaw);
+    pub fn spec(&self)->&'static VehicleSpec{self.vehicle.spec()}
+    pub fn axles(&self)->[(f32,f32);4]{self.spec().axles}
+    pub fn for_vehicle(vehicle:VehicleId,pos:Vec2,yaw:f32)->Self{
+        let mut c=Self::new(pos,yaw);
+        if vehicle!=VehicleId::BlackPanther{
+            c.vehicle=vehicle;let spec=vehicle.spec();c.rpm=spec.idle;c.mass=spec.mass;c.front_share=spec.nominal_front;
+            c.ride.set_vehicle(vehicle);
+        }
+        c
+    }
+    pub fn on_surface(world:&World,pos:Vec2,yaw:f32)->Self{Self::on_surface_vehicle(world,pos,yaw,VehicleId::BlackPanther)}
+    pub fn on_surface_vehicle(world:&World,pos:Vec2,yaw:f32,vehicle:VehicleId)->Self{
+        let mut c=Self::for_vehicle(vehicle,pos,yaw);
+        let f=forward(yaw);let spec=c.spec();let legacy=vehicle==VehicleId::BlackPanther;
         let surface_heights=std::array::from_fn(|i|{
-            let(x,y)=AXLES[i];let p=pos+right(f)*x+f*y;let d=world.road_distance(p);
-            let surface=world.surface_at(p,d);let sink=surface.sinkage(3750.);
+            let(x,y)=spec.axles[i];let p=pos+right(f)*x+f*y;let d=world.road_distance(p);
+            let surface=world.surface_at(p,d);let initial_load=if legacy{3750.}else{spec.mass*9.81*(if i<2{spec.front_weight()}else{1.-spec.front_weight()})*0.5};
+            let sink=surface.sinkage(initial_load);
             c.wheels[i].surface=surface;c.wheels[i].sinkage=sink;
             world.terrain_at(p,d)+world.micro_surface(p,d)-sink
         });
@@ -167,6 +181,7 @@ impl Car {
     /// Bench-only naturally aspirated reference for comparison on the same track.
     #[doc(hidden)]
     pub fn set_stock_reference(&mut self, stock: bool) {
+        if self.vehicle!=VehicleId::BlackPanther{return;}
         self.stock_reference = stock;
         self.mass = if stock { STOCK_MASS } else { MASS };
         self.ride.set_mass(self.mass);
@@ -178,19 +193,21 @@ impl Car {
         self.steering_assist = enabled;
     }
     pub(super) fn yaw_inertia(&self) -> f32 {
-        IZ * self.mass / MASS
+        self.spec().yaw_inertia*self.mass/self.spec().mass
     }
     pub fn wheel_steer(&self, i: usize) -> f32 {
         if i >= 2 {
             return 0.;
         }
         let t = self.steer.tan();
-        t.atan2(1. - AXLES[i].0 * t / (FRONT + REAR))
+        let spec=self.spec();
+        t.atan2(1.-spec.axles[i].0*t/spec.wheelbase())
     }
     pub fn speed(&self) -> f32 {
         self.vel.length()
     }
     pub fn step(&mut self, world: &World, cmd: Input) {
+        let spec=self.spec();let legacy=self.vehicle==VehicleId::BlackPanther;
         let f = forward(self.yaw);
         let r = right(f);
         let u = self.vel.dot(f);
@@ -241,40 +258,31 @@ impl Car {
         // The centre clutch joins two different tire radii. Use average
         // peripheral speed, referred to the rear final drive; wheelspin cannot
         // make the automatic shift while the car is nearly stationary.
-        let wheel_mps: [f32; 4] = core::array::from_fn(|i| self.wheels[i].omega * wheel_radius(i));
+        let wheel_mps: [f32; 4] = core::array::from_fn(|i| self.wheels[i].omega * spec.rolling_radius[i]);
         let front_mps = (wheel_mps[0] + wheel_mps[1]) * 0.5;
         let rear_mps = (wheel_mps[2] + wheel_mps[3]) * 0.5;
         let shaft_speed = ((front_mps * self.front_share + rear_mps * (1. - self.front_share))
             .abs())
         .min(u.abs() * 1.14 + 1.5);
         let stock = self.stock_reference;
-        let gear_ratio = |g: usize| {
-            if g == 6 && !stock {
-                TUNED_SEVENTH
-            } else {
-                RATIOS[g]
-            }
-        };
-        let get_rpm = |g: usize| shaft_speed / wheel_radius(2) * gear_ratio(g) * 9.5493;
+        let gear_ratio=|g:usize|if legacy{
+            if g==6&&!stock{TUNED_SEVENTH}else{RATIOS[g]}
+        }else{spec.total_ratio(g)};
+
+        let get_rpm = |g: usize| shaft_speed / spec.rolling_radius[2] * gear_ratio(g) * 9.5493;
         let previous_gear = self.gear;
         self.shift = (self.shift - DT).max(0.);
         if self.shift <= 0. && !self.reverse {
-            let up = if self.throttle > 0.72 {
-                8250.
-            } else {
-                5100. + self.throttle * 3000.
-            };
-            let down = if self.throttle > 0.72 {
-                4600.
-            } else {
-                2050. + self.throttle * 1900.
-            };
-            if self.gear < 6 && get_rpm(self.gear) > up && u.abs() > 6. {
+            let up=if legacy{if self.throttle>0.72{8250.}else{5100.+self.throttle*3000.}}
+                else{spec.redline*if self.throttle>0.72{0.95}else{0.49+self.throttle*0.45}};
+            let down=if legacy{if self.throttle>0.72{4600.}else{2050.+self.throttle*1900.}}
+                else{spec.redline*if self.throttle>0.72{0.56}else{0.25+self.throttle*0.24}};
+            if self.gear+1 < spec.gear_count && get_rpm(self.gear) > up && u.abs() > if legacy{6.}else{3.5} {
                 self.gear += 1;
-                self.shift = 0.09;
-            } else if self.gear > 0 && get_rpm(self.gear) < down && get_rpm(self.gear - 1) < 7900. {
+                self.shift = spec.shift_time;
+            } else if self.gear > 0 && get_rpm(self.gear) < down && get_rpm(self.gear - 1) < if legacy{7900.}else{spec.redline*0.93} {
                 self.gear -= 1;
-                self.shift = 0.09;
+                self.shift = spec.shift_time;
             }
         }
         self.shift_pulse = if previous_gear != self.gear {
@@ -283,33 +291,30 @@ impl Car {
             (self.shift_pulse - DT * 7.).max(0.)
         };
         let ratio = if self.reverse {
-            REV_RATIO
+            if legacy{REV_RATIO}else{spec.reverse_ratio*spec.final_drive}
         } else {
             gear_ratio(self.gear)
         };
         // Launch clutch allows the engine to reach torque before wheel speed
         // catches up; the clutch progressively locks as the car accelerates.
-        let launch_rpm = 930. + self.throttle * if self.reverse { 1800. } else { 3100. };
+        let launch_rpm=spec.idle+self.throttle*if self.reverse{if legacy{1800.}else{spec.launch_rpm*0.53}}else{spec.launch_rpm};
         let coupled = if self.reverse {
-            shaft_speed / wheel_radius(2) * ratio * 9.5493
+            shaft_speed / spec.rolling_radius[2] * ratio * 9.5493
         } else {
             get_rpm(self.gear)
         };
-        self.rpm = approach(self.rpm, coupled.max(launch_rpm).min(REDLINE), 27500.);
+        self.rpm = approach(self.rpm, coupled.max(launch_rpm).min(if legacy{REDLINE}else{spec.redline}), if legacy{27500.}else{16500.});
         let filling = if self.stock_reference || self.reverse {
             0.
         } else {
-            self.throttle * smooth((self.rpm - 1800.) / 2600.)
+            self.throttle * if legacy{smooth((self.rpm-1800.)/2600.)}else{smooth((self.rpm-spec.idle)/1100.)}
         };
-        let tau = if filling > self.boost { 0.43 } else { 0.22 };
+        let tau = if filling > self.boost { spec.turbo_tau } else { 0.22 };
         self.boost += (filling - self.boost) * (1. - (-DT / tau).exp());
-        let nm = engine_torque_nm(self.rpm, self.boost);
-        let torque_cut = if self.shift > 0.048 {
-            0.13
-        } else {
-            1. - 0.87 * smooth(self.shift / 0.048)
-        };
-        let limiter = 1. - smooth((self.rpm - 8380.) / 115.);
+        let nm=if legacy{engine_torque_nm(self.rpm,self.boost)}else{spec.torque_at(self.rpm)*(0.69+0.31*self.boost)};
+        let shift_cut=if legacy{0.048}else{spec.shift_time*0.54};
+        let torque_cut=if self.shift>shift_cut{0.13}else{1.-0.87*smooth(self.shift/shift_cut)};
+        let limiter=if legacy{1.-smooth((self.rpm-8380.)/115.)}else{(1.-smooth((self.rpm-(spec.redline-110.))/105.))*(1.-smooth((speed-(spec.limited_speed-1.6))/1.6))};
         let rev_limit = if self.reverse {
             1. - smooth((-u - 10.5) / 2.7)
         } else {
@@ -321,7 +326,7 @@ impl Car {
             1.
         };
         let mut torque =
-            nm * ratio * EFFICIENCY * self.throttle * torque_cut * limiter * rev_limit * clutch;
+            nm * ratio * spec.efficiency * self.throttle * torque_cut * limiter * rev_limit * clutch;
         if self.reverse {
             torque *= -0.56;
         }
@@ -330,7 +335,7 @@ impl Car {
         if !self.reverse && u > 6. && self.throttle < 0.08 {
             torque -= (45. + self.rpm * 0.010)
                 * ratio
-                * EFFICIENCY
+                * spec.efficiency
                 * smooth((u - 6.) / 6.)
                 * (1. - self.throttle / 0.08);
         }
@@ -338,16 +343,16 @@ impl Car {
         // with grip. In DRIFT, retain rear bias and allow larger slip.
         let front_slip = (front_mps - u).abs();
         let rear_slip = (rear_mps - u).abs();
-        let nominal = if cmd.drift { 0.12 } else { 0.30 };
+        let nominal=if cmd.drift{spec.drift_front}else{spec.nominal_front};
         let total_load = self.ride.loads.iter().sum::<f32>();
         let load_bias = if total_load > 100. {
-            ((self.ride.loads[0] + self.ride.loads[1]) / total_load - 0.42) * 0.22
+            ((self.ride.loads[0] + self.ride.loads[1]) / total_load - if legacy{0.42}else{spec.front_weight()}) * 0.22
         } else {
             0.
         };
         let share_target = (nominal + load_bias + (rear_slip - front_slip) * 0.035).clamp(
-            if cmd.drift { 0.08 } else { 0.15 },
-            if cmd.drift { 0.34 } else { 0.50 },
+            if cmd.drift&&legacy{0.08}else{if cmd.drift{spec.min_front.min(spec.drift_front)}else{spec.min_front}},
+            if cmd.drift&&legacy{0.34}else{spec.max_front},
         );
         self.front_share += (share_target - self.front_share) * (1. - (-DT * 9.).exp());
         if cmd.hand {
@@ -355,11 +360,11 @@ impl Car {
         }
         // Front axle is near-open. A rear mechanical LSD transfers limited
         // torque between wheels. The coupling dissipates differential speed.
-        let coupling = 7. + 22. * smooth(speed / 10.);
+        let coupling=if legacy{7.+22.*smooth(speed/10.)}else{7.+(spec.coupling-7.)*smooth(speed/10.)};
         let front_diff = ((self.wheels[0].omega - self.wheels[1].omega) * 5.).clamp(-200., 200.);
         let diff = ((self.wheels[2].omega - self.wheels[3].omega) * coupling).clamp(-680., 680.);
         let patches = std::array::from_fn::<_,4,_>(|i| {
-            let (x,y)=AXLES[i];
+            let (x,y)=spec.axles[i];
             let p = self.pos + r * x + f * y;
             let d = world.road_distance(p);
             let micro = world.micro_surface(p, d);
@@ -391,14 +396,14 @@ impl Car {
         self.road_noise += (level.min(1.) * smooth(speed / 8.) - self.road_noise) * 0.23;
         // EPA stock road-load C=0.3653 N/(m/s)^2; the front/rear aero
         // package is an estimate for the widebody, not a measured CFD value.
-        let drag_coeff = if self.stock_reference { 0.3653 } else { 0.455 };
+        let drag_coeff=if self.stock_reference{0.3653}else{spec.aero_drag};
         let mut forces = vec2(-v.abs() * v * 0.80, -u.abs() * u * drag_coeff - 3.203 * u);
         let mut delivered = 0f32;
         let mut moment = 0.;
         let mut skid: f32 = 0.;
         let angles = [self.wheel_steer(0), self.wheel_steer(1), 0., 0.];
         for (i, w) in self.wheels.iter_mut().enumerate() {
-            let (x, y) = AXLES[i];
+            let (x,y)=spec.axles[i];
             let front = i < 2;
             let surface=patches[i].1;
             let load = self.ride.loads[i];
@@ -407,7 +412,7 @@ impl Car {
             } else {
                 1.
             };
-            let mu = ((if self.stock_reference { 1.16 } else { 1.22 }) - surface.mu_loss)
+            let mu = ((if self.stock_reference{1.16}else{spec.tire_mu})-surface.mu_loss*spec.soil_grip)
                 * (1. - 0.07 * (load / 3750. - 1.))
                 * if front {
                     1.
@@ -424,12 +429,12 @@ impl Car {
             let longitudinal = lon * c + lat * s;
             let lateral = lat * c - lon * s;
             let slip_angle = lateral.atan2(longitudinal.abs().max(2.55));
-            let radius = wheel_radius(i);
-            let inertia = if front { 1.58 } else { 2.55 };
+            let radius=spec.rolling_radius[i];
+            let inertia=spec.wheel_inertia[if front{0}else{1}];
             let denom = longitudinal.abs().max(3.2);
             let hand = cmd.hand && !front;
-            let braking = self.brake * if front { 2690. } else { 1530. };
-            let drag=load*(surface.rolling+surface.water*0.23*smooth(speed/15.))*longitudinal.clamp(-1.,1.);
+            let braking=self.brake*spec.brake_nm[if front{0}else{1}];
+            let drag=load*(surface.rolling*spec.rolling_factor+surface.water*0.23*smooth(speed/15.))*longitudinal.clamp(-1.,1.);
             let axle_share = if front {
                 self.front_share
             } else {
@@ -530,7 +535,7 @@ impl Car {
                 (free - DT * fx * radius / inertia).clamp(-130., 335.)
             };
             let wheel_slip = (w.omega * radius - longitudinal) / denom;
-            w.angle = wrap(w.angle + w.omega * radius / RADIUS * DT);
+            w.angle = wrap(w.angle + w.omega*radius/spec.visual_radius[i]*DT);
             w.slip = wheel_slip;
             w.load = load;
             w.surface=surface;
@@ -548,13 +553,13 @@ impl Car {
             moment += side * y - along * x;
         }
         let shaft = if self.throttle > 0.02 {
-            (delivered / (ratio * EFFICIENCY * nm.max(1.))).min(1.)
+            (delivered / (ratio * spec.efficiency * nm.max(1.))).min(1.)
         } else {
             0.
         };
         self.engine_load +=
             (shaft - self.engine_load) * if shaft > self.engine_load { 0.19 } else { 0.32 };
-        let plane = Suspension::plane(ground);
+        let plane=self.ride.plane_for(ground);
         let resultant = self.ride.loads.iter().sum::<f32>();
         forces -= resultant * vec2(plane.z, plane.y).clamp_length_max(0.42);
         if speed < 0.65 && gas < 0.02 && resultant > 100. {
@@ -577,8 +582,8 @@ impl Car {
         // The inertia-weighted projection cannot create kinetic energy and
         // fades out with speed, tyre unloading, handbrake or impact.
         if !cmd.hand && speed < 7. && self.impact < 0.05 {
-            let k = self.steer.tan() / (FRONT + REAR);
-            let side = k * REAR;
+            let k=self.steer.tan()/spec.wheelbase();
+            let side=k*spec.rear;
             let weight = self.yaw_inertia() / self.mass;
             let rolling = (self.vel.dot(f + r * side) + self.spin * weight * k)
                 / (1. + side * side + weight * k * k);

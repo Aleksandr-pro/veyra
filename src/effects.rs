@@ -67,7 +67,7 @@ impl Effects {
         }
         self.puffs.retain(|p|p.age<p.life&&(p.kind==Kind::Dust||p.kind==Kind::Smoke||p.p.y>world.terrain(p.p.xz())+0.008));
         let speed=car.speed();
-        for (i,(x,y)) in AXLES.iter().copied().enumerate() {
+        for (i,(x,y)) in car.axles().iter().copied().enumerate() {
             self.cool[i]-=DT;
             let pos=car.pos+f*y+r*x;
             let d=world.road_distance(pos);

@@ -1,0 +1,139 @@
+{
+  "author": "VEYRA original prototype",
+  "asset": "2021 Mercedes-Benz S-Class W223 short-wheelbase inspired exterior; no manufacturer endorsement",
+  "license": "Original work, no third-party mesh or textures",
+  "factoryReference": "https://media.mercedes-benz.com/en/article/92eb97a3-3477-4ca1-acf1-32ee0e07d646",
+  "dimensionReference": "https://www.mercedes-benz-mena.com/static/pdfs/s-klasse-w223-epaper-24-1-02-eng.pdf",
+  "wheelCenters": [
+    [
+      -0.83,
+      0.3561,
+      -1.553
+    ],
+    [
+      0.83,
+      0.3561,
+      -1.553
+    ],
+    [
+      -0.844,
+      0.3561,
+      1.553
+    ],
+    [
+      0.844,
+      0.3561,
+      1.553
+    ]
+  ],
+  "wheelRadius": 0.3561,
+  "wheelOrigin": "local +X outward",
+  "variant": "W223 S500 short-wheelbase approx; exterior only",
+  "groups": {
+    "body": {
+      "triangles": 75712,
+      "vertices": 40457,
+      "bounds": [
+        [
+          -1.105,
+          0.13,
+          -2.474
+        ],
+        [
+          1.105,
+          1.552,
+          2.7800000000000002
+        ]
+      ],
+      "rawBytes": 980225,
+      "compressedBytes": 479089,
+      "sha256": "7acd6aae41749575e4ea700f580317f62682b9f3deef16aeedcb0edfa59aa336",
+      "removedQuantizationDegenerates": 1292,
+      "windingAligned": 101
+    },
+    "front_wheel": {
+      "triangles": 14920,
+      "vertices": 8826,
+      "bounds": [
+        [
+          -0.13,
+          -0.356,
+          -0.356
+        ],
+        [
+          0.14100000000000001,
+          0.356,
+          0.356
+        ]
+      ],
+      "rawBytes": 204270,
+      "compressedBytes": 103371,
+      "sha256": "bbbb4551d56de752c8834529f1fae7b77cd448d9001350ee23d94d16a3a29145",
+      "removedQuantizationDegenerates": 528,
+      "windingAligned": 88
+    },
+    "rear_wheel": {
+      "triangles": 14920,
+      "vertices": 8826,
+      "bounds": [
+        [
+          -0.13,
+          -0.356,
+          -0.356
+        ],
+        [
+          0.14100000000000001,
+          0.356,
+          0.356
+        ]
+      ],
+      "rawBytes": 204270,
+      "compressedBytes": 103315,
+      "sha256": "1b1336a83bd325e438bdaf9bb3306b0fbb7e8a069868993ef2b61527898971e8",
+      "removedQuantizationDegenerates": 528,
+      "windingAligned": 88
+    },
+    "front_caliper": {
+      "triangles": 188,
+      "vertices": 96,
+      "bounds": [
+        [
+          -0.011,
+          0.122,
+          0.006
+        ],
+        [
+          0.079,
+          0.21,
+          0.124
+        ]
+      ],
+      "rawBytes": 2388,
+      "compressedBytes": 1224,
+      "sha256": "dc4a292f50de3662435c90ec5bb9e6552a0c16370108b1b701b6ba8a6c721d6c",
+      "removedQuantizationDegenerates": 0,
+      "windingAligned": 0
+    },
+    "rear_caliper": {
+      "triangles": 188,
+      "vertices": 96,
+      "bounds": [
+        [
+          -0.011,
+          0.117,
+          0.006
+        ],
+        [
+          0.079,
+          0.20500000000000002,
+          0.124
+        ]
+      ],
+      "rawBytes": 2388,
+      "compressedBytes": 1222,
+      "sha256": "4dd12aa88514dfccbc6886253fe88d0923ee99908cd011b1cee0a5ef38cde1bf",
+      "removedQuantizationDegenerates": 0,
+      "windingAligned": 0
+    }
+  }
+}

@@ -43,6 +43,19 @@ impl WorldProgram {
         }
     }
 }
+struct FleetGpu{body:Buffer,front:Buffer,rear:Buffer,front_radius:f32,rear_radius:f32,calipers:Option<[Buffer;2]>}
+impl FleetGpu{
+    unsafe fn new(id:crate::vehicle::VehicleId)->Option<Self>{
+        let m=crate::fleet_assets::load(id)?;
+        let radius=|mesh:&Mesh|mesh.0.iter().map(|v|v.p[1].abs().max(v.p[2].abs())).fold(0.,f32::max).max(0.05);
+        let front_radius=radius(&m.front);let rear_radius=radius(&m.rear);
+        let mut body=Buffer::new(false);body.set(&m.body.0,false);
+        let mut front=Buffer::new(false);front.set(&m.front.0,false);
+        let mut rear=Buffer::new(false);rear.set(&m.rear.0,false);
+        let calipers=m.calipers.map(|cc|cc.map(|mesh|{let mut b=Buffer::new(false);b.set(&mesh.0,false);b}));
+        Some(Self{body,front,rear,front_radius,rear_radius,calipers})
+    }
+}
 pub struct Renderer {
     scene: WorldProgram,
     sky: Program,
@@ -68,6 +81,7 @@ pub struct Renderer {
     steering: Buffer,
     tire: Buffer,
     caliper: Buffer,
+    fleet_meshes:[Option<FleetGpu>;3],
     hud: Buffer,
     fx: Buffer,
     empty: u32,
@@ -113,7 +127,7 @@ impl Camera {
             * Mat4::from_rotation_y(-car.yaw)
             * Mat4::from_rotation_x(pitch)
             * Mat4::from_rotation_z(roll)
-            * Mat4::from_translation(vec3(0.,0.,-BODY_CG_SHIFT));
+            * Mat4::from_translation(vec3(0.,0.,-car.spec().cg_shift));
         let m = &g.motion;
         let seated = g.camera == 2;
         let first = seated || g.camera == 3;
@@ -304,6 +318,7 @@ impl Renderer {
                 steering,
                 tire,
                 caliper,
+                fleet_meshes:std::array::from_fn(|i|FleetGpu::new(crate::vehicle::VehicleId::ALL[i+1])),
                 hud: Buffer::new(true),
                 fx: Buffer::new(false),
                 empty,
@@ -465,6 +480,30 @@ impl Renderer {
         }
         glDepthMask(1);glDisable(BLEND);
     }
+    unsafe fn draw_parked(&mut self,g:&Game,camera:&Camera){
+        if camera.pos.distance(lift(crate::garage::CENTER,crate::garage::floor()))>104.{return;}
+        let yaw=crate::fleet::PARK_YAW;
+        let floor=crate::garage::floor()+0.028;
+        for id in crate::fleet::parked(g.car.vehicle){
+            let spec=id.spec();let p=crate::fleet::park_position(id);
+            let rp=lift(p,floor);
+            if camera.dir.dot(rp-camera.pos)< -7.{continue;}
+            let root=Mat4::from_translation(rp)*Mat4::from_rotation_y(-yaw);
+            mat(self.scene.model,root*Mat4::from_translation(vec3(0.,0.,-spec.cg_shift)));
+            let asset=if id==crate::vehicle::VehicleId::BlackPanther{None}else{self.fleet_meshes.get(id as usize-1).and_then(|x|x.as_ref())};
+            let body=asset.map_or(&self.body,|m|&m.body);
+            body.all();self.draws+=1;self.triangles+=body.count as usize/3;
+            for (i,(x,y))in spec.axles.into_iter().enumerate(){
+                let (wheel,source_radius)=if let Some(a)=asset{
+                    if i<2{(&a.front,a.front_radius)}else{(&a.rear,a.rear_radius)}
+                }else{(&self.tire,RADIUS)};
+                let hub=root*Mat4::from_translation(vec3(x,spec.visual_radius[i],-y))
+                    *Mat4::from_scale(vec3(x.signum(),1.,1.))*Mat4::from_scale(Vec3::splat(spec.visual_radius[i]/source_radius));
+                mat(self.scene.model,hub);wheel.all();self.draws+=1;self.triangles+=wheel.count as usize/3;
+                if let Some(a)=asset{if let Some(cc)=&a.calipers {let b=&cc[if i<2{0}else{1}];b.all();self.draws+=1;self.triangles+=b.count as usize/3;}}else{self.caliper.all();self.draws+=1;self.triangles+=self.caliper.count as usize/3;}
+            }
+        }
+    }
     pub fn render(&mut self, g: &mut Game, width: i32, height: i32) {
         unsafe {
             if self.tiles.is_empty() {
@@ -556,7 +595,7 @@ impl Renderer {
             }
             // Reflect the view about the local road tangent. The approximation
             // fades out before distant terrain diverges too far from that plane.
-            let slope = crate::suspension::Suspension::plane(g.car.ride.ground);
+            let slope=g.car.ride.plane_for(g.car.ride.ground);
             let normal = lift(-f * slope.y - right(f) * slope.z, 1.).normalize();
             let plane = normal.extend(-normal.dot(lift(g.car.pos, slope.x + 0.022)));
             let col = |v: Vec4| v - normal.extend(0.) * (2. * plane.dot(v));
@@ -672,8 +711,9 @@ impl Renderer {
                 vec(self.scene.p.loc(c"vehicleDirt"),Vec4::ZERO);
                 if pass != 2 {
                     mat(self.scene.model, cam.body);
-                    let inside = pass == 0 && g.camera == 2;
-                    let shell = if inside { &self.cockpit } else { &self.body };
+                    let asset=if g.car.vehicle==crate::vehicle::VehicleId::BlackPanther{None}else{self.fleet_meshes.get(g.car.vehicle as usize-1).and_then(|x|x.as_ref())};
+                    let inside=pass==0&&g.camera==2&&asset.is_none();
+                    let shell=if inside{&self.cockpit}else{asset.map_or(&self.body,|m|&m.body)};
                     if inside { vec(self.scene.cockpit_light, Vec4::X); }
                     else {vec(self.scene.p.loc(c"vehicleDirt"),Vec4::from_array(g.car.grime));}
                     shell.all();
@@ -688,27 +728,31 @@ impl Renderer {
                         self.draws += 1;
                     }
                     vec(self.scene.cockpit_light, Vec4::ZERO);
-                    for (i, (x, y)) in AXLES.iter().copied().enumerate() {
+                    let spec=g.car.spec();
+                    for(i,(x,y)) in spec.axles.into_iter().enumerate(){
                         let steer = -g.car.wheel_steer(i);
-                        let height = g.car.ride.wheel_bottom(i) + 0.028 + RADIUS;
+                        let height=g.car.ride.wheel_bottom(i)+0.028+spec.visual_radius[i];
                         let hub = Mat4::from_translation(lift(g.car.pos, height))
                             * Mat4::from_rotation_y(-g.car.yaw)
                             * Mat4::from_translation(vec3(x, 0., -y))
                             * Mat4::from_rotation_z(g.car.ride.roll.atan() * 0.60)
                             * Mat4::from_rotation_y(steer);
-                        let mirror = Mat4::from_scale(vec3(x.signum(), 1., 1.));
-                        mat(self.scene.model, hub * Mat4::from_rotation_x(-g.car.wheels[i].angle) * mirror);
+                        let (wheel,source_radius)=if let Some(a)=asset{if i<2{(&a.front,a.front_radius)}else{(&a.rear,a.rear_radius)}}else{(&self.tire,RADIUS)};
+                        let mirror=Mat4::from_scale(vec3(x.signum(),1.,1.))*Mat4::from_scale(Vec3::splat(spec.visual_radius[i]/source_radius));
+                        mat(self.scene.model,hub*Mat4::from_rotation_x(-g.car.wheels[i].angle)*mirror);
                         vec(self.scene.p.loc(c"vehicleDirt"),Vec4::splat(g.car.wheels[i].coating));
-                        self.tire.all();
-                        // Brake calipers steer with the wheel carrier, but do not roll.
-                        mat(self.scene.model, hub * mirror);
-                        self.caliper.all();
-                        self.triangles += (self.tire.count + self.caliper.count) as usize / 3;
-                        self.draws += 2;
+                        wheel.all();self.triangles+=wheel.count as usize/3;self.draws+=1;
+                        // Legacy imported caliper remains independent from rim.
+                        if let Some(a)=asset{
+                            if let Some(cc)=&a.calipers{let b=&cc[if i<2{0}else{1}];mat(self.scene.model,hub*mirror);b.all();self.triangles+=b.count as usize/3;self.draws+=1;}
+                        }else{
+                            mat(self.scene.model,hub*mirror);self.caliper.all();self.triangles+=self.caliper.count as usize/3;self.draws+=1;
+                        }
                     }
                 }
-                mat(self.scene.model, Mat4::IDENTITY);
                 vec(self.scene.p.loc(c"vehicleDirt"),Vec4::ZERO);
+                if crate::fleet_assets::enabled(){self.draw_parked(g,camera);}
+                mat(self.scene.model, Mat4::IDENTITY);
 
                 self.draw_map(camera, aspect, false, pass);
                 if door_in_view && self.garage_doors.count>0 {
@@ -741,6 +785,7 @@ impl Renderer {
             mat(self.scene.vp,cam.vp);mat(self.scene.model,Mat4::IDENTITY);
             vec(self.scene.eye,cam.pos.extend(g.clock));
             g.effects.mesh(cam.dir);
+            crate::fleet::parked_shadows(g.car.vehicle,&mut g.effects.mesh);
             if !g.effects.mesh.0.is_empty() {
                 bind(0, self.noise);
                 bind(1, self.shadow.depth);
