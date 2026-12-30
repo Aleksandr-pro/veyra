@@ -14,4 +14,15 @@ Only near-road cells add high-detail triangles; close tiles use 0.75 m detail, m
 ## Checks
 Actual road and shoulder samples demonstrate physical, rather than merely painted, grooves (67 sample depressions >11 mm) and banks (84 samples >90 mm). The full crossing and wet winter circuit remain drivable with no impacts in the regression driver. The fixed 40 km/h braking fixture remains 5.34 m asphalt, 14.68 m packed snow, 15.33 m loose snow, 69.27 m ice. Test and preview build target ARM64, Android 8+, GLES3.
 
+## Measured software EGL comparison
+Matched 1040×720 scenes, 10 synchronized steady frames each, software renderer. Not a claim about phone FPS.
+
+| Scene | 0.7.0 mean frame | 0.7.1 mean frame | 0.7.0 triangles | 0.7.1 triangles |
+|---|---:|---:|---:|---:|
+| Taiga forest (summer) | 125.4 ms | 133.9 ms | 270,238 | 250,474 |
+| Nordvik forest | 70.6 ms | 87.1 ms | 166,557 | 208,440 |
+| Nordvik blizzard | 87.0 ms | 90.2 ms | 225,893 | 237,557 |
+
+The blizzard's steady draw count fell from 470 to 262 despite added physical snow relief. Original warm scene water triangles are back to 20,830 vs the earlier 40,594. Frame time varies; fine winter geometry is heavier in the forest. Whole-map indexed geometry ~125.2 MB (previous ~107.3 MB); original textures, summer geometry and quality profiles preserved. Android performance still needs real handset testing.
+
 [Download separate VEYRA 0.7.1 Preview APK](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.7.1-preview/VEYRA-0.7.1-preview-arm64.apk). Previous version remains installable alongside it. Physical-device performance and appearance are not independently verified.
