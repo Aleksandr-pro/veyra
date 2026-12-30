@@ -1,0 +1,37 @@
+name: Publish verified VEYRA 0.6.4 Preview
+on:
+  push:
+    branches:
+      - engine/mobile-visibility
+    paths:
+      - .github/workflows/publish-mobile-preview.yml
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Reassemble and verify the already signed APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://raw.githubusercontent.com/Aleksandr-pro/veyra/0dc19423302056efd541d8828e6127999c265a84/releases/0.6.4"
+          name=VEYRA-0.6.4-preview-arm64.apk
+          curl --fail --silent --show-error --location --retry 3 "$base/$name.part-00" -o part-00
+          curl --fail --silent --show-error --location --retry 3 "$base/$name.part-01" -o part-01
+          cat part-00 part-01 > "$name"
+          printf '%s  %s\n' b7f2fff76dc101fa5b479125cf7e9bc04f24ecbbbfd678bb9019f5bc328cc5cc "$name" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Publish the exact verified signed artifact (prerelease)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create veyra-v0.6.4-preview VEYRA-0.6.4-preview-arm64.apk SHA256SUMS \
+            --repo Aleksandr-pro/veyra \
+            --target 0dc19423302056efd541d8828e6127999c265a84 \
+            --prerelease --latest=false \
+            --title "VEYRA 0.6.4 Preview — Mobile Visibility Engine" \
+            --notes "Separate Android ARM64 Preview package. Lossless indexed world, hierarchical frustum culling, independent shadow/reflection visibility, per-layer texture upload and optimized terrain programs. Assets, visual quality and physics unchanged. 104 automated tests, nine matched scenes and 48 moving dry/wet camera frames. Signed APK reconstructed and SHA-256 verified. Physical handset FPS not yet measured."
