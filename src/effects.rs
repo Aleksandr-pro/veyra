@@ -103,7 +103,7 @@ impl Effects {
             let pos=car.pos+f*y+r*x;
             let d=world.road_distance(pos);
             let surface=if car.wheels[i].surface.winter>0.001{car.wheels[i].surface}else{world.surface_at(pos,d)};
-            let p=lift(pos,world.terrain_at(pos,d)+0.061);
+            let p=lift(pos,world.wheel_height(pos,d,car.ride.height)+0.061);
             let tire=car.wheels[i];
             let slip=tire.slip.abs().min(1.);
             let rubber=tire.rubber;
@@ -146,7 +146,7 @@ impl Effects {
                         let scale=self.rng.range(0.75,1.25);
                         self.add(Puff{p:p+Vec3::Y*0.025,velocity,age:0.,life:0.55,amount:0.80,mud:0.,scale,kind:Kind::Stone});
                     }
-                }else if world.wet && (surface.water>0.005||surface.mud>0.24) && speed>3. {
+                }else if world.wetness(pos)>0. && (surface.water>0.005||surface.mud>0.24) && speed>3. {
                     let wetness=(surface.water*37.+surface.mud*0.62).clamp(0.,1.);
                     for _ in 0..2{
                         let lateral=r*x.signum()*self.rng.range(0.8,2.6)*moving;
@@ -172,7 +172,7 @@ impl Effects {
                 // Don't draw a line across a teleport or after leaving a patch.
                 if dir.length_squared()<9. {
                     let side=right(dir.xz().normalize_or_zero())*if snow{0.172}else if soil{0.154}else{0.132};
-                    let corner=|p:Vec2|lift(p,world.terrain(p)+0.060);
+                    let corner=|p:Vec2|lift(p,world.wheel_height(p,world.road_distance(p),car.ride.height)+0.060);
                     let corners=[corner(last.xz()-side),corner(last.xz()+side),corner(p.xz()+side),corner(p.xz()-side)];
                     if self.marks.len()==620{self.marks.pop_front();}
                     let life=if snow{if world.wet{24.}else{62.}}else if soil{44.}else{21.};

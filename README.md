@@ -1,10 +1,12 @@
-# VEYRA · Costa Luce
+# VEYRA · Meridian
 
-**Игровая альфа 0.7.2 Preview · Nordvik Winter Light** · Android ARM64, OpenGL ES 3.0
+**0.8.0 Preview · Меридиан** · Android 8+, ARM64, OpenGL ES 3.0
 
-[Скачать 0.7.2 Preview APK напрямую](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.7.2-preview/VEYRA-0.7.2-preview-arm64.apk) · [Предыдущая 0.7.1](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.7.1-preview/VEYRA-0.7.1-preview-arm64.apk) · [Контрольная сумма](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.7.2-preview/SHA256SUMS) · [Зимний свет](docs/WINTER-LIGHT.md)
+[Релиз и APK](https://github.com/Aleksandr-pro/veyra/releases/tag/veyra-v0.8.0-preview) · [Кадры, маршруты, результаты тестов и ограничения](docs/MERIDIAN.md) · [Предыдущая 0.7.2](https://github.com/Aleksandr-pro/veyra/releases/tag/veyra-v0.7.2-preview)
 
-**Отдельная версия:** `world/nordvik-volume`. Остальные острова, мосты и автомобиль сохранены.
+Открой карту и нажми **9 МЕРИДИАН** или поезжай по мосту на север от Costa Luce. В меню паузы кнопка **ГОРОД** переключает время и погоду. Версия устанавливается отдельно. Ветка разработки `world/meridian-080`.
+
+![Меридиан в дождь](docs/meridian/rain.jpg)
 
 ### 0.7.2 Preview · Winter Light
 
@@ -85,7 +87,7 @@
 
 [Стеллажи и коробки](docs/workshop-storage.jpg) · [Верстак](docs/workshop-bench.jpg) · [Четыре рабочих зоны](docs/workshop-overview.jpg) · [Прозрачное остекление](docs/garage-glass-inside.jpg) · [Карта](docs/my-garage-map.jpg)
 
-Для Android 8.0 и новее, ARM64 и OpenGL ES 3.0 скачай APK и открой его в «Загрузках». **VEYRA 0.7.2 Preview** — отдельный пакет, устанавливаемый рядом со старой версией. Обычный APK обновляется при совпадении подписи. Игра нативная, без браузера.
+Для Android 8.0 и новее, ARM64 и OpenGL ES 3.0 скачай APK и открой его в «Загрузках». **VEYRA 0.8.0 Preview** — отдельный пакет, устанавливаемый рядом со старой версией. Обычный APK обновляется при совпадении подписи. Игра нативная, без браузера.
 
 ### 0.5.2 · Workshop Detail
 

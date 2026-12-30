@@ -1,0 +1,266 @@
+#version 300 es
+precision highp float;
+precision highp sampler2DShadow;
+precision highp sampler2DArray;
+in vec3 xyz,n,base;
+flat in highp int matID;
+out vec4 pixel;
+uniform vec4 eye,sun,car,clipPlane,lamps[4],dyn,weather;
+uniform mat4 light,mirroredVP;
+uniform sampler2D grain,mirror,pavement,variation,groundMap,panorama,masonry,foliage;
+uniform sampler2DArray scans,normalMap;
+uniform sampler2DShadow shade;
+float hash(vec2 p){
+ vec3 q=fract(vec3(p.xyx)*vec3(.1031,.11369,.13787));
+ q+=dot(q,q.yzx+19.19);
+ return fract((q.x+q.y)*q.z);
+}
+float mark(float x,float size,float aa){return 1.-smoothstep(size-aa,size+aa,abs(x));}
+float roadWidth(float i){
+ float u=abs(i);return u<.5?12.:((u==3.||u==5.||u==7.)?9.:6.);
+}
+// Metrically spaced, filtered paint on the road surface itself.
+vec3 lines(vec2 p,float footprint,out float wear){
+ vec2 q=p-vec2(100.,-2304.);
+ vec2 k=round(q/vec2(144.,128.));
+ vec2 d=q-k*vec2(144.,128.);
+ vec2 w=vec2(roadWidth(k.x),roadWidth(k.y));
+ bool north=abs(d.x)-w.x<abs(d.y)-w.y;
+ float lane=north?abs(d.x):abs(d.y),dist=north?abs(d.y):abs(d.x);
+ float width=north?w.x:w.y,crossing=north?w.y:w.x;
+ float aa=clamp(footprint,.012,.28);
+ float block=dist-crossing;
+ float away=smoothstep(4.7,5.25,block);
+ float stripe=width>10.?4.:4.36;
+ float wheel=abs(mod(lane,stripe)-stripe*.5);
+ wear=away*(1.-smoothstep(.09,.48,abs(wheel-.83)))*step(lane,width-1.);
+ float edge=mark(lane-width+.42,.095,aa);
+ float divider=mark(lane-.145,.069,aa)*away;
+ float dash=mark(lane-stripe,.082,aa);
+ if(width>10.)dash+=mark(lane-stripe*2.,.082,aa);
+ float broken=mark(mod(north?q.y:q.x,8.)-4.,1.47,aa);
+ float zebra=mark(block-2.26,1.46,aa)*mark(mod(lane+.38,.76)-.38,.205,aa)*step(lane,width-.75);
+ float stopLine=mark(block-4.66,.185,aa)*step(.30,lane)*step(lane,width-.65);
+ if((north?d.x*d.y:-d.x*d.y)<0.)stopLine=0.;
+ float white=max(max(zebra,stopLine),max(edge*smoothstep(.14,.42,block),dash*broken*away*step(7.,width)));
+ if(lane>width||abs(xyz.y-6.)>.01||p.y> -1399.)return vec3(0.);
+ if(abs(p.y+2496.)<45.&&!north)return vec3(0.);
+ return vec3(white,divider,0.)*(1.-smoothstep(.22,.89,footprint));
+}
+float occlusion(vec3 N){
+ vec4 s=light*vec4(xyz+N*.06,1.);
+ vec3 q=s.xyz*.5+.5;
+ float edge=max(abs(q.x-.5),abs(q.y-.5));
+ if(edge>=.5||q.z<0.||q.z>=1.)return 1.;
+ q.z-=.00029+.00029*(1.-max(0.,dot(N,sun.xyz)));
+ float a=texture(shade,q);
+ if(sun.w>1.5)a=(a+textureOffset(shade,q,ivec2(1,0))+textureOffset(shade,q,ivec2(0,1))+textureOffset(shade,q,ivec2(-1,0))+textureOffset(shade,q,ivec2(0,-1)))*.2;
+ return mix(a,1.,smoothstep(.425,.5,edge));
+}
+vec3 horizon(float day,float gold,float over){
+ return mix(mix(vec3(.073,.112,.188),vec3(.72,.823,.918),day),vec3(1.,.65,.406),gold*day*(1.-over))*(1.-over*.29);
+}
+vec3 env(vec3 r,float day,float gold,float over){
+ vec2 uv=vec2(.522+atan(r.x,-r.z)*.159155,.5-asin(clamp(r.y,0.,1.))*.31831);
+ vec3 photo=textureLod(panorama,uv,2.7).rgb;
+ vec3 sky=mix(horizon(day,gold,over),mix(vec3(.024,.04,.094),photo,day),smoothstep(.0,.51,r.y));
+ sky=mix(sky,vec3(.37,.43,.50)*(.29+.71*day),over*.67);
+ return sky+vec3(1.,.66,.35)*pow(max(0.,dot(r,sun.xyz)),32.)*.59*day*(1.-over);
+}
+void main(){
+ int m=matID;
+ if(dyn.w==1.&&dot(clipPlane,vec4(xyz,1.))<.015)discard;
+ vec3 delta=eye.xyz-xyz;
+ float dist=length(delta);
+ vec3 V=delta/max(.001,dist),N=normalize(n+vec3(.00001));
+ if(dot(N,V)<0.)N=-N;
+ vec3 L=sun.xyz;
+ float day=weather.x,gold=weather.y,over=weather.z;
+ float dusk=clamp((1.-day)*1.6+gold*.42+over*.15,0.,1.);
+ vec3 haze=horizon(day,gold,over),albedo=base,emission=vec3(0.);
+ float rough=.72,metal=.025,ao=1.,pane=0.,film=0.;
+ float tunnel=step(abs(xyz.x-100.),15.)*step(xyz.y,12.33)*(1.-smoothstep(42.,51.,abs(xyz.z+2496.)));
+ float wet=dyn.y*(1.-tunnel);
+ vec2 uv=xyz.xz;
+ bool up=abs(N.y)>.75;
+ vec2 wall=up?uv:vec2(dot(uv,normalize(vec2(-N.z,N.x)+.00001)),xyz.y-6.18);
+ float fp=clamp(.55*length(fwidth(xyz)),.002,10.);
+ float shadeVal=dist<138.?occlusion(N):1.;
+ if(m==1){
+    vec2 scan=mat2(.964,.266,-.266,.964)*uv*.152+texture(variation,uv*.018).rb*.056;
+    vec3 micro=texture(pavement,scan,-.55).rgb;
+    vec3 field=texture(variation,uv*.049,-.45).rgb;
+    float patches=texture(variation,uv*.012).b;
+    float dust=field.r-.389,wear=0.;
+    vec3 paint=lines(uv,fp,wear);
+    float pool=smoothstep(.29,.75,field.b*.72+.34*patches+.19*dust-.081*wear);
+    film=wet*(.29+.71*pool);
+    float grit=clamp(1.+1.6*(micro.b-.35)+1.03*dust-.135*wear,.39,1.48);
+    albedo=vec3(.31,.318,.333)*grit*mix(.96,1.04,patches);
+    float fleck=.68+.32*smoothstep(.15,.38,micro.b+dust*.29);
+    albedo=mix(albedo,vec3(.92,.913,.849)*fleck,paint.x);
+    albedo=mix(albedo,vec3(.996,.686,.159)*fleck,paint.y);
+    rough=mix(clamp(.69+1.55*(texture(variation,scan).g-.77)+dust,.36,.98),.067,film);
+    vec2 relief=(micro.rg-.5)*(.38-.31*film)+.018*(field.gb-.5);
+    if(weather.w>.01&&dist<45.&&tunnel<.5){
+        vec2 ripple=uv*1.28;
+        float t=fract(eye.w*2.3+hash(floor(ripple)));
+        vec2 r=fract(ripple)-.5;
+        relief+=r*sin(length(r)*132.-t*44.)*.17*mark(length(r)-t*.32,.039,.025)*(1.-t)*weather.w;
+    }
+    N=normalize(N+vec3(relief.x,0.,relief.y));albedo*=1.-.33*film;
+    // Soft footprint below the car, in the car's local coordinate system.
+    vec2 rel=uv-car.xy;
+    float u=dot(rel,car.zw),v=dot(rel,vec2(-car.w,car.z));
+    ao*=.31+.69*smoothstep(.76,1.24,length(vec2(u*.417,v*.826)));
+ }else if(m>=32&&m<=35){
+    vec2 st=(vec2(float(m-32)+.5,1.5)+n.xy*.49)*vec2(.25,.5);
+    float mip=clamp(log2(max(.01,length(fwidth(st)*vec2(1024.,512.))))-.65,0.,4.4);
+    vec3 mask=textureLod(foliage,st,mip).rgb;
+    if(mask.r<.46-.18*smoothstep(26.,142.,dist))discard;
+    float lit=mask.g/mask.r;
+    albedo=mix(base,vec3(.31,.21,.118),mask.b/mask.r)*(.27+lit*1.48)*(.96+.27*n.y);
+    N=normalize(vec3(n.x,.53+n.y,.32)+vec3(.81,.65,-1.13)*(lit-.53));
+ }else if(m==110||m==111||m==114||m==129||m==5){
+    bool home=m==111,shop=m==114;
+    vec2 module=home?vec2(3.1,3.2):(shop?vec2(2.5,3.47):vec2(2.4,3.6));
+    vec2 grid=wall/module;
+    vec2 cell=floor(grid);
+    vec2 r=fract(grid)-.5;
+    float side=floor((abs(N.x)*xyz.x+abs(N.z)*xyz.z)*.59);
+    float seed=hash(cell+side);
+    float aa=clamp(fp*.27,.004,.17);
+    vec2 wide=home?vec2(.307,.306):(shop?vec2(.481,.45):vec2(.479,.402));
+    pane=mark(r.x,wide.x,aa)*mark(r.y,wide.y,aa);
+    if(m==129||m==5)pane=1.;
+    float post=mark(r.x,.009,aa)*step(1.,float(home||shop));
+    pane*=1.-post*.82;
+    float band=mark(r.y+.445,.038,aa);
+    albedo*=home?.94:(.39+.40*band);
+    ao*=.75+.25*smoothstep(-.5,-.32,r.y);
+    vec3 R=reflect(-V,N);
+    R.y+=.011*(seed-.5);
+    vec3 glass=env(R,day,gold,over)*(.43+.37*base);
+    // Reflected skyline and recessed floors are view dependent.
+    vec2 back=vec2(wall.x+(R.x+R.z)*51.,wall.y+R.y*51.);
+    float skyline=14.+hash(vec2(floor(back.x/28.),side))*69.;
+    float reflectedTower=1.-smoothstep(skyline-1.,skyline+1.,back.y);
+    vec2 win=fract(back/vec2(2.85,3.55));
+    float litWin=step(.72,hash(floor(back/vec2(2.85,3.55))))*step(.2,win.x)*step(.22,win.y);
+    glass=mix(glass,glass*vec3(.49,.54,.6)+vec3(.29,.18,.088)*dusk*litWin,reflectedTower*.83);
+    vec2 room=r+vec2(R.x+R.z,R.y)*.25;
+    float blind=smoothstep(.014,.055,room.y+.42-seed*.55);
+    float floorLight=mark(room.y-.287,.053,.036)*mark(room.x,.37,.032);
+    float occupied=step(home?.67:.54,seed)*(1.-smoothstep(1.2,4.,fp));
+    vec3 lampsColor=mix(vec3(1.,.628,.32),vec3(.63,.86,1.),hash(vec2(side,cell.y))*.83);
+    float on=shop?(.21+.33*seed+.47*dusk):occupied*(.055+.79*dusk);
+    vec3 roomLight=lampsColor*on*(.38+.42*blind+floorLight*.65)*(.62+.48*hash(cell.yx));
+    float fres=pow(1.-abs(dot(N,V)),4.);
+    vec3 tint=glass*(.76+.18*seed+.31*fres)+base*.088*day;
+    emission=pane*(tint+roomLight);
+    albedo*=1.-.92*pane;
+    rough=.21;metal=.22;
+ }else if(m==115||m==119||m>=120&&m<=125||m==7||m==8){
+    float on=m==115?.54+1.53*dusk:(m==119?1.95*dusk:.76);
+    if(m>=120&&m<=125){
+        // Both directions see red for one second between phases.
+        float t=mod(eye.w+(m>=123?16.:0.),32.);
+        int activeLens=t<12.?2:(t<15.?1:0);
+        on=activeLens==((m-120)%3)?2.6:.009;
+        albedo*=.085;
+    }
+    emission=base*on;
+ }else if(m==126){
+    albedo*=.5+texture(groundMap,uv*.237).g*.98;
+ }else if(m==128){
+    albedo*=.73+texture(pavement,uv*.19).b*.54;
+    rough=.51;
+ }else if(m==113||m==116||m==117||m==112||m==127||m==118){
+    float layer=m==116?4.:(m==117?2.:(m==113?8.:6.));
+    vec2 tex=wall*(m==116?.31:(m==113?.92:.18));
+    vec3 sampleC=texture(scans,vec3(tex,layer)).rgb;
+    vec3 bump=texture(normalMap,vec3(tex,layer)).rgb;
+    float dirt=texture(masonry,wall*.076).r;
+    float value=dot(sampleC,vec3(.22,.66,.12));
+    albedo*=clamp(.54+value*.94+.18*(dirt-.5),.46,1.42);
+    if(m==116)albedo=albedo*.42+sampleC*.58;
+    vec2 grad=(bump.xy-.5)*.42;
+    if(m==127){
+        vec2 p=fract(uv*vec2(.77,1.54)+vec2(.5*mod(floor(uv.y*1.54),2.),0.));
+        float seam=1.-smoothstep(.003,.023+fp,min(abs(p.x-.5)*.79,abs(p.y-.5)));
+        albedo*=1.-seam*.29*(1.-smoothstep(.03,.16,fp));
+        albedo*=.94+.12*hash(floor(uv*vec2(.77,1.54)));
+        film=wet*.35;
+    }
+    N=normalize(N+(up?vec3(grad.x,0.,grad.y):vec3(-N.z*grad.x,grad.y,N.x*grad.x)));
+    metal=(m==113||m==117)?.57:.012;
+    rough=clamp(.63+.34*bump.b-.79*metal-film,.18,.91);
+    if(!up)ao*=.59+.41*smoothstep(.1,1.46,xyz.y-6.);
+ }else if(m==4||m==6){metal=.43;rough=.23;}
+ float diffuse=max(0.,dot(L,N));
+ float nv=max(.001,abs(dot(N,V)));
+ float direct=day*(1.-over*.92)*shadeVal*(1.-tunnel);
+ vec3 tint=mix(vec3(1.,.971,.891),vec3(1.,.61,.305),gold);
+ vec3 ambient=mix(vec3(.169,.237,.381),vec3(.61,.696,.809),day)*(.77+.206*N.y);
+ ambient=mix(ambient,vec3(.56,.615,.711)*(.25+.75*day),over*.72);
+ ambient+=vec3(.19,.117,.066)*day*gold;
+ ambient=mix(ambient,vec3(.26,.29,.326),tunnel*.94);
+ vec3 c=albedo*(ambient*ao+diffuse*direct*tint*.81);
+ vec3 H=normalize(V+L);
+ float nh=max(0.,dot(N,H));
+ float a=max(.045,rough*rough),a2=a*a;
+ float denom=nh*nh*(a2-1.)+1.;
+ float D=a2/(3.14159*denom*denom+.00001);
+ float k=.125*(1.+rough)*(1.+rough);
+ float G=nv/(nv*(1.-k)+k)*diffuse/(diffuse*(1.-k)+k);
+ vec3 F0=mix(vec3(.038),base,metal);
+ vec3 F=F0+(1.-F0)*pow(max(0.,1.-dot(V,H)),5.);
+ c+=min(vec3(2.2),D*G*F/max(.056,4.*nv))*tint*direct;
+ if(metal>.25)c+=env(reflect(-V,N),day,gold,over)*metal*.33;
+ if((dusk>0.01||tunnel>.0)&&dist<117.){
+    for(int i=0;i<4;i++){
+        vec3 q=lamps[i].xyz-xyz;
+        float rad=length(q);
+        float fall=lamps[i].w*max(dusk,tunnel)*max(0.,1.-rad*.046);
+        c+=vec3(1.,.679,.369)*fall*fall*(albedo*2.+.11)*max(0.,dot(N,q)/max(rad,.01));
+    }
+    vec2 rel=uv-car.xy;
+    float along=dot(rel,car.zw),across=abs(dot(rel,vec2(-car.w,car.z)));
+    float beams=smoothstep(1.,3.,along)*(1.-smoothstep(7.,38.,along))*(1.-smoothstep(1.+along*.21,2.9+along*.26,across));
+    c+=max(tunnel,dusk)*beams*vec3(.51,.57,.65)*(.27+albedo)*step(xyz.y,18.);
+ }
+ if(film>.002&&dyn.w<.5){
+    vec3 r=reflect(-V,N);
+    vec3 refl=env(r,day,gold,over);
+    if(dyn.z>.5&&dist<58.){
+        vec4 p=mirroredVP*vec4(xyz,1.);
+        vec2 at=p.xy/p.w*.5+.5+N.xz*.094;
+        float edge=max(abs(at.x-.5),abs(at.y-.5));
+        refl=mix(refl,texture(mirror,clamp(at,.002,.998)).rgb,(1.-smoothstep(.428,.5,edge))*(1.-smoothstep(34.,58.,dist)));
+    }
+    c=mix(c,refl,film*(.22+.56*pow(1.-min(nv,1.),2.)));
+ }
+ c+=emission;
+ if(dusk>.035 && xyz.y<21. && xyz.z< -1399. && dist<270. && abs(xyz.z+2496.)>54.){
+    // Two short lamp arms per block. Evaluate only the nearest of each
+    // orientation, even when hundreds of street lights are in view.
+    vec2 grid=(uv-vec2(100.,-2304.))/vec2(144.,128.);
+    vec2 lane=round(grid);
+    vec2 width=vec2(roadWidth(lane.x),roadWidth(lane.y));
+    vec2 arc=abs(grid-lane)*vec2(144.,128.);
+    vec2 d=arc-width+1.16;
+    vec2 pole=abs(arc-vec2(42.,34.));
+    float warm=exp(-.0064*(d.x*d.x+pole.y*pole.y)) + exp(-.007*(d.y*d.y+pole.x*pole.x));
+    float belt=1.-smoothstep(.0,10.,abs(xyz.y-6.));
+    float street=1.-smoothstep(5.,17.,min(d.x,d.y));
+    c+=vec3(1.,.647,.336)*dusk*warm*street*belt*(.09+albedo*.45)*(1.-smoothstep(160.,265.,dist));
+    float spill=exp(-.048*min(pow(abs(d.x-6.),2.),pow(abs(d.y-6.),2.)));
+    c+=vec3(.049,.098,.153)*dusk*belt*spill;
+ }
+ float air=1.-exp(-max(0.,dist-12.)*(.00089+.0017*over+.00055*gold+.0018*weather.w));
+ c=mix(c,haze,air);
+ // Filmic shoulder in high precision before writing the mobile color target.
+ c=max(vec3(0.),c);vec3 hi=max(vec3(0.),c-.726);
+ c=min(c,vec3(.726))+.274*(1.-exp(-hi*3.65));
+ pixel=vec4(c,0.);
+}

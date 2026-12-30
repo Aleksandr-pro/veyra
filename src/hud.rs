@@ -115,6 +115,17 @@ impl Hud {
                 self.line(center + a, center + b, 5., 0xffd9e1e3);
             }
         }
+        if g.car.pos.y< -150.{
+            for road in &g.world.metro{
+                for seg in road.windows(2){
+                    if seg[0].xz().distance_squared(g.car.pos)>154.*154.{continue;}
+                    let (a,b)=(local(seg[0].xz()),local(seg[1].xz()));
+                    if a.length_squared().max(b.length_squared())<76.*76.{
+                        self.line(center+a,center+b,if seg[0].y>8.{5.}else{3.},if seg[0].y>8.{ORANGE}else{0xffd9e1e3});
+                    }
+                }
+            }
+        }
         let pad = local(PLAZA);
         if pad.length() < 66. {
             self.disk(center + pad, 7.9, ORANGE);
@@ -378,6 +389,35 @@ impl Hud {
                 }
             }
         }
+        for i in 0..196{
+            let s=crate::meridian::address(i);
+            use crate::meridian::District;
+            let color=match s.district{District::Park=>0xff477b61,District::Port=>0xff536776,District::Core=>0xff9e7154,District::Parking=>0xff508791,_=>0xff496369};
+            self.rect(project(s.center),vec2(144.,128.)*scale,color);
+        }
+        for (i,road) in g.world.metro.iter().enumerate(){
+            let mut prev=project(road[0].xz());
+            for q in road.iter().skip(1).step_by(4).chain(road.last()){
+                let next=project(q.xz());
+                if next.distance_squared(prev)>0.01{
+                    self.line(prev,next,if i==0{3.}else{1.25},if i==0||q.y>7.{ORANGE}else{0xffafc5ca});
+                    prev=next;
+                }
+            }
+        }
+        self.label("МЕРИДИАН",project(vec2(100.,-3330.)),16.,WHITE);
+        let button=crate::city_button(g.layout);
+        self.pill(button,286.,51.,0xff087688);
+        self.label("9   МЕРИДИАН",button,19.,WHITE);
+        self.disk(project(crate::meridian::PIN),8.5,ORANGE);
+        self.label("9",project(crate::meridian::PIN),12.,WHITE);
+        self.label("ПОРТ",project(vec2(-685.,-2840.)),12.,WHITE);
+        self.label("МОСТ МЕРИДИАН",project(vec2(100.,-853.))+vec2(96.,0.),14.,ACCENT);
+        for (i,(name,col)) in [("ДЕЛОВОЙ ЦЕНТР",0xffbb805b),("ПАРК",0xff55a675),("ПАРКОВКА",0xff63b6d3),("ЭСТАКАДА",ORANGE)].iter().enumerate(){
+            let row=button+vec2(0.,68.+i as f32*31.);
+            self.rect(row-vec2(108.,0.),vec2(15.,15.),*col);
+            self.label(name,row+vec2(5.,0.),15.,WHITE);
+        }
         // Subtle map grid within the chart area.
         for x in (-400..=4000).step_by(300) {
             self.line(project(vec2(x as f32,-370.)),project(vec2(x as f32,1500.)),0.75,0x12ffffff);
@@ -387,12 +427,12 @@ impl Hud {
         }
         self.label("COSTA LUCE",project(vec2(-50.,-340.)),13.,SOFT);
         self.label("БЕРЁЗОВКА",project(vec2(665.,-32.)),16.,WHITE);
-        self.label("МОСТ",project(vec2(388.,145.)),13.,ACCENT);
+
         self.label("ТАЙГА",project(vec2(1450.,-120.)),18.,WHITE);
-        self.label("КАРЬЕР",project(vec2(1450.,355.)),14.,ACCENT);
-        self.label("АРОЧНЫЙ МОСТ",project(vec2(955.,115.)),10.,ACCENT);
+        self.label("КАРЬЕР",project(vec2(1450.,482.)),14.,ACCENT);
+
         self.label("НОРДВИК",project(vec2(3460.,580.)),19.,WHITE);
-        self.label("СЕВЕРНЫЙ МОСТ",project(vec2(2360.,530.)),13.,ACCENT);
+        self.label("СЕВЕРНЫЙ МОСТ",project(vec2(2320.,410.)),13.,ACCENT);
         self.label("ЛЕДОВЫЙ ТРЕК",project(crate::winter::LAKE+vec2(0.,115.)),13.,WHITE);
         let north = vec2(g.layout.x - 60., 66.);
         self.label("N", north - vec2(0., 21.), 15., WHITE);
@@ -480,7 +520,7 @@ impl Hud {
         for (i, s) in [
             "ПРОДОЛЖИТЬ",
             "НА ПЛОЩАДКУ ДЛЯ ДРИФТА",
-            if crate::winter::climate(g.car.pos)>0.5 {
+            if g.car.pos.y< -420.{g.climate.label()} else if crate::winter::climate(g.car.pos)>0.5 {
                 if g.world.wet {"ПОГОДА  /  МЕТЕЛЬ"}else{"ПОГОДА  /  СНЕГОПАД"}
             } else if g.world.wet {
                 "ВЕЧЕР  /  ПОСЛЕ ДОЖДЯ"

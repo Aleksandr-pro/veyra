@@ -189,10 +189,11 @@ pub(crate) struct Barrier {
     pub b: Vec2,
     pub radius: f32,
     pub kind: Material,
+    pub upper:bool,
 }
-const SIZE_X: usize = 195;
-const SIZE_Z: usize = 92;
-fn cell(x:f32, size:usize)->usize { ((x/24.).floor() as i32+20).clamp(0,size as i32-1) as usize }
+const SIZE_X: usize = 241;
+const SIZE_Z: usize = 231;
+fn cell(x:f32, size:usize)->usize { ((x/24.).floor() as i32+if size==SIZE_X{62}else{162}).clamp(0,size as i32-1) as usize }
 fn idx(p: Vec2) -> usize {
     cell(p.x,SIZE_X) + cell(p.y,SIZE_Z) * SIZE_X
 }
@@ -222,6 +223,9 @@ pub struct World {
     pub winter_tree_count:usize,
     clearings: Vec<Vec<Obstacle>>,
     pub wet: bool,
+    pub city_wet:f32,
+    pub(crate) traffic:crate::meridian::traffic::Traffic,
+    pub metro:Vec<Vec<Vec3>>,
     pub garage_open:f32,
     pub taiga_tree_count:usize,
     pub quarry_machine:Option<Vec2>,
@@ -272,7 +276,8 @@ impl World {
         ];
         let mut segments = vec![];
         let mut buckets = vec![vec![]; SIZE_X * SIZE_Z];
-        for (route, path) in paths.iter().enumerate() {
+        let metro=crate::meridian::roads();
+        for (route, path) in paths.iter().chain(&metro).enumerate() {
             let mut station=0.;
             for s in path.windows(2) {
                 let d = (s[1] - s[0]).xz();
@@ -297,7 +302,7 @@ impl World {
             quarry_bed: Vec::new(),
             winter_bed:Vec::new(),winter_detail:Default::default(),winter_tree_count:0,
             clearings:vec![vec![];SIZE_X*SIZE_Z],
-            wet: false,
+            wet: false,city_wet:0.,metro,traffic:Default::default(),
             garage_open:0.,
             taiga_tree_count:0,
             quarry_machine:None,
@@ -330,7 +335,7 @@ impl World {
             let p=crate::winter::grid(i);
             crate::winter::ground_height(&world,p,world.road_distance(p))
         }).collect();
-        if detail{world.winter_detail=crate::winter::RoadDetail::build(&world);}
+        if detail{world.winter_detail=crate::winter::RoadDetail::build(&world);crate::meridian::populate(&mut world);}
         world
     }
     /// Controlled straight, level tarmac for headless vehicle calibration.
@@ -453,6 +458,11 @@ impl World {
     pub fn surface_at(&self,p:Vec2,d:f32)->Surface {
         let offroad=smooth((d-WIDTH)/1.7);
         if self.flat_test{return self.flat_test_surface;}
+        if crate::meridian::in_world(p){
+            let mut surface=Surface::legacy(0.);
+            surface.water=0.028*self.wetness(p);
+            return surface;
+        }
         if p.x>2450. && crate::winter::climate(p)>0. {return crate::winter::surface(self,p,d);}
         if p.x>1750.&&d<15. {let q=self.nearest(p);if q.route==crate::winter::BRIDGE_ROUTE&&d<crate::winter::half_width(q.route,p.x){return Surface::legacy(0.);}}
         if crate::garage::paved_at(p,d){return Surface::legacy(0.);}
@@ -510,11 +520,24 @@ impl World {
     pub(crate) fn is_cleared(&self,p:Vec2)->bool {
         p.x>500. && self.clearings[idx(p)].iter().any(|o|p.distance_squared(o.center)<o.radius*o.radius)
     }
+    pub fn wetness(&self,p:Vec2)->f32{
+        if !self.flat_test&&crate::meridian::in_world(p){
+            if crate::meridian::tunnel(p){return 0.;}
+            let legacy=self.wet as i32 as f32;
+            return legacy+(self.city_wet-legacy)*smooth((-p.y-330.)/310.);
+        }
+        self.wet as i32 as f32
+    }
+    pub fn wheel_height(&self,p:Vec2,d:f32,ride:f32)->f32{
+        if !self.flat_test{if let Some(h)=crate::meridian::upper(p,ride){return h;}}
+        self.terrain_at(p,d)
+    }
     pub fn terrain(&self, p: Vec2) -> f32 {
         self.terrain_at(p, self.road_distance(p))
     }
     pub fn terrain_at(&self, p: Vec2, d: f32) -> f32 {
         if self.flat_test {return 6.;}
+        if let Some(h)=crate::meridian::ground(p){return h;}
         if p.x>1750.&&p.x<2950.&&d<17. {
             let q=self.nearest(p);
             if q.route==crate::winter::BRIDGE_ROUTE{
@@ -550,6 +573,7 @@ impl World {
     }
     pub fn ground(&self, p: Vec2) -> f32 {
         if self.flat_test{return 6.;}
+        if p.y< -432.{return if crate::meridian::island(p){crate::meridian::ground(p).unwrap_or(-6.)}else{-6.};}
         if p.x>1989. {
             if crate::winter::contains(p)&&!self.winter_bed.is_empty(){
                 if let Some(h)=self.winter_detail.sample(p){return h;}
@@ -586,6 +610,10 @@ impl World {
         a * (1. - x.max(z)) + c * x.min(z) + b * (z - x).max(0.) + d * (x - z).max(0.)
     }
     fn landform(&self, p: Vec2, d: f32) -> f32 {
+        if p.y<= -318.&&(p.x-100.).abs()<16.{
+            let h=crate::meridian::deck(p.y).min(road_y(p))-0.18;
+            return h-(h+6.)*smooth((-p.y-324.)/48.);
+        }
         if p.x>1750.&&d<24. {
             if let Some(q)=self.winter_bridge_nearest(p){
                 let width=crate::winter::half_width(q.route,q.pos.x);
@@ -704,11 +732,17 @@ impl World {
     }
     // The lookup is at the centre of mass. Pad for full chassis reach.
     pub fn barrier(&mut self, a: Vec2, b: Vec2, radius: f32, kind: Material) {
+        self.barrier_at(a,b,radius,kind,false)
+    }
+    pub(crate) fn upper_barrier(&mut self,a:Vec2,b:Vec2,radius:f32,kind:Material){
+        self.barrier_at(a,b,radius,kind,true)
+    }
+    fn barrier_at(&mut self,a:Vec2,b:Vec2,radius:f32,kind:Material,upper:bool){
         let lo = a.min(b) - (radius + 3.);
         let hi = a.max(b) + (radius + 3.);
         for x in cell(lo.x,SIZE_X)..=cell(hi.x,SIZE_X) {
             for z in cell(lo.y,SIZE_Z)..=cell(hi.y,SIZE_Z) {
-                self.barriers[x + SIZE_X * z].push(Barrier { a, b, radius, kind });
+                self.barriers[x + SIZE_X * z].push(Barrier { a, b, radius, kind, upper });
             }
         }
     }
@@ -726,6 +760,7 @@ impl World {
     }
     pub fn winter_detail_cells(&self)->usize{self.winter_detail.len()}
     pub fn drive_bounds(&self,p:Vec2)->bool {
+        if crate::meridian::in_world(p){return true;}
         p.x>=-381. && p.x<=4050. && if p.x>1750.{(-350.0..=1530.).contains(&p.y)}else if p.x>855.{(-350.0..=630.).contains(&p.y)}else if p.x>500.{(-381.0..=420.0).contains(&p.y)}else{p.y.abs()<=381.}
     }
     pub fn start(&self) -> (Vec2, f32) {

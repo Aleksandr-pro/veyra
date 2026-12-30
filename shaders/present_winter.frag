@@ -3,7 +3,15 @@ precision highp float;
 in vec2 uv;
 out vec4 pixel;
 uniform sampler2D scene,ambientOcclusion,sceneDepth;
-uniform vec4 aoParams;
+uniform vec4 aoParams,rainFX;
+float drops(vec2 p,float speed,float t){
+ p.x+=p.y*.081;
+ p.y+=t*speed;
+ vec2 id=floor(p);
+ vec2 f=fract(p)-.5;
+ float h=fract(sin(dot(id,vec2(13.17,94.1)))*712.41);
+ return step(.73,h)*(1.-smoothstep(.0,.115,abs(f.x-.51*(h-.86))))*(1.-smoothstep(.0,.39,abs(f.y)));
+}
 uniform vec4 viewport,glow,speedFX;
 const vec3 lum=vec3(.299,.587,.114);
 vec3 antialias(vec3 mid,vec2 p){
@@ -82,5 +90,14 @@ void main(){
  c+=vec3(.011,.008,.023)*(1.-c);
  vec2 off=uv-.5;
  c*=1.04-.46*dot(off,off);
+ if(rainFX.x>.001){
+    if(rainFX.y>.01){
+        vec2 p=uv*vec2(viewport.z,1.);
+        float streak=drops(p*vec2(158.,17.),18.,rainFX.z);
+        if(viewport.w>.5)streak+=drops(p*vec2(86.,10.),10.,rainFX.z);
+        c+=vec3(.151,.171,.191)*streak*rainFX.y*smoothstep(2.,12.,z);
+    }
+    c*=1.+.037*rainFX.w;
+ }
  pixel=vec4(c,1.);
 }

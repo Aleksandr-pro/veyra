@@ -235,7 +235,7 @@ impl Car {
             u,
             speed,
             sideslip,
-            world.wet && !crate::garage::inside(self.pos),
+            world.wetness(self.pos)>0.2 && !crate::garage::inside(self.pos),
             self.steering_assist,
         );
         self.steer = approach(
@@ -395,7 +395,7 @@ impl Car {
             // A soft patch settles over time; no instantaneous load-to-height
             // feedback that could excite the stiff suspension at 120 Hz.
             let sink=self.wheels[i].sinkage+(surface.sinkage(self.ride.loads[i])-self.wheels[i].sinkage)*0.085;
-            (world.terrain_at(p,d)+micro-sink,surface,micro,sink)
+            (world.wheel_height(p,d,self.ride.height)+micro-sink,surface,micro,sink)
         });
         let ground = patches.map(|p| p.0);
         self.ride.step(ground, self.accel, speed);
@@ -410,7 +410,7 @@ impl Car {
             mud+=surface.mud*weight;water+=smooth(surface.water/0.02)*weight;snow+=surface.snow*weight;ice+=surface.ice*weight;
             level += weight * (patch.2.abs() * 92. + 0.085 + 0.32 * surface.roughness+0.22*surface.corrugation);
             let spray=(surface.dust*0.24+surface.mud*0.66+surface.water*8.)*smooth(speed/9.);
-            let wash=if world.wet && !crate::garage::inside(self.pos){0.014*(1.-surface.soil)*smooth(speed/20.)}else{0.002};
+            let wash=if world.wetness(self.pos)>0.2 && !crate::garage::inside(self.pos){0.014*(1.-surface.soil)*smooth(speed/20.)}else{0.002};
             self.grime[i]=(self.grime[i]+DT*(spray*(1.-self.grime[i])*0.092-wash*self.grime[i])).clamp(0.,1.);
             let accumulation=surface.snow*smooth(speed/8.)*weight*0.20;
             let melt=0.08*(1.-surface.winter)+0.005;
@@ -432,8 +432,9 @@ impl Car {
             let front = i < 2;
             let surface=patches[i].1;
             let load = self.ride.loads[i];
-            let rain = if world.wet && surface.winter<0.001 && !crate::garage::inside(self.pos+r*x+f*y) {
-                0.82 - 0.08 * smooth(speed / 42.)-surface.rain
+            let film=world.wetness(self.pos+r*x+f*y);
+            let rain = if film>0. && surface.winter<0.001 && !crate::garage::inside(self.pos+r*x+f*y) {
+                if film>=1.{0.82 - 0.08 * smooth(speed / 42.)-surface.rain}else{1.-film*(0.18+0.08*smooth(speed/42.)+surface.rain)}
             } else {
                 1.
             };

@@ -16,7 +16,7 @@ float frame(vec2 p,vec2 size,float aa) {
 }
 uniform sampler2D pavement,variation,ground,panorama;
 uniform highp sampler2DArray earthColor,earthNrm,earthRelief,ruralColor,ruralNrm;
-uniform vec4 vehicleDirt,quarryInfo;
+uniform vec4 vehicleDirt,quarryInfo,urbanLight;
 uniform int terrainQuality;
 out vec4 pixel;
 uniform vec4 eye,sun,car,dynamics,cockpitLight,garageInfo;
@@ -939,5 +939,17 @@ void main(){
  }
  c=mix(c,haze,air);
  c+=vec3(1.,.636,.268)*pow(sunward,15.)*min(.112,dist*.00118)*shadeVal*(wet?.27:1.);
+ if(urbanLight.x>0.&&m!=7&&m!=8){
+    vec3 mood=mix(vec3(.50,.58,.78),vec3(1.),urbanLight.y);
+    mood*=mix(vec3(1.),vec3(1.085,.93,.83),urbanLight.z*urbanLight.y);
+    c=mix(c,c*mood*(1.-urbanLight.w*.115),urbanLight.x);
+    if(m==4||m==5||m==6){
+        vec3 R=reflect(-V,N);
+        vec2 s=vec2(atan(R.x,R.z)*9.,R.y*19.);
+        float lit=step(.72,fract(sin(dot(floor(s),vec2(41.,9.)))*734.3));
+        float band=step(.32,fract(s.x))*step(.34,fract(s.y));
+        c+=vec3(.27,.191,.117)*band*lit*(1.-urbanLight.y)*urbanLight.x;
+    }
+ }
  pixel=vec4(c,0.);
 }

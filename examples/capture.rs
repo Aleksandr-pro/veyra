@@ -711,6 +711,85 @@ fn main() {
                 }
             }
         }
+        if mode.starts_with("meridian-") {
+            game.key(14,true);
+            let preset=match mode{
+                "meridian-morning"=>1,"meridian-sunset"=>3,"meridian-night"=>4,
+                "meridian-rain"=>5,"meridian-cloud"=>6,_=>2,
+            };
+            game.climate.preset(preset);
+            game.world.city_wet=game.climate.film;
+            let (x,z,yaw)=match mode{
+                "meridian-bridge"=>(103.5,-732.,0.),
+                "meridian-costa"=>(102.7,-328.,0.),
+                "meridian-tunnel"=>(104.,-2465.,0.),
+                "meridian-ramp"=>(-490.,-2492.,std::f32::consts::FRAC_PI_2),
+                "meridian-parking"=>(260.,-1984.,std::f32::consts::FRAC_PI_2),
+                "meridian-port"=>(-903.,-2355.,0.),
+                _=>(meridian::PIN.x,meridian::PIN.y,0.)
+            };
+            game.car=physics::Car::on_surface(&game.world,glam::vec2(x,z),yaw);
+            if mode=="meridian-ramp"{game.car.ride.initialize([14.;4]);}
+            for _ in 0..170{game.advance(physics::DT);}
+            if mode=="meridian-series" {
+                // A single fixed camera, pose, traffic phase and clock. Only
+                // the same climate selector used by the pause menu changes.
+                for (i,label) in ["morning","day","sunset","night","rain"].iter().enumerate(){
+                    game.climate.preset(i+1);
+                    game.world.city_wet=game.climate.film;
+                    game.frame(&mut renderer,w as u32,h as u32,0.);
+                    let mut pixels=vec![0u8;(w*h*4)as usize];
+                    glReadPixels(0,0,w,h,0x1908,0x1401,pixels.as_mut_ptr());
+                    assert_eq!(glGetError(),0);
+                    assert!(pixels.chunks_exact(4).any(|p|p[1]>140));
+                    let mut file=std::fs::File::create(format!("meridian-{label}.ppm")).unwrap();
+                    write!(file, "P6\n{w} {h}\n255\n").unwrap();
+                    for row in pixels.chunks_exact(w as usize*4).rev(){
+                        file.write_all(&row.chunks_exact(4).flat_map(|p|p[..3].iter().copied()).collect::<Vec<_>>()).unwrap();
+                    }
+                    eprintln!("{label} {:?}, {} draws, {} triangles, {} bytes of streamed meshes",game.car.pos,renderer.draws,renderer.triangles,renderer.metro_gpu_bytes);
+                }
+                return;
+            }
+            if mode=="meridian-sweep" {
+                // Exercise every adaptive profile and both reflection budgets
+                // while driving through a sector boundary on real controls.
+                let mut timings=Vec::new();
+                let mut max_bytes=0;
+                let mut peak=0;
+                game.frame(&mut renderer,w as u32,h as u32,0.);
+                glFinish();
+                for pass in 0..3 {
+                    for i in 0..10 {
+                        if i==5 || i==0 {
+                            game.climate.preset(if i==0 {2} else {5});
+                            game.world.city_wet=game.climate.film;
+                        }
+                        game.key(0,true);
+                        game.advance(0.10);game.advance(0.10);
+                        let start=std::time::Instant::now();
+                        game.frame(&mut renderer,w as u32,h as u32,0.);
+                        glFinish();assert_eq!(glGetError(),0);
+                        timings.push(start.elapsed().as_secs_f64()*1000.);
+                        max_bytes=max_bytes.max(renderer.metro_gpu_bytes);
+                        peak=peak.max(renderer.triangles);
+                    }
+                    if pass<2 {
+                        game.pause();
+                        let unit=(h as f32/720.).min(w as f32/1040.);
+                        let x=w as f32*0.5;let y=h as f32*0.5+61.*unit;
+                        game.touch(19,x,y,true);game.touch(19,x,y,false);game.pause();
+                    }
+                }
+                timings.sort_by(f64::total_cmp);
+                assert!(game.car.pos.y<meridian::PIN.y-25. && max_bytes>0 && max_bytes<48*1024*1024);
+                eprintln!("30 moving EGL frames at {w}x{h}, p50 {:.2} ms, p95 {:.2} ms, peak {peak} tris, {max_bytes} bytes of streamed meshes, end {:?}",timings[15],timings[28],game.car.pos);
+                if let Ok(mem)=std::fs::read_to_string("/proc/self/status"){for line in mem.lines().filter(|l|l.starts_with("VmHWM:")||l.starts_with("VmRSS:")){eprintln!("{line}");}}
+                return;
+            }
+            if mode=="meridian-map"{game.key(12,true);}
+            eprintln!("Meridian {:?}, hour {}, film {}",game.car.pos,game.climate.hour,game.world.city_wet);
+        }
         if mode == "high" {
             game.key(6, true);
         }
@@ -736,6 +815,7 @@ fn main() {
             frame_ms.sort_by(|a,b|a.total_cmp(b));
             eprintln!("Steady software EGL {} frames: {:.1} ms/frame, p50 {:.1} ms, p95 {:.1} ms, {} tris/frame, {} draws/frame",n,start.elapsed().as_secs_f64()*1000./n as f64,frame_ms[n as usize/2],frame_ms[((n as f64*0.95).ceil()as usize).saturating_sub(1).min(n as usize-1)],sum_tri/n as usize,sum_draw/n as usize);
         }
+        eprintln!("Urban sector VBO bytes {}",renderer.metro_gpu_bytes);
         let mut file = std::fs::File::create(format!("{mode}.ppm")).unwrap();
         write!(file, "P6\n{w} {h}\n255\n").unwrap();
         for row in pixels.chunks_exact(w as usize * 4).rev() {

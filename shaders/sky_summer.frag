@@ -4,6 +4,7 @@ in vec2 uv;
 out vec4 pixel;
 uniform vec4 eye,sun,dynamics;
 uniform mat4 inv_vp;
+uniform vec4 urbanSky;
 uniform sampler2D panorama;
 void main(){
  vec4 p=inv_vp*vec4(uv*2.-1.,0.,1.);
@@ -23,5 +24,21 @@ void main(){
     sky+=vec3(1.,.39,.12)*(.19*pow(at,15.)+.55*pow(at,180.)+.59*pow(at,1500.));
  }
  sky=mix(sky,vec3(1.,.979,.804),smoothstep(.99981,.99988,at));
+ if(urbanSky.x>0.){
+    float day=urbanSky.y,gold=urbanSky.z,over=urbanSky.w;
+    vec2 wind=st+vec2(eye.w*.00042,0.);
+    vec3 scan=textureLod(panorama,wind,0.).rgb;
+    float mist=smoothstep(.17,.875,dot(scan,vec3(.299,.587,.114)));
+    vec3 horizon=mix(mix(vec3(.073,.112,.188),vec3(.72,.823,.918),day),vec3(1.,.65,.406),gold*day*(1.-over))*(1.-over*.29);
+    vec3 blue=mix(vec3(.015,.031,.081),mix(vec3(.18,.48,.825),scan,.73),day);
+    blue=mix(blue,vec3(.29,.27,.43)*(.35+.65*day),gold*.76);
+    vec3 sky2=mix(horizon,blue,smoothstep(-.02,.49,h));
+    vec3 clouds=mix(vec3(.065,.094,.153),mix(vec3(1.,.994,.98),vec3(.991,.515,.293),gold),day);
+    sky2=mix(sky2,clouds,mist*.71*smoothstep(0.,.12,h));
+    sky2=mix(sky2,(.36+.44*mist)*vec3(.71,.8,.91)*(.21+.79*day),over*.81);
+    sky2+=vec3(1.,.57,.25)*day*(1.-over)*(.32*pow(at,6.)+.51*pow(at,65.)+.71*pow(at,960.));
+    sky2=mix(sky2,vec3(1.,.971,.836),smoothstep(.99983,.9999,at)*day*(1.-over));
+    sky=mix(sky,sky2,urbanSky.x);
+ }
  pixel=vec4(sky,smoothstep(.956,1.,at));
 }

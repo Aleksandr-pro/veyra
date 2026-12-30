@@ -28,6 +28,15 @@ fn surface() -> (Mesh,Mesh) {
             mesh.quad(v(0,0),v(0,1),v(1,1),v(1,0),WATER);
         }
     }
+    // Water around the breakwaters. Omit cells fully covered by the city.
+    for x in (-2200..2800).step_by(20){
+        for z in (-4800..-1900).step_by(20){
+            if x>= -900&&x<=1080&&z>= -3200{continue;}
+            let a=vec3(x as f32,0.,z as f32);
+            let b=a+vec3(0.,0.,20.);
+            mesh.quad(a,b,b+vec3(20.,0.,0.),a+vec3(20.,0.,0.),WATER);
+        }
+    }
     let legacy=std::mem::take(&mut mesh);
     let mut zz=zs.clone();
     // 12m cells only alongside the remote snowy coast. Match old seam at
@@ -157,6 +166,7 @@ impl Sea {
         eye: glam::Vec4,
         sun: glam::Vec4,
         reflection: Option<u32>,
+        evening:f32,
     ) -> (usize,usize) {
         let frustum=crate::visibility::Frustum::from_matrix(cam);
         self.bvh.query(frustum,&mut self.candidates);
@@ -181,7 +191,7 @@ impl Sea {
         vec(
             program.loc(c"params"),
             glam::vec4(
-                (world.wet&&crate::winter::climate(vec2(eye.x,eye.z))<0.25) as u8 as f32,
+                evening.max((world.wet&&eye.z> -350.&&crate::winter::climate(vec2(eye.x,eye.z))<0.25) as u8 as f32),
                 reflection.is_some() as u8 as f32,
                 1. / (STEP * GRID_X as f32),
                 1. / (STEP * GRID_Z as f32),

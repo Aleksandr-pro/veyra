@@ -1,0 +1,149 @@
+//! Two clockwise busier corridors. Agents follow lane centre-lines with
+//! circular corners and stop at the same signal phases as the rendered heads.
+use super::*;
+use std::f32::consts::FRAC_PI_2;
+struct Circuit {
+    path: Vec<Vec2>,
+    stops: Vec<(f32, bool)>,
+    cars: Vec<Driver>,
+}
+struct Driver {
+    distance: f32,
+    speed: f32,
+}
+impl Circuit {
+    fn new(west: i32, east: i32, phase: f32) -> Self {
+        let mut path = vec![];
+        let mut stops = vec![];
+        let corners = [(west, 6), (west, -5), (east, -5), (east, 6)];
+        let points = corners.map(|(i, j)| {
+            node(i, j)
+                + vec2(
+                    if i == west { 2.5 } else { -2.5 },
+                    if j == 6 { -2.5 } else { 2.5 },
+                )
+        });
+        let r = 7.5;
+        for a in 0..4 {
+            let b = (a + 1) % 4;
+            let f = (points[b] - points[a]).normalize();
+            let t = right(f);
+            let start = points[a] + f * r;
+            let end = points[b] - f * r;
+            let len = start.distance(end) as usize;
+            let ns = f.x.abs() < 0.5;
+            let (i, j) = corners[a];
+            let blocks = if ns { 11 } else { east - west };
+            for k in 1..=blocks {
+                let x = i + f.x as i32 * k;
+                let z = j + f.y as i32 * k;
+                let d = (node(x, z) - start).dot(f) - width(if ns { z } else { x }) - 7.6;
+                stops.push((path.len() as f32 + d, ns));
+            }
+            for k in 0..len {
+                path.push(start + f * k as f32);
+            }
+            for k in 0..12 {
+                let (s, c) = (k as f32 * FRAC_PI_2 / 12.).sin_cos();
+                path.push(end + (f * s + t * (1. - c)) * r);
+            }
+        }
+        let cars = (0..27)
+            .map(|n| Driver {
+                distance: (phase + n as f32 * path.len() as f32 / 27.) % path.len() as f32,
+                speed: 6.,
+            })
+            .collect();
+        Self { path, stops, cars }
+    }
+    fn pose(&self, d: f32) -> (Vec2, Vec2) {
+        let i = d as usize % self.path.len();
+        let a = self.path[i];
+        let b = self.path[(i + 1) % self.path.len()];
+        (a.lerp(b, d.fract()), (b - a).normalize())
+    }
+}
+#[derive(Default)]
+pub(crate) struct Traffic {
+    circuits: Vec<Circuit>,
+    pub local: Vec<Barrier>,
+    pub visible: Vec<(Vec2, f32, usize)>,
+}
+impl Traffic {
+    pub(crate) fn tick(&mut self, p: Vec2, h: f32, clock: f32, dt: f32) {
+        self.local.clear();
+        self.visible.clear();
+        if p.y > -1200. {
+            return;
+        }
+        if self.circuits.is_empty() {
+            self.circuits = vec![Circuit::new(0, 3, 27.), Circuit::new(-3, 0, 92.)];
+        }
+        for (route, c) in self.circuits.iter_mut().enumerate() {
+            let len = c.path.len() as f32;
+            let first = c.cars[0].distance;
+            for i in 0..c.cars.len() {
+                let d = c.cars[i].distance;
+                let (pos, f) = c.pose(d);
+                let ahead = c.cars.get(i + 1).map_or(first, |v| v.distance);
+                let mut gap = (ahead - d).rem_euclid(len) - 6.4;
+                let k = c.stops.partition_point(|&(s, _)| s <= d - 0.4);
+                let (s, ns) = c.stops[k % c.stops.len()];
+                let stop = if k == c.stops.len() {
+                    s + len - d
+                } else {
+                    s - d
+                };
+                let phase = (clock + if ns { 0. } else { 16. }) % 32.;
+                if phase >= 12. && (stop > 4. || c.cars[i].speed < 5.) {
+                    gap = gap.min(stop);
+                }
+                let delta = p - pos;
+                if h < 9. && delta.dot(f) > -0.2 && delta.dot(right(f)).abs() < 2.42 {
+                    gap = gap.min(delta.dot(f) - 5.8);
+                }
+                let target = (gap.max(0.) * 5.6).sqrt().min(10.4 + (i % 4) as f32);
+                let driver = &mut c.cars[i];
+                driver.speed += (target - driver.speed).clamp(-5.8 * dt, 2.2 * dt);
+                driver.speed = driver.speed.min(gap.max(0.) / dt);
+                driver.distance = (d + driver.speed * dt) % len;
+                if delta.length_squared() > 330. * 330. {
+                    continue;
+                }
+                let (pos, f) = c.pose(c.cars[i].distance);
+                self.visible.push((pos, heading(f), (i + route * 3) % 6));
+                if delta.length_squared() < 12. * 12. {
+                    self.local.push(Barrier {
+                        a: pos - f * 1.34,
+                        b: pos + f * 1.34,
+                        radius: 0.91,
+                        kind: Material::Rail,
+                        upper: false,
+                    });
+                }
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn continuous_lanes_and_signal_stops() {
+        let mut traffic = Traffic::default();
+        let mut stopped = false;
+        for n in 0..3900 {
+            traffic.tick(PIN, 6., n as f32 / 30., 1. / 30.);
+            for c in &traffic.circuits {
+                for (j, d) in c.cars.iter().enumerate() {
+                    let next = &c.cars[(j + 1) % c.cars.len()];
+                    assert!((next.distance - d.distance).rem_euclid(c.path.len() as f32) > 5.9);
+                    stopped |= d.speed < 0.01;
+                    let (pos, f) = c.pose(d.distance);
+                    assert!(f.is_finite() && island(pos) && ground(pos) == Some(6.));
+                }
+            }
+        }
+        assert!(stopped);
+    }
+}

@@ -62,6 +62,8 @@ impl WorldProgram {
     }
 }
 pub struct Renderer {
+    metro:crate::meridian::render::Metro,
+    pub metro_gpu_bytes:usize,
     scene: WorldProgram,
     road_scene:WorldProgram,
     ground_scene:WorldProgram,
@@ -330,6 +332,7 @@ impl Renderer {
             let tire=IndexedBuffer::from_vertices(&huracan::wheel().0);
             let caliper=IndexedBuffer::from_vertices(&huracan::caliper().0);
             Self {
+                metro:crate::meridian::render::Metro::new(),metro_gpu_bytes:0,
                 scene,road_scene,ground_scene,winter_scene,seasonal,winter_active:false,other_sky,
                 sky,
                 post,winter_post,winter_ao,ao_target:Target::new(false),
@@ -617,6 +620,14 @@ impl Renderer {
             }
             let cold=crate::winter::climate(cam.pos.xz());
             let sun=SUN.normalize().lerp(vec3(-0.54,0.64,-0.55).normalize(),cold).normalize();
+            let urban=smooth((-g.car.pos.y-325.)/365.);
+            let film=g.world.wetness(g.car.pos);
+            let mut city_light=vec4(1.,0.20,0.,0.).lerp(g.climate.light(),urban);
+            let sun=sun.lerp(g.climate.sun(),urban).normalize();
+            let city_change=self.metro.stream(cam.pos.xz(),quality as usize,g.scale);
+            self.metro_gpu_bytes=self.metro.bytes;
+            if crate::meridian::tunnel(g.car.pos)&&g.car.ride.height<11. {city_light.w=0.;}
+            let night=urban*(1.-city_light.x);
             let gate_open=g.world.garage_open;
             if (self.garage_door_draw-gate_open).abs()>0.006||gate_open==0.&&self.garage_door_draw!=0.||gate_open==1.&&self.garage_door_draw!=1. {
                 self.garage_doors.set(&crate::garage::doors(gate_open).0,true);
@@ -634,7 +645,8 @@ impl Renderer {
             glDepthMask(1);
             glDisable(BLEND);
             bind(9, self.foliage);
-            if self.quality != quality || self.shadow_pos.distance(cam.pos) > 8. || gate_shadow_changed {
+            if self.quality != quality || self.shadow_pos.distance(cam.pos) > 8. || gate_shadow_changed || city_change || (urban>0. && self.metro.shadow_sun.distance(sun)>0.018) {
+                self.metro.shadow_sun=sun;
                 self.quality = quality;
                 let size = [512, 1024, 1536][quality as usize];
                 self.shadow.resize(size, size);
@@ -649,11 +661,14 @@ impl Renderer {
                 mat(self.depth.loc(c"light"), self.light);
                 self.draw_map(&cam, aspect, true, 0,Vec4::ZERO);
                 if door_in_view {self.garage_doors.all(); self.draws+=1;self.triangles+=self.garage_doors.count as usize/3;}
+                self.depth.bind();
+                let (calls,tris)=self.metro.draw(self.light,cam.pos.extend(0.),4);
+                self.draws+=calls;self.triangles+=tris;
                 self.garage_door_shadow=gate_open;
             }
             let storm=if g.world.wet {0.85+0.15*(g.clock*0.18).sin()}else{0.10+0.07*(g.clock*0.12).sin()};
             let weather=vec4(cold,storm*cold,0.,0.);
-            let wet = g.world.wet&&cold<0.25;
+            let wet = (film>0.08||night>0.36)&&cold<0.25;
             let main_frustum=Frustum::from_matrix(cam.vp);
             // Those three road materials are the only clients of the local
             // wet mirror. Their shader samples the rendered reflection only
@@ -662,7 +677,7 @@ impl Renderer {
                 && main_frustum.classify(t.bounds)!=Visibility::Outside
                 && t.chunks.iter().any(|c|c.uses_wet&&c.bounds.distance_squared(cam.pos)<50.*50.
                     && main_frustum.classify(c.bounds)!=Visibility::Outside));
-            let reflected = wet && quality > 0 && !crate::garage::inside(g.car.pos)&&reflective_road;
+            let reflected = wet && quality > 0 && !crate::garage::inside(g.car.pos)&&(reflective_road||urban>0.01&&film>0.08);
             // Keep the road and sea reflection planes independent. Inland and Eco
             // use the sky panorama instead of a second off-screen scene.
             let coast_view =
@@ -674,6 +689,7 @@ impl Renderer {
                 && !(cam.pos.x>1080. && crate::taiga::radius(cam.pos.xz())<0.68 && cam.pos.xz().distance(crate::taiga::LAKE)>110.)
                 && !(cold>0.99&&crate::winter::radius(cam.pos.xz())<0.54
                     && cam.pos.y-g.world.ground(cam.pos.xz())<7.)
+                && !(crate::meridian::island(cam.pos.xz())&&(cam.pos.x-100.).abs()<838.&&(cam.pos.z+2304.).abs()<724.)
                 && self.sea.reflection_visible(cam.vp,cam.pos,410.*(1.-cold*(0.18+0.50*storm)));
             if coast_view {
                 let div = if quality == 1 { 4 } else { 3 };
@@ -738,7 +754,7 @@ impl Renderer {
                 vec4(0.,0.,sign,-sign*crate::garage::WINDOW_PLANE[side])
             }else{Vec4::ZERO};
             let mut lamps = [Vec4::ZERO; 4];
-            if wet {
+            if wet||urban>0.01 {
                 let mut distances = [f32::MAX; 4];
                 for &lamp in &g.world.lamps {
                     let d = lamp.distance_squared(cam.pos);
@@ -770,6 +786,7 @@ impl Renderer {
             vec(self.scene.p.loc(c"windowClip"),window_clip);
             glUniform4fv(self.scene.p.loc(c"lamps[0]"), 4, lamps.as_ptr().cast());
             vec(self.scene.sun, l);
+            vec(self.scene.p.loc(c"urbanLight"),vec4(urban,city_light.x,city_light.y,city_light.z));
             vec(self.scene.p.loc(c"winterWeather"),weather);
             let quarry=g.world.quarry_machine.map_or(Vec4::ZERO,|p|vec4(p.x,p.y,1.,0.));
             vec(self.scene.p.loc(c"quarryInfo"),quarry);
@@ -865,6 +882,8 @@ impl Renderer {
                 if pass == 0 {
                     self.draw_grass(camera, aspect, eye, wet, car, &lamps);
                 }
+                let (calls,tris)=self.metro.color(camera.vp,eye,pass,self.light,mirrored.vp,plane,l,car,city_light,vec4(dyns.x,film,dyns.z,dyns.w),&lamps,&g.world.traffic);
+                self.draws+=calls;self.triangles+=tris;
                 if winter{bind(14,self.winter_sky);}
                 self.sky.bind();
                 mat(self.sky.loc(c"inv_vp"), camera.vp.inverse());
@@ -872,6 +891,7 @@ impl Renderer {
                 vec(self.sky.loc(c"sun"), l);
                 vec(self.sky.loc(c"dynamics"), dyns);
                 vec(self.sky.loc(c"winterWeather"),weather);
+                vec(self.sky.loc(c"urbanSky"),vec4(urban,city_light.x,city_light.y,city_light.z));
                 glBindVertexArray(self.empty);
                 glDrawArrays(4, 0, 3);
                 if pass==1 {self.draw_glass(camera,eye,l,wet,None);}
@@ -883,6 +903,7 @@ impl Renderer {
                 cam.pos.extend(g.clock),
                 l,
                 coast_view.then_some(self.bay.color),
+                night.max(film*urban*0.62),
             );
             self.draws+=water_draws;self.triangles+=water_tris;self.water_triangles=water_tris;
             self.draw_glass(&cam,cam.pos.extend(g.clock),l,wet,glass_side.filter(|s|Some(*s)==self.glass_reflection_side));
@@ -905,7 +926,7 @@ impl Renderer {
             }
             // Main depth remains live through sea, glass and particles; only
             // after the last consumer can the GPU discard its tile store.
-            let use_ao=cold>0.01;
+            let use_ao=cold>0.01||urban>0.01;
             glDisable(DEPTH);
             let near=if g.camera==2{0.042}else if g.camera==3{0.075}else{0.102};
             if use_ao {
@@ -914,7 +935,7 @@ impl Renderer {
                 self.ao_target.begin();
                 self.winter_ao.bind();
                 bind(0,self.view.depth);
-                vec(self.winter_ao.loc(c"params"),vec4(near,aspect,(cam.fov*0.5).tan(),cold));
+                vec(self.winter_ao.loc(c"params"),vec4(near,aspect,(cam.fov*0.5).tan(),cold.max(urban)));
                 vec(self.winter_ao.loc(c"pixelSize"),vec4(1./w as f32,1./h as f32,0.,0.));
                 glBindVertexArray(self.empty);
                 glDrawArrays(4,0,3);
@@ -924,6 +945,7 @@ impl Renderer {
             glViewport(0, 0, width, height);
             let post=if use_ao {&self.winter_post}else{&self.post};
             post.bind();
+            vec(post.loc(c"rainFX"),vec4(urban,city_light.w,g.clock,night));
             bind(0, self.view.color);
             if use_ao{
                 bind(1,self.ao_target.color);bind(2,self.view.depth);
@@ -936,13 +958,13 @@ impl Renderer {
             );
             let spot = cam.vp * sun.extend(0.);
             let sun_uv = vec2(spot.x, spot.y) / spot.w.max(0.001) * 0.5 + 0.5;
-            let visible = (1.-cold*0.92)*(if crate::garage::inside(cam.pos.xz()){0.}else{1.}) * smooth((spot.w - 0.42) * 4.)
+            let visible = city_light.x*(1.-city_light.z*0.91)*(1.-cold*0.92)*(if crate::garage::inside(cam.pos.xz()){0.}else{1.}) * smooth((spot.w - 0.42) * 4.)
                 * smooth((1.08 - sun_uv.x) * 6.)
                 * smooth((sun_uv.x + 0.08) * 6.)
                 * smooth((1.07 - sun_uv.y) * 5.);
             vec(
                 post.loc(c"glow"),
-                vec4(sun_uv.x, sun_uv.y, visible, wet as i32 as f32),
+                vec4(sun_uv.x, sun_uv.y, visible, (wet||urban>0.5&&city_light.y>0.48) as i32 as f32),
             );
             vec(
                 post.loc(c"viewport"),

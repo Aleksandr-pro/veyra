@@ -48,5 +48,6 @@ void main(){
  c=mix(c,mix(vec3(.89,.95,.92),vec3(.51,.46,.555),params.x),froth*.9);
  float haze=1.-exp(-dist*.00097);
  c=mix(c,mix(vec3(.71,.79,.88),vec3(.275,.25,.39),params.x),haze);
+ if(eye.z< -330.)c*=mix(vec3(1.),vec3(.38,.47,.66),params.x);
  pixel=vec4(c,0.);
 }

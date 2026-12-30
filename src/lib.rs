@@ -16,6 +16,7 @@ mod render;
 mod visibility;
 mod indexed;
 pub mod road;
+pub mod meridian;
 pub mod terrain;
 pub mod taiga;
 pub mod winter;
@@ -52,14 +53,15 @@ struct Touch {
     kind: Action,
 }
 
-const PINS: [Vec2; 8] = [START, PLAZA, Vec2::new(-249., -154.), VILLAGE_PIN, garage::PIN, taiga::PIN, taiga::QUARRY_PIN, winter::PIN];
-fn pin_row(i:usize)->f32 {-165.+i as f32*57.}
+const PINS: [Vec2; 9] = [START, PLAZA, Vec2::new(-249., -154.), VILLAGE_PIN, garage::PIN, taiga::PIN, taiga::QUARRY_PIN, winter::PIN,meridian::PIN];
+fn pin_row(i:usize)->f32 {if i==8{0.}else{-165.+i as f32*57.}}
+fn city_button(layout:Vec2)->Vec2{vec2(layout.x-174.,139.)}
 // Same fitting transform for the visual map and touch hit testing.
 fn map_layout(layout:Vec2)->(Vec2,Vec2,f32) {
     let side=if layout.x<1200.{330.}else{380.};
     let c=vec2(side*0.5,layout.y*0.5);
-    let scale=((layout.x-side-46.)/4490.).min((layout.y-70.)/1990.);
-    let origin=vec2(side+(layout.x-side)*0.5-1820.*scale,layout.y*0.5-570.*scale);
+    let scale=((layout.x-side-46.)/5040.).min((layout.y-66.)/4770.);
+    let origin=vec2(side+(layout.x-side)*0.5-1570.*scale,layout.y*0.5+835.*scale);
     (c,origin,scale)
 }
 pub struct Game {
@@ -70,6 +72,7 @@ pub struct Game {
     steering_sensitivity: usize,
     wheel_visual: f32,
     pub world: World,
+    pub climate:meridian::sky::Climate,
     pub car: Car,
     first_map: Option<scenery::MapMesh>,
     pub input: Input,
@@ -120,7 +123,7 @@ impl Game {
         Self {
             car,
             world,
-            first_map,
+            first_map,climate:Default::default(),
             input: Input::default(),
             map_open: false,
             controls_open: false,
@@ -176,6 +179,7 @@ impl Game {
             5 => (garage::SPAWN, -std::f32::consts::FRAC_PI_2),
             6 => (taiga::PIN, std::f32::consts::FRAC_PI_2),
             7 => (taiga::QUARRY_PIN, std::f32::consts::FRAC_PI_2),
+            9 => (meridian::PIN,0.),
             8 => (winter::PIN, std::f32::consts::FRAC_PI_2),
             _ => {
                 let q = self.world.nearest(self.car.pos);
@@ -204,6 +208,10 @@ impl Game {
         self.map_open = false;
         self.controls_open = false;
         self.paused = false;
+    }
+    fn weather(&mut self){
+        if self.car.pos.y< -420.{self.climate.preset(self.climate.mode+1);self.world.city_wet=self.climate.film;}
+        else{self.world.wet=!self.world.wet;}
     }
     pub fn suspend(&mut self) {
         self.cancel_input();
@@ -259,7 +267,8 @@ impl Game {
             9 => self.stats = !self.stats,
             10 => self.muted = !self.muted,
             11 => self.reset(2),
-            13 => self.world.wet = !self.world.wet,
+            13 => self.weather(),
+            14 => self.reset(9),
             12 => {
                 if self.map_open {
                     self.pause()
@@ -352,7 +361,7 @@ impl Game {
             } else {
                 for (i, pin) in PINS.iter().enumerate() {
                     let icon = origin + *pin * scale;
-                    if (d.x.abs() < 164. && (d.y - pin_row(i)).abs() < 26.)
+                    if (i==8 && (p-city_button(self.layout)).abs().cmplt(vec2(145.,29.)).all()) || (i<8 && d.x.abs() < 164. && (d.y - pin_row(i)).abs() < 26.)
                         || p.distance(icon) < 20.
                     {
                         self.reset(i as i32 + 1);
@@ -399,7 +408,7 @@ impl Game {
                     match index.floor() as i32 {
                         0 => self.pause(),
                         1 => self.reset(2),
-                        2 => self.world.wet = !self.world.wet,
+                        2 => self.weather(),
                         3 => {
                             self.quality = (self.quality + 1) % 3;
                             self.scale = 1.;
@@ -522,6 +531,8 @@ impl Game {
         }
         self.car.set_steering_assist(self.assisted_steering);
         self.world.garage_open=garage::step_gate(self.world.garage_open,self.car.pos,DT);
+        if self.car.pos.y< -320.{self.climate.tick(DT);self.world.city_wet=self.climate.film;}
+        self.world.traffic.tick(self.car.pos,self.car.ride.height,self.clock,DT);
         self.car.step(&self.world, self.input);
         self.clock += DT;
         self.motion.step(&self.car, self.clock, self.vibration);
@@ -630,7 +641,7 @@ impl Game {
             &self.car,
             self.paused || self.muted,
             self.camera == 2,
-            self.world.wet,
+            self.world.wetness(self.car.pos)>0.3,
         );
         gpu.render(self, w as i32, h as i32);
     }

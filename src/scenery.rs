@@ -318,6 +318,8 @@ pub fn build(w: &mut World) -> MapMesh {
             .flat_map(|i| (0..7).map(move |k| point(i, k)))
             .collect();
         for i in 0..480 {
+            let ridge=at(i as i32,0);
+            if ridge.z< -400. && (ridge.x-100.).abs()<1200.{continue;}
             let chunk = &mut b.far[layer * 24 + i / 20];
             for j in 0..6 {
                 let l = i * 7 + j;
@@ -456,7 +458,7 @@ pub fn build(w: &mut World) -> MapMesh {
                     );
                 }
             };
-            let other = w.paths.iter().enumerate().any(|(j, path)| {
+            let other = (p.z< -293.&&(p.x-100.).abs()<18.)||w.paths.iter().enumerate().any(|(j, path)| {
                 j != path_id && path.iter().any(|v| v.xz().distance_squared(p.xz()) < 149.)
             });
             let open = p.xz().distance(PLAZA) < PLAZA_R + 6.;

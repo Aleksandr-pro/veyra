@@ -132,6 +132,8 @@ impl Motion {
                 51. + fast * 12.,
             )
         };
+        // Raise the sightline smoothly to make tall landmarks legible from the road.
+        let look=look+0.067*smooth((-c.pos.y-325.)/330.);
         let raw_height = c.ride.height + 0.028;
         let ground_follow = self
             .chase_height
@@ -171,7 +173,8 @@ impl Motion {
             let t = i as f32 / count as f32;
             let p = anchor + delta * t;
             let flat = p.xz();
-            let ground = world.terrain(flat);
+            let upper=crate::meridian::upper(flat,anchor.y-1.46);
+            let ground=upper.unwrap_or_else(||world.terrain(flat));
             let previous = (i - 1) as f32 / count as f32;
             if crate::garage::inside(flat)&&p.y>crate::garage::floor()+3.55-margin{return previous;}
             if p.y < ground + 0.48 + margin {
@@ -180,6 +183,7 @@ impl Motion {
             // Physical barrier capsules distinguish tall trunks/lampposts from
             // short rails (their circular scenery reserves alone cannot).
             for b in world.barriers(flat).iter().chain(crate::garage::gate_barrier(world.garage_open,flat).iter()) {
+                if b.upper!=upper.is_some(){continue;}
                 let top = match b.kind {
                     Material::Wood => 12.,
                     Material::Post => 4.2,
