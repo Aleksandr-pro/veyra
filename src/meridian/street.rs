@@ -358,44 +358,8 @@ impl Street<'_> {
     }
     fn tree(&mut self, p: Vec3, h: f32, phase: f32, grate: bool) {
         self.post(p, 0.18, Material::Wood);
-        let Some(m) = &mut self.mesh else { return };
-        if self.close {
-            m.pipe(p, p + Y * (h * 0.71), 0.19, 0.066, (36 << 24) | 0x694931, 4);
-            if grate {
-                panel(m, p + Y * 0.01, X * 0.825, Z * 0.825, IRON);
-                panel(m, p + Y * 0.016, X * 0.647, Z * 0.647, 0x503f2d);
-            }
-        } else {
-            panel(m, p + Y * (h * 0.31), X * 0.19, Y * (h * 0.31), INK);
-        }
-        let gold = phase > 5.72;
-        for i in 0..if self.close { 3 } else { 1 } {
-            let theta = phase + i as f32 * 2.47;
-            let side = lift(forward(theta), 0.);
-            let at = if i == 0 {
-                p + Y * (h * 0.73)
-            } else {
-                p + side * ((0.174 + 0.04 * phase.sin()) * h)
-                    + Y * (h * (0.626 + 0.058 * theta.cos()))
-            };
-            if i != 0 && self.close {
-                m.pipe(p + Y * h * 0.33, at, 0.084, 0.032, (36 << 24) | 0x5d4833, 4);
-            }
-            let c = tint(
-                ([32, 33, 35, 32][(phase * 0.63) as usize] << 24)
-                    | if gold { 0xb68232 } else { 0x598334 },
-                0.966 - i as f32 * 0.094,
-            );
-            let r = h * if self.close { 0.238 } else { 0.305 };
-            for axis in [side, Y.cross(side)] {
-                let u = axis * r;
-                let v = Y * (h * 0.295) + Y.cross(axis) * 0.37;
-                m.smooth(
-                    [at - u - v, at + u - v, at + u + v, at - u + v],
-                    [-axis - Y, axis - Y, axis + Y, -axis + Y],
-                    c,
-                );
-            }
+        if let Some(m)=&mut self.mesh{
+            greenery::tree(m,p,h,phase,grate,self.close);
         }
     }
     fn bench(&mut self,p:Vec3,n:Vec3,t:Vec3){
@@ -472,6 +436,18 @@ impl Street<'_> {
                 let q = p + X * (28. * a) + Z * (24. * b);
                 if let Some(m) = &mut self.mesh {
                     panel(m, q + Y * 0.016, X * 23., Z * 19., (126 << 24) | 0x53803c);
+                    // Planting clusters articulate the two inward plot corners,
+                    // set back from paths and never obstruct the driving lane.
+                    for i in 0..3{
+                        let at=q-X*a*(19.35-i as f32*1.75)-Z*b*(15.1+0.65*(i as f32*1.7).sin())+Y*0.019;
+                        greenery::shrub(m,at,0.75+(i as f32*1.45).sin()*0.16,rng.0 as f32%6.283+i as f32,self.close);
+                    }
+                    if self.close{
+                        for sign in [-1.,1.]{
+                            greenery::grass_edge(m,q+Y*0.02+Z*sign*18.62,X,43.,rng.0 ^ (a*b*291.) as u32);
+                            greenery::grass_edge(m,q+Y*0.02+X*sign*22.62,Z,35.,rng.0 ^ (sign*710.) as u32);
+                        }
+                    }
                 }
                 for i in 0..4 {
                     for j in 0..3 {

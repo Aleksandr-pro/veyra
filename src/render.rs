@@ -301,6 +301,7 @@ impl Renderer {
                 include_str!("../shaders/depth.frag"),
             );
             depth.sampler(c"foliage", 9);
+            depth.sampler(c"canopyAtlas", 15);
             let depth_solid=Program::new("#version 300 es\nlayout(location=0) in vec3 pos;uniform mat4 light;void main(){gl_Position=light*vec4(pos,1.);}","#version 300 es\nprecision highp float;void main(){}");
             let grass = Program::new(
                 include_str!("../shaders/grass.vert"),
@@ -645,6 +646,7 @@ impl Renderer {
             glDepthMask(1);
             glDisable(BLEND);
             bind(9, self.foliage);
+            self.metro.bind_canopy();
             if self.quality != quality || self.shadow_pos.distance(cam.pos) > 8. || gate_shadow_changed || city_change || (urban>0. && self.metro.shadow_sun.distance(sun)>0.018) {
                 self.metro.shadow_sun=sun;
                 self.quality = quality;
@@ -884,6 +886,7 @@ impl Renderer {
                 }
                 let (calls,tris)=self.metro.color(camera.vp,eye,pass,self.light,mirrored.vp,plane,l,car,city_light,vec4(dyns.x,film,dyns.z,dyns.w),&lamps,&g.world.traffic);
                 self.draws+=calls;self.triangles+=tris;
+                bind(15,self.winter_env); // Meridian canopy shares this unit only during city draws.
                 if winter{bind(14,self.winter_sky);}
                 self.sky.bind();
                 mat(self.sky.loc(c"inv_vp"), camera.vp.inverse());

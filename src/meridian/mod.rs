@@ -3,6 +3,7 @@
 mod architecture;
 mod bridge;
 mod coast;
+mod greenery;
 mod interchange;
 pub(crate) mod render;
 pub mod sky;
@@ -293,6 +294,26 @@ mod street_detail_tests {
         }
         eprintln!("Meridian retail vertices near/mid/far: {}/{}/{}",near.0.len(),middle.0.len(),far.0.len());
         assert!(near.0.len()<125_000&&middle.0.len()<16_000&&far.0.len()<6_000);
+    }
+
+    #[test]
+    fn park_mesh_and_canopy_atlas_have_mobile_budgets(){
+        let id=8*14+6;
+        assert_eq!(address(id).district,District::Park);
+        let near=sector(id,2);let mid=sector(id,1);let far=sector(id,0);
+        let count=|m:&Mesh,k:u8|m.0.iter().filter(|v|v.c[3]==k).count();
+        assert!(count(&near,greenery::CANOPY)>2000 && count(&mid,greenery::CANOPY)>0);
+        assert!(count(&near,greenery::MULCH)>0 && count(&near,greenery::BLADES)>0);
+        assert_eq!(count(&far,greenery::CANOPY),0);
+        assert_eq!(count(&mid,greenery::BLADES),0);
+        eprintln!("Greenery park vertices near/mid/far: {}/{}/{}",near.0.len(),mid.0.len(),far.0.len());
+        assert!(near.0.len()<100_000&&mid.0.len()<20_000&&far.0.len()<5000);
+        let mut d=jpeg_decoder::Decoder::new(&include_bytes!("../../assets/meridian/canopy_alpha.jpg")[..]);
+        let a=d.decode().unwrap(); assert_eq!(a.len(),1024*1024*3);
+        let coverage=a.chunks_exact(3).filter(|p|p[0]>120).count() as f32/(1024.*1024.);
+        assert!((0.08..0.75).contains(&coverage),"{coverage}");
+        let color=jpeg_decoder::Decoder::new(&include_bytes!("../../assets/meridian/canopy_color.jpg")[..]).decode().unwrap();
+        assert_eq!(color.len(),a.len());
     }
 
     #[test]

@@ -20,6 +20,7 @@ pub(crate) struct Metro {
     order: Vec<usize>,
     shader: Program,
     sign_atlas:u32,
+    canopy_atlas:u32,
     studs: Buffer,
     vehicles: [Buffer; 6],
     pub shadow_sun: Vec3,
@@ -60,6 +61,7 @@ impl Metro {
             (c"scans", 12),
             (c"normalMap", 13),
             (c"streetSigns",14),
+            (c"canopyAtlas",15),
         ] {
             shader.sampler(name, unit);
         }
@@ -68,6 +70,14 @@ impl Metro {
         let signs=decoder.decode().expect("Meridian original signage JPEG");
         assert_eq!(signs.len(),1024*512*3);
         glTexImage2D(TEX,0,0x8051,1024,512,0,0x1907,0x1401,signs.as_ptr().cast());
+        glGenerateMipmap(TEX);glTexParameteri(TEX,0x2801,0x2703);
+        let canopy_atlas=texture();
+        let color=jpeg_decoder::Decoder::new(&include_bytes!("../../assets/meridian/canopy_color.jpg")[..]).decode().expect("Canopy RGB");
+        let alpha=jpeg_decoder::Decoder::new(&include_bytes!("../../assets/meridian/canopy_alpha.jpg")[..]).decode().expect("Canopy alpha");
+        assert_eq!(color.len(),1024*1024*3);assert_eq!(alpha.len(),color.len());
+        let rgba:Vec<u8>=color.chunks_exact(3).zip(alpha.chunks_exact(3)).flat_map(|(c,a)|[c[0],c[1],c[2],a[0]]).collect();
+        glTexParameteri(TEX,0x2802,0x812F);glTexParameteri(TEX,0x2803,0x812F);
+        glTexImage2D(TEX,0,0x8058,1024,1024,0,0x1908,0x1401,rgba.as_ptr().cast());
         glGenerateMipmap(TEX);glTexParameteri(TEX,0x2801,0x2703);
         let mut studs = Buffer::new(false);
         let mut detail = Mesh::default();
@@ -90,7 +100,7 @@ impl Metro {
             v
         });
         Self {
-            vehicles,sign_atlas,
+            vehicles,sign_atlas,canopy_atlas,
             cells: (0..SECTORS)
                 .map(|_| Cell {
                     mesh: None,
@@ -110,6 +120,7 @@ impl Metro {
             active: false,
         }
     }
+    pub unsafe fn bind_canopy(&self){bind(15,self.canopy_atlas);}
     pub unsafe fn stream(&mut self, p: Vec2, q: usize, scale: f32) -> bool {
         let active = p.y < -128. && (p.x - 100.).abs() < 1480.;
         if !active && !self.active {
@@ -269,6 +280,7 @@ impl Metro {
         let p = &self.shader;
         p.bind();
         bind(14,self.sign_atlas);
+        self.bind_canopy();
         mat(p.loc(c"vp"), vp);
         mat(p.loc(c"light"), light);
         mat(p.loc(c"mirroredVP"), mirror);

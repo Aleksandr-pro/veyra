@@ -7,7 +7,7 @@ flat in highp int matID;
 out vec4 pixel;
 uniform vec4 eye,sun,car,clipPlane,lamps[4],dyn,weather;
 uniform mat4 light,mirroredVP;
-uniform sampler2D grain,mirror,pavement,variation,groundMap,panorama,masonry,foliage,streetSigns;
+uniform sampler2D grain,mirror,pavement,variation,groundMap,panorama,masonry,foliage,streetSigns,canopyAtlas;
 uniform sampler2DArray scans,normalMap;
 uniform sampler2DShadow shade;
 float hash(vec2 p){
@@ -131,6 +131,34 @@ void main(){
     float lit=mask.g/mask.r;
     albedo=mix(base,vec3(.31,.21,.118),mask.b/mask.r)*(.27+lit*1.48)*(.96+.27*n.y);
     N=normalize(vec3(n.x,.53+n.y,.32)+vec3(.81,.65,-1.13)*(lit-.53));
+ }else if(m==138){
+    // True alpha-tested leaf sprays; smooth radial normals light the crown
+    // as a volume, with softer transmitted light from leaf undersides.
+    vec4 leaf=texture(canopyAtlas,base.rg,-.32);
+    float cutoff=mix(.46,.22,smoothstep(22.,180.,dist));
+    if(leaf.a<cutoff)discard;
+    float tone=base.b;
+    vec3 leafTint=mix(vec3(.88,.93,.87),vec3(1.15,.83,.55),smoothstep(.68,.82,tone)*.74);
+    albedo=mix(leaf.rgb,vec3(dot(leaf.rgb,vec3(.22,.68,.10))),.12)*leafTint*mix(.84,1.19,tone);
+    N=normalize(n+vec3(.0,.11,.0));
+    float transmission=pow(max(0.,dot(-L,N)),1.4);
+    ao=.70+.25*max(0.,N.y)+.05*leaf.a;
+    emission=albedo*day*(1.-over*.73)*transmission*.16;
+    rough=mix(.75,.46,wet);metal=0.;
+ }else if(m==137){
+    vec2 coord=wall*vec2(.83,.61);
+    vec3 bark=texture(scans,vec3(coord,12.)).rgb;
+    vec3 pbr=texture(normalMap,vec3(coord,12.)).rgb;
+    albedo=bark*vec3(.94,.94,.89)*(.79+.30*texture(variation,xyz.xz*.29).r);
+    vec2 relief=(pbr.xy*2.-1.)*.34;
+    N=normalize(N+vec3(-N.z*relief.x,relief.y,N.x*relief.x));
+    rough=mix(pbr.b,.54,wet*.55);ao=.83+.17*smoothstep(6.18,7.3,xyz.y);
+ }else if(m==139){
+    vec3 mulch=texture(scans,vec3(uv*.71,12.)).rgb;
+    albedo=mulch*vec3(.67,.60,.49);rough=.94;ao=.81;
+ }else if(m==140){
+    albedo*=.75+.25*texture(variation,uv*.44).g;
+    N=normalize(N+vec3(0.,1.4,0.));rough=.9;metal=0.;
  }else if(m==132){
     float id=floor(base.b*255.+.5);
     vec2 tile=vec2(mod(id,4.),floor(id/4.));
@@ -244,7 +272,19 @@ void main(){
     }
     emission=base*on;
  }else if(m==126){
-    albedo*=.5+texture(groundMap,uv*.237).g*.98;
+    vec2 coord=uv/1.85;
+    vec3 lawn=texture(scans,vec3(coord,11.)).rgb;
+    vec3 pbr=texture(normalMap,vec3(coord,11.)).rgb;
+    float field=texture(variation,uv*.037).r;
+    float dry=texture(variation,uv*.12).b;
+    float stripes=sin((uv.x+uv.y*.18)*1.52)*.029;
+    // Varied organic colour, not a uniform synthetic bright green.
+    vec3 grassColor=mix(lawn,lawn*vec3(1.16,.84,.68),smoothstep(.36,.76,dry)*.42);
+    albedo=grassColor*vec3(.72,.73,.76)*(.71+.48*field+stripes);
+    vec2 bump=(pbr.xy*2.-1.)*.63;
+    N=normalize(N+vec3(bump.x,0.,bump.y));
+    rough=mix(pbr.b,.69,wet*.35);ao=.83+.17*field;
+    albedo*=1.-wet*.15;
  }else if(m==128){
     albedo*=.73+texture(pavement,uv*.19).b*.54;
     rough=.51;
