@@ -60,6 +60,7 @@ cp "$root/assets/terrain/ATTRIBUTION.md" "$tmp/credits/Terrain-ATTRIBUTION.md"
 cp "$root/assets/rural/ATTRIBUTION.md" "$tmp/credits/Rural-ATTRIBUTION.md"
 cp "$root/assets/workshop/ATTRIBUTION.md" "$tmp/credits/Workshop-ATTRIBUTION.md"
 cp "$root/assets/taiga/ATTRIBUTION.md" "$tmp/credits/Taiga-ATTRIBUTION.md"
+cp "$root/assets/earth/ATTRIBUTION.md" "$tmp/credits/Earth-ATTRIBUTION.md"
 cp "$root/assets/miniz-oxide-LICENSE.txt" "$tmp/credits/"
 cp "$root/assets/adler2-LICENSE.txt" "$tmp/credits/"
 manifest="$root/android/AndroidManifest.xml"
@@ -78,11 +79,20 @@ if [[ "${VEYRA_SIDE_BY_SIDE:-0}" == 1 ]]; then
         "$root/android/AndroidManifest.xml" > "$manifest"
     apk_name=veyra-preview-arm64.apk
 fi
+# Direct-download Preview can optionally use Android's supported extracted
+# native library packaging. It reduces transfer size without reducing texture
+# quality. Installed size is larger; the ELF is still verified at 16 KiB.
+zip_level=-0
+if [[ "${VEYRA_COMPRESSED_NATIVE:-0}" == 1 ]]; then
+    sed 's/android:extractNativeLibs="false"/android:extractNativeLibs="true"/' "$manifest" > "$tmp/compressed-manifest.xml"
+    manifest="$tmp/compressed-manifest.xml"
+    zip_level=-9
+fi
 "$bt/aapt2" link -I "$platform" --manifest "$manifest" \
     -A "$tmp/credits" -o "$tmp/base.apk" "$tmp/res.zip"
 mkdir -p "$tmp/lib/arm64-v8a"
 cp "$so" "$tmp/lib/arm64-v8a/libveyra.so"
-(cd "$tmp" && zip -q -0 -X base.apk lib/arm64-v8a/libveyra.so)
+(cd "$tmp" && zip -q "$zip_level" -X base.apk lib/arm64-v8a/libveyra.so)
 "$bt/zipalign" -P 16 4 "$tmp/base.apk" "$tmp/aligned.apk"
 
 # Public debug password. Never use this test key for distribution builds.

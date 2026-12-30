@@ -176,10 +176,58 @@ fn road_cell(b:&mut Builder,w:&World,origin:Vec2,d:f32){
     build(&mut b.earth_high[key],n);
     build(&mut b.earth_low[key],1);
 }
+// Height of the actual near-road triangle at a sub-grid point. Small stones
+// sit in the mesh instead of hovering over the analytically sampled surface.
+fn near_road_height(w:&World,p:Vec2)->f32{
+    let origin=(p*2.).floor()*0.5;let f=(p-origin)*2.;
+    let a=w.dirt_mesh_height(origin);
+    let b=w.dirt_mesh_height(origin+Vec2::Y*0.5);
+    let c=w.dirt_mesh_height(origin+Vec2::splat(0.5));
+    let d=w.dirt_mesh_height(origin+Vec2::X*0.5);
+    a*(1.-f.x.max(f.y))+c*f.x.min(f.y)+b*(f.y-f.x).max(0.)+d*(f.x-f.y).max(0.)
+}
+fn loose_stone(m:&mut Mesh,p:Vec3,r:f32,rng:&mut Rng){
+    let angle=rng.range(0.,TAU);let stretch=rng.range(0.62,1.38);let h=r*rng.range(0.30,0.68);
+    let palette=[0x918c81,0xb1aa98,0x7b7569,0xa2947e,0x7f8180,0xc2b69f];
+    let paint=(94<<24)|palette[(rng.next_f()*6.)as usize];
+    let mut bottom=[p;5];let mut shoulder=[p;5];
+    for j in 0..5{
+        let a=angle+j as f32*TAU/5.+rng.range(-0.25,0.25);
+        let q=forward(a)*r*rng.range(0.77,1.13);
+        let off=vec2(q.x,q.y*stretch);
+        bottom[j]=p+lift(off,-h*0.38);
+        shoulder[j]=p+lift(off*rng.range(0.50,0.80),h*rng.range(0.30,0.70));
+    }
+    let crown=p+lift(forward(angle)*r*0.17,h);
+    for j in 0..5 {let k=(j+1)%5;
+        let c=tint(paint,rng.range(0.87,1.1));
+        m.quad(bottom[j],bottom[k],shoulder[k],shoulder[j],c);
+        m.tri(shoulder[j],shoulder[k],crown,c);
+    }
+}
 fn dirt_details(b:&mut Builder,w:&World,pts:&[Vec3],route:usize){
     let mut rng=Rng((pts.len()as u32).wrapping_mul(3727)+12837);
     for i in (1..pts.len()-1).step_by(2){
         let p=pts[i];let tangent=(pts[i+1]-pts[i-1]).xz().normalize_or_zero();let normal=right(tangent);
+        // Deterministic, irregular patches of actual loose stone in the
+        // gravel lanes. Most stones are thumbnail-sized; larger material
+        // remains in the photographed height/normal maps, not collision traps.
+        let mut scatter=Rng((route as u32+1).wrapping_mul(19349663)^(i as u32+1).wrapping_mul(73856093));
+        if scatter.next_f()>0.27 {
+            let side=scatter.range(-2.08,2.08);
+            let c=p.xz()+normal*side+tangent*scatter.range(-1.3,1.3);
+            let (_,_,_,_,owner)=w.soil_location(c);
+            let relief=w.road_relief(c);
+            if owner==route&&w.gravel_at(c)>0.89&&scatter.next_f()<0.35+0.65*relief.loose {
+                for _ in 0..(2+(scatter.next_f()*4.)as usize){
+                    let q=c+vec2(scatter.range(-0.33,0.33),scatter.range(-0.29,0.29));
+                    if w.gravel_at(q)<0.89||w.road_distance(q)>3.0{continue;}
+                    let r=scatter.range(0.018,0.064);
+                    let base=lift(q,near_road_height(w,q)-0.004);
+                    loose_stone(b.here(base,true),base,r,&mut scatter);
+                }
+            }
+        }
         for sign in [-1.,1.]{
             for _ in 0..3{
                 let q=p.xz()+normal*sign*rng.range(2.35,4.12)+tangent*rng.range(-0.95,0.95);

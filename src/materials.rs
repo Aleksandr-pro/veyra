@@ -45,11 +45,11 @@ fn rgb(map: &Map) -> Vec<u8> {
     assert_eq!(bytes.len(), map.w as usize * map.h as usize * 3);
     bytes
 }
-const EARTH:[Map;12]=[
+const EARTH:[Map;16]=[
     Map{data:include_bytes!("../assets/terrain/gravel_road_color.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/terrain/gravel_road_nrm.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/terrain/gravelly_sand_color.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/terrain/gravelly_sand_nrm.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/earth/gravel_color.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/earth/gravel_nrm.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/terrain/red_dirt_mud_01_color.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/terrain/red_dirt_mud_01_nrm.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/taiga/forrest_ground_01_color.jpg"),w:768,h:768},
@@ -58,6 +58,11 @@ const EARTH:[Map;12]=[
     Map{data:include_bytes!("../assets/taiga/forrest_ground_03_nrm.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/taiga/rock_face_04_color.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/taiga/rock_face_04_nrm.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/earth/rocks_ground_02_color.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/earth/rocks_ground_02_nrm.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/earth/grass_path_3_color.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/earth/grass_path_3_nrm.jpg"),w:768,h:768},
+
 ];
 const RURAL:[Map;20]=[
     Map{data:include_bytes!("../assets/rural/weathered_planks_color.jpg"),w:640,h:640},
@@ -121,7 +126,24 @@ unsafe fn load_maps(maps:&[Map;6],panorama:bool)->[u32;6]{
     })
 }
 pub(super) unsafe fn upload()->[u32;6]{load_maps(&MAPS,true)}
-pub(super) unsafe fn upload_earth()->[u32;2]{paired_array(&EARTH)}
+const SOIL_RELIEF:[Map;3]=[
+    Map{data:include_bytes!("../assets/earth/rocks_ground_02_relief.jpg"),w:512,h:512},
+    Map{data:include_bytes!("../assets/earth/grass_path_3_relief.jpg"),w:512,h:512},
+    Map{data:include_bytes!("../assets/earth/gravel_relief.jpg"),w:512,h:512},
+];
+pub(super) unsafe fn upload_earth()->[u32;3]{
+    let [color,normal]=paired_array(&EARTH);
+    let data:Vec<u8>=SOIL_RELIEF.iter().flat_map(rgb).collect();
+    let relief=texture_array(512,512,SOIL_RELIEF.len() as i32,&data);
+    [color,normal,relief]
+}
+#[test]
+fn scanned_relief_channels_are_not_constant(){
+    for m in &SOIL_RELIEF {
+        let p=rgb(m);
+        for c in 0..2 {let lo=*p[c..].iter().step_by(3).min().unwrap();let hi=*p[c..].iter().step_by(3).max().unwrap();assert!(hi-lo>40);}
+    }
+}
 pub(super) unsafe fn upload_rural()->[u32;2]{paired_array(&RURAL)}
 #[test]
 fn rural_scan_maps_decode(){for m in &RURAL{assert_eq!(rgb(m).len(),640*640*3);}}

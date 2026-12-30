@@ -30,6 +30,7 @@ impl WorldProgram {
         p.sampler(c"biome", 8);
         p.sampler(c"foliage", 9);
         for (name,unit) in [(c"earthColor",10),(c"earthNrm",11),(c"ruralColor",12),(c"ruralNrm",13)]{p.sampler(name,unit);}
+        p.sampler(c"earthRelief",14);
         Self {
             vp: p.loc(c"vp"),
             model: p.loc(c"model"),
@@ -74,7 +75,7 @@ pub struct Renderer {
     tiles: Vec<scenery::Tile>,
     noise: u32,
     materials: [u32; 6],
-    earth_materials:[u32;2],
+    earth_materials:[u32;3],
     rural_materials:[u32;2],
     foliage: u32,
     meadow: Vec<scenery::flora::Patch>,
@@ -618,11 +619,13 @@ impl Renderer {
             for (i, &t) in self.materials.iter().enumerate() {
                 bind(3 + i as u32, t);
             }
-            for (i,&t) in self.earth_materials.iter().enumerate(){bind_array(10+i as u32,t);}
+            for (i,&t) in self.earth_materials[..2].iter().enumerate(){bind_array(10+i as u32,t);}
+            bind_array(14,self.earth_materials[2]);
             for (i,&t) in self.rural_materials.iter().enumerate(){bind_array(12+i as u32,t);}
             bind(0, self.noise);
             bind(1, self.shadow.depth);
             self.scene.p.bind();
+            glUniform1i(self.scene.p.loc(c"terrainQuality"),quality);
             mat(self.scene.light, self.light);
             mat(self.scene.p.loc(c"mirroredVP"), mirrored.vp);
             vec(self.scene.p.loc(c"clipPlane"), plane);

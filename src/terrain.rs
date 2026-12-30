@@ -80,18 +80,37 @@ fn hash(mut x:u32)->f32 {
     x=x.wrapping_mul(0x846ca68b);x^=x>>16;
     (x>>8) as f32/16777216.
 }
+// Continuous, deterministic world-space material distribution. Soil moisture
+// and aggregate concentrations are seeded independently of road segment IDs,
+// so neighboring branches agree where their shoulders meet.
+fn field(p: Vec2, seed: u32) -> f32 {
+    let q=p.floor();let f=p-q;let t=f*f*(Vec2::splat(3.)-2.*f);
+    let at=|x:i32,z:i32|hash((x as u32).wrapping_mul(0x85157af5)^(z as u32).wrapping_mul(0x9e3779b9)^seed);
+    let x=q.x as i32;let z=q.y as i32;
+    let a=at(x,z);let b=at(x+1,z);let c=at(x,z+1);let d=at(x+1,z+1);
+    let lo=a+(b-a)*t.x;let hi=c+(d-c)*t.x;
+    lo+(hi-lo)*t.y
+}
+fn material_field(p:Vec2)->(f32,f32,f32){
+    let mineral=0.71*field(p*0.065,106193)+0.29*field(p*0.31,382943);
+    let drainage=0.66*field(p*0.073,98644)+0.34*field(p*0.21,27315);
+    let granular=0.65*field(p*0.72,120215)+0.35*field(p*1.38,63521);
+    (mineral,drainage,granular)
+}
 pub fn relief(p:Vec2, lateral:f32, station:f32, route:usize, blend:f32)->Relief {
     let blend=blend.clamp(0.,1.);
     if blend<0.00001{return Relief::default();}
     let seed=route as f32*1.93;
-    let wav=0.5+0.5*(station*0.084+seed).sin()*(station*0.033-seed).cos();
-    let drainage=0.5+0.5*(p.x*0.064+p.y*0.047).sin()*(p.y*0.071-p.x*0.035).cos();
+    let (mineral,water,granular)=material_field(p);
+    let cycle=0.5+0.5*(station*0.084+seed).sin()*(station*0.033-seed).cos();
+    let wav=0.52*cycle+0.48*mineral;
+    let drainage=(0.54*(0.5+0.5*(p.x*0.064+p.y*0.047).sin()*(p.y*0.071-p.x*0.035).cos())+0.46*water).clamp(0.,1.);
     let distance=lateral.abs();
     let edge=smooth((distance-2.15)/1.2);
     let packed=1.-smooth((distance-1.03).abs()/0.50);
-    let loose=(0.18+0.46*wav+0.22*edge-0.30*packed).clamp(0.06,0.94);
+    let loose=(0.13+0.51*wav+0.22*edge-0.27*packed+0.14*(granular-0.5)).clamp(0.06,0.94);
     // Natural double-track wear, with differing lateral centre and depth.
-    let wheel_track=0.92+0.07*(station*0.13+seed).sin();
+    let wheel_track=0.92+0.07*(station*0.13+seed).sin()+0.045*(mineral-0.5);
     let rut=1.-smooth((distance-wheel_track).abs()/0.39);
     let rut_depth=(0.019+0.034*wav+0.009*drainage)*rut;
     // Crown is lower at the shoulders, keeping cross drainage visible.
@@ -114,8 +133,24 @@ pub fn relief(p:Vec2, lateral:f32, station:f32, route:usize, blend:f32)->Relief 
         let depth=(0.032+0.050*hash(key.wrapping_add(17)))*bowl;
         pothole=f32::max(pothole,depth);hole=f32::max(hole,bowl);
     }
-    let broad=(p.x*0.24+p.y*0.47).sin()*(p.x*0.19-p.y*0.36).cos()*0.014;
+    let broad=(p.x*0.24+p.y*0.47).sin()*(p.x*0.19-p.y*0.36).cos()*0.012+(granular-0.5)*0.018;
     let pool=(rut*drainage*0.76+hole*0.95).clamp(0.,1.);
     Relief{height:(crown-rut_depth+wash+broad-pothole).clamp(-0.118,0.060)*blend,
         loose,moisture:drainage,pool:pool*blend,corrugation,rut:rut*blend,pothole:hole*blend}
+}
+
+#[cfg(test)]
+#[test]
+fn material_distribution_is_continuous_bounded_and_nonuniform(){
+    let mut lo=1.0f32;let mut hi=0.0f32;let mut sum=0.0;
+    for i in 0..600{
+        let pos=Vec2::new(1040.+i as f32*0.73,-310.+i as f32*0.29);
+        let (a,b,c)=material_field(pos);
+        let (aa,bb,cc)=material_field(pos+Vec2::splat(0.001));
+        for x in [a,b,c]{assert!((0. ..=1.).contains(&x));lo=lo.min(x);hi=hi.max(x);sum+=x;}
+        assert!((a-aa).abs().max((b-bb).abs()).max((c-cc).abs())<0.005);
+        let r=relief(pos,0.94,i as f32*0.73,13,1.);
+        assert!((-0.119..=0.061).contains(&r.height)&&r.loose.is_finite());
+    }
+    assert!(hi-lo>0.75 && sum>500. && sum<1300.);
 }

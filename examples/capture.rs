@@ -14,6 +14,7 @@ extern "C" {
     fn eglMakeCurrent(d: Ptr, r: Ptr, w: Ptr, c: Ptr) -> i32;
     fn glReadPixels(x: i32, y: i32, w: i32, h: i32, format: u32, t: u32, p: *mut u8);
     fn glGetError() -> u32;
+    fn glFinish();
 }
 fn main() {
     let args = std::env::args().collect::<Vec<_>>();
@@ -476,7 +477,7 @@ fn main() {
             let (x,z,orbit,wet)=match mode {
                 "taiga-bridge"=>(902.,175.,0.18,false),
                 "taiga-bridge-shore"=>(848.,174.,-0.25,false),
-                "taiga-forest"=>(1230.,15.,0.,false),
+                "taiga-forest"|"taiga-earth-eco"|"taiga-earth-ultra"|"taiga-earth-hood"=>(1230.,15.,0.,false),
                 "taiga-pines"=>(1260.,82.,0.0,false),
                 "taiga-wet"=>(1660.,0.,0.0,true),
                 "taiga-quarry-rim"=>(1320.,187.,0.34,false),
@@ -490,6 +491,16 @@ fn main() {
             game.world.wet=wet;
             game.car=physics::Car::on_surface(&game.world,nearest.pos+road::right(nearest.dir)*1.3,road::heading(nearest.dir));
             for _ in 0..180 {game.advance(physics::DT);}
+            if mode=="taiga-earth-eco"||mode=="taiga-earth-ultra" {
+                game.frame(&mut renderer,w as u32,h as u32,0.);
+                game.pause();
+                let unit=(h as f32/720.).min(w as f32/1040.);
+                for i in 0..if mode=="taiga-earth-eco"{2}else{1}{
+                    game.touch(65+i,w as f32*0.5, h as f32*0.5+61.*unit,true);
+                    game.touch(65+i,w as f32*0.5, h as f32*0.5+61.*unit,false);
+                }
+                if game.paused{game.pause();}
+            }
             if orbit!=0. {
                 game.frame(&mut renderer,w as u32,h as u32,0.);
                 let unit=h as f32/720.;
@@ -641,6 +652,12 @@ fn main() {
             renderer.draws,
             renderer.triangles,renderer.glass_reflections
         );
+        if std::env::var_os("VEYRA_BENCH_FRAMES").is_some(){
+            let n=std::env::var("VEYRA_BENCH_FRAMES").unwrap().parse::<u32>().unwrap_or(5).clamp(1,30);
+            let start=std::time::Instant::now();
+            for _ in 0..n {game.frame(&mut renderer,w as u32,h as u32,0.);glFinish();assert_eq!(glGetError(),0);}
+            eprintln!("Steady software EGL {} frames: {:.1} ms/frame",n,start.elapsed().as_secs_f64()*1000./n as f64);
+        }
         let mut file = std::fs::File::create(format!("{mode}.ppm")).unwrap();
         write!(file, "P6\n{w} {h}\n255\n").unwrap();
         for row in pixels.chunks_exact(w as usize * 4).rev() {

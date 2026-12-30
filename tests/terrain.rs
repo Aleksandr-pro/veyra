@@ -127,3 +127,15 @@ fn quarry_fine_ground_and_material_selector_agree(){
     }
     assert!(high.len()>50000,"fine quarry cells {}",high.len());
 }
+#[test]
+fn actual_gravel_stones_are_bounded_and_on_soil(){
+    let mut w=World::new();let map=scenery::build(&mut w);
+    let mut n=0;let mut top=0f32;
+    for v in map.blocks.iter().flat_map(|m|m.0.iter()).filter(|v|v.c[3]==94){
+        let p=Vec3::from(v.p);let base=w.dirt_mesh_height(p.xz());
+        assert!(w.gravel_at(p.xz())>0.80 && (p.y-base).abs()<0.21,"loose stone outside gravel bed at {p}");
+        top=top.max(p.y-base);n+=1;
+    }
+    eprintln!("geometry: {} bounded stone triangles, max offset {:.3}m",n/3,top);
+    assert!(n>900&&n<450000&&top<0.21);
+}

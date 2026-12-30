@@ -39,6 +39,12 @@ extern "C" {
     pub fn glGenTextures(n: i32, out: *mut u32);
     pub fn glBindTexture(t: u32, tex: u32);
     pub fn glTexParameteri(t: u32, k: u32, v: i32);
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn glGetString(k: u32) -> *const u8;
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn glGetFloatv(k: u32, value: *mut f32);
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn glTexParameterf(t: u32, k: u32, v: f32);
     pub fn glTexImage2D(
         t: u32,
         level: i32,
@@ -181,7 +187,18 @@ pub unsafe fn texture_array(w:i32,h:i32,layers:i32,pixels:&[u8])->u32 {
     glGenTextures(1,&mut t);glBindTexture(TEX_ARRAY,t);
     for(k,v)in[(0x2801,0x2703),(0x2800,0x2601),(0x2802,0x2901),(0x2803,0x2901)] {glTexParameteri(TEX_ARRAY,k,v);}
     glTexImage3D(TEX_ARRAY,0,0x8051,w,h,layers,0,0x1907,0x1401,pixels.as_ptr().cast());
-    glGenerateMipmap(TEX_ARRAY);t
+    glGenerateMipmap(TEX_ARRAY);
+    // Preserve detail at low chase-camera angles. Extension is optional on
+    // GLES3 and disabled entirely when unavailable (including the web host).
+    #[cfg(not(target_arch="wasm32"))]
+    {
+        let ext=glGetString(0x1f03);
+        if !ext.is_null() && std::ffi::CStr::from_ptr(ext.cast()).to_bytes().split(|&c|c==b' ').any(|s|s==b"GL_EXT_texture_filter_anisotropic") {
+            let mut limit=1.;glGetFloatv(0x84ff,&mut limit);
+            if limit.is_finite()&&limit>=2.{glTexParameterf(TEX_ARRAY,0x84fe,limit.min(4.));}
+        }
+    }
+    t
 }
 pub unsafe fn texture() -> u32 {
     let mut t = 0;

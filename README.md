@@ -1,10 +1,20 @@
 # VEYRA · Costa Luce
 
-**Игровая альфа 0.6.1 Preview · Тайга Detail** · Android ARM64, OpenGL ES 3.0
+**Игровая альфа 0.6.2 Preview · Terrain Engine** · Android ARM64, OpenGL ES 3.0
 
-[Скачать 0.6.1 Preview](https://raw.githubusercontent.com/Aleksandr-pro/veyra/world/taiga-detail/releases/0.6.1/VEYRA-0.6.1-preview-arm64.apk) · [Предыдущая 0.6.0](https://raw.githubusercontent.com/Aleksandr-pro/veyra/world/taiga-island/releases/0.6.0/VEYRA-0.6.0-preview-arm64.apk) · [Стабильная 0.5.2](https://raw.githubusercontent.com/Aleksandr-pro/veyra/main/releases/0.5.2/VEYRA-0.5.2-preview-arm64.apk) · [Контрольные суммы](releases/0.6.1/SHA256SUMS) · [Методика проверки](docs/TAIGA-DETAIL.md)
+[Скачать 0.6.2 Preview](https://raw.githubusercontent.com/Aleksandr-pro/veyra/world/terrain-engine/releases/0.6.2/VEYRA-0.6.2-preview-arm64.apk) · [Предыдущая 0.6.1](https://raw.githubusercontent.com/Aleksandr-pro/veyra/world/taiga-detail/releases/0.6.1/VEYRA-0.6.1-preview-arm64.apk) · [Стабильная 0.5.2](https://raw.githubusercontent.com/Aleksandr-pro/veyra/main/releases/0.5.2/VEYRA-0.5.2-preview-arm64.apk) · [Контрольные суммы](releases/0.6.2/SHA256SUMS) · [Методика проверки](docs/TERRAIN-ENGINE.md)
 
-**Отдельная версия для тестирования:** выпуск в ветке `world/taiga-detail`; предыдущая 0.6.0, стабильная 0.5.2 и ветка экспериментального автопарка не изменены.
+**Отдельная версия для тестирования:** `world/terrain-engine`; 0.6.1, 0.6.0, стабильная 0.5.2 и отдельная ветка автопарка не изменены.
+
+### 0.6.2 Preview · Terrain Engine
+
+- Переработана система материалов грунта: фотосканированный щебень, земля с камнями и растительностью, реальные карты высоты, нормалей, микрозатенения и шероховатости. Согласованные переходы между лесной почвой, дорогой, обочиной и карьером.
+- Неповторяющиеся в пределах дороги распределения гравия, минералов, влажности и микрорельефа; адаптивная выборка текстур и поддержка анизотропной фильтрации. Параллакс крупинок зависит от графического профиля.
+- 1 429 небольших камней с отдельной геометрией, сцепление и контакт четырёх колёс зависят от материала, неровностей и влажности. 94 автоматические проверки. [Источники CC0](assets/earth/ATTRIBUTION.md).
+
+![Грунт и естественные обочины, игровой кадр](docs/earth-rural.jpg)
+
+[Лесная дорога](docs/earth-forest.jpg) · [Карьер](docs/earth-quarry.jpg) · [Мокрый грунт](docs/earth-wet.jpg) · [Крупный план](docs/earth-hood.jpg).
 
 ### 0.6.1 Preview · Доработка моста и материалов
 
@@ -32,7 +42,7 @@
 
 [Стеллажи и коробки](docs/workshop-storage.jpg) · [Верстак](docs/workshop-bench.jpg) · [Четыре рабочих зоны](docs/workshop-overview.jpg) · [Прозрачное остекление](docs/garage-glass-inside.jpg) · [Карта](docs/my-garage-map.jpg)
 
-Для Android 8.0 и новее, ARM64 и OpenGL ES 3.0 скачай APK и открой его в «Загрузках». **VEYRA 0.6.1 Preview** — отдельный пакет, устанавливаемый рядом со старой версией. Обычный APK обновляется при совпадении подписи. Игра нативная, без браузера.
+Для Android 8.0 и новее, ARM64 и OpenGL ES 3.0 скачай APK и открой его в «Загрузках». **VEYRA 0.6.2 Preview** — отдельный пакет, устанавливаемый рядом со старой версией. Обычный APK обновляется при совпадении подписи. Игра нативная, без браузера.
 
 ### 0.5.2 · Workshop Detail
 
