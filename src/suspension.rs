@@ -14,14 +14,18 @@ pub struct Suspension {
     pub ground: [f32; 4],
     pub velocity: Vec3,
     ready: bool,
+    mass: f32,
 }
 const GRAVITY: f32 = 9.81;
 const WHEELBASE: f32 = FRONT + REAR;
-const INERTIA: Vec3 = Vec3::new(MASS, 2350., 645.);
+const INERTIA: Vec3 = Vec3::new(MASS, 2540., 700.);
 const DROOP: f32 = 0.107;
 const BUMP: f32 = 0.075;
 const STOP: f32 = BUMP + 0.035;
 impl Suspension {
+    pub(crate) fn set_mass(&mut self, mass: f32) {
+        self.mass = mass;
+    }
     pub fn plane(h: [f32; 4]) -> Vec3 {
         let f = (h[0] + h[1]) * 0.5;
         let b = (h[2] + h[3]) * 0.5;
@@ -49,10 +53,14 @@ impl Suspension {
         if !self.ready {
             self.initialize(surface);
         }
+        let mass = if self.mass > 0. { self.mass } else { MASS };
+        let inertia = INERTIA * (mass / MASS);
+        // Estimated road-car downforce for the modified kit. No fictional
+        // CFD measurement; vertical load rises continuously with speed.
         let mut force = vec3(
-            -MASS * GRAVITY - speed * speed * 0.96,
-            acceleration.y * MASS * 0.49,
-            acceleration.x * MASS * 0.49,
+            -mass * GRAVITY - speed * speed * 0.34,
+            acceleration.y * mass * 0.46,
+            acceleration.x * mass * 0.46,
         );
         let mut rates = [0.; 4];
         for (i, &(x, y)) in AXLES.iter().enumerate() {
@@ -63,9 +71,9 @@ impl Suspension {
         }
         for (i, &(x, y)) in AXLES.iter().enumerate() {
             let front = i < 2;
-            let preload = MASS * GRAVITY * (if front { REAR } else { FRONT }) / (2. * WHEELBASE);
-            let k = if front { 37800. } else { 44800. };
-            let c = if rates[i] < 0. { 4220. } else { 3080. };
+            let preload = mass * GRAVITY * (if front { REAR } else { FRONT }) / (2. * WHEELBASE);
+            let k = if front { 44000. } else { 53000. };
+            let c = if rates[i] < 0. { 4650. } else { 3350. };
             let travel = self.travel[i];
             let compression = (travel - BUMP).max(0.);
             let spring = preload + k * travel + compression * 155000.;
@@ -80,7 +88,7 @@ impl Suspension {
         }
         let grade_rate = (Self::plane(surface).x - Self::plane(self.ground).x) / DT;
         self.ground = surface;
-        self.velocity += force / INERTIA * DT;
+        self.velocity += force / inertia * DT;
         self.velocity = self
             .velocity
             .clamp(vec3(-22., -2.8, -2.8), vec3(22., 2.8, 2.8));
@@ -108,7 +116,7 @@ impl Suspension {
                 if pen <= 0. {
                     continue;
                 }
-                let inv = vec3(1., y, x) / INERTIA;
+                let inv = vec3(1., y, x) / inertia;
                 let delta = inv * (pen / vec3(1., y, x).dot(inv));
                 self.height += delta.x;
                 self.pitch = (self.pitch + delta.y).clamp(-0.54, 0.54);

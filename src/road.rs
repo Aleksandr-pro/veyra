@@ -170,6 +170,7 @@ pub(crate) fn grid_point(i: usize) -> Vec2 {
 pub struct World {
     pub(crate) bed: Vec<f32>,
     pub wet: bool,
+    flat_test: bool,
     pub lamps: Vec<Vec3>,
     pub paths: Vec<Vec<Vec3>>,
     segments: Vec<Segment>,
@@ -213,6 +214,7 @@ impl World {
         let mut world = Self {
             bed: Vec::new(),
             wet: false,
+            flat_test: false,
             lamps: Vec::new(),
             paths,
             segments,
@@ -229,6 +231,15 @@ impl World {
             })
             .collect();
         world
+    }
+    /// Controlled straight, level tarmac for headless vehicle calibration.
+    /// The normal map is never replaced or touched by this fixture.
+    #[doc(hidden)]
+    pub fn flat_test_track(wet: bool) -> Self {
+        let mut w = Self::new();
+        w.wet = wet;
+        w.flat_test = true;
+        w
     }
     pub fn nearest(&self, p: Vec2) -> Nearest {
         let mut hit = Nearest {
@@ -266,6 +277,7 @@ impl World {
         hit
     }
     pub fn road_distance(&self, p: Vec2) -> f32 {
+        if self.flat_test { return 0.; }
         let mut d = (p.distance(PLAZA) - PLAZA_R + WIDTH).max(0.);
         let local = &self.buckets[idx(p)];
         let mut d2 = 9999.;
@@ -283,6 +295,7 @@ impl World {
     // Deterministic, tyre-scale road displacement in metres. Independent
     // of frame time. Both axles encounter the same ripples at the same place.
     pub fn micro_surface(&self, p: Vec2, d: f32) -> f32 {
+        if self.flat_test { return 0.; }
         let rough = smooth((d - WIDTH) / 1.7);
         let edge = smooth((d - WIDTH + 0.48) / 0.29) * (1. - smooth((d - WIDTH - 0.26) / 0.44));
         let broad = (p.x * 0.73 + p.y * 0.92).sin() * (p.x * 0.86 - p.y * 0.55).cos();
@@ -294,6 +307,7 @@ impl World {
         self.terrain_at(p, self.road_distance(p))
     }
     pub fn terrain_at(&self, p: Vec2, d: f32) -> f32 {
+        if self.flat_test { return 6.; }
         if d <= 6.8 {
             return road_y(p);
         }
@@ -305,6 +319,7 @@ impl World {
         road + (ground - road) * smooth((d - 6.8) / 1.3)
     }
     pub fn ground(&self, p: Vec2) -> f32 {
+        if self.flat_test { return 6.; }
         let q = ((p + Vec2::splat(HALF)) / STEP).clamp(Vec2::ZERO, Vec2::splat((GRID - 1) as f32));
         let i = (q.x as usize).min(GRID - 2);
         let j = (q.y as usize).min(GRID - 2);

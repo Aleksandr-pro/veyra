@@ -11,10 +11,11 @@ fn equilibrium_and_load_transfer() {
     for _ in 0..300 {
         ride.step([2.; 4], Vec2::ZERO, 0.);
     }
-    let static_n = 1530. * 9.81;
+    let static_n = veyra::physics::BLACK_PANTHER_MASS * 9.81;
     assert!((ride.loads.iter().sum::<f32>() - static_n).abs() < 0.1);
     assert!(ride.roll.abs() < 1e-5 && ride.pitch.abs() < 1e-5);
     let front = ride.loads[0] + ride.loads[1];
+    assert!((front/static_n-0.42).abs()<0.004);
     for _ in 0..300 {
         ride.step([2.; 4], vec2(5., -6.), 0.);
     }
@@ -62,8 +63,8 @@ fn wet_stopping_distance() {
         w.wet = wet;
         let mut car = Car::on_surface(&w, PLAZA + vec2(0., 23.), 0.);
         car.vel.y = -20.;
-        for wheel in &mut car.wheels {
-            wheel.omega = 20. / veyra::physics::RADIUS;
+        for (i,wheel) in car.wheels.iter_mut().enumerate() {
+            wheel.omega = 20. / veyra::physics::wheel_radius(i);
         }
         for _ in 0..720 {
             car.step(

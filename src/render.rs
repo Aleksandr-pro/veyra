@@ -96,7 +96,8 @@ impl Camera {
         let body = Mat4::from_translation(base)
             * Mat4::from_rotation_y(-car.yaw)
             * Mat4::from_rotation_x(pitch)
-            * Mat4::from_rotation_z(roll);
+            * Mat4::from_rotation_z(roll)
+            * Mat4::from_translation(vec3(0.,0.,-BODY_CG_SHIFT));
         let m = &g.motion;
         let seated = g.camera == 2;
         let first = seated || g.camera == 3;

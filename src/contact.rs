@@ -1,8 +1,8 @@
 // Vehicle frame: x right, y forward. Positive yaw turns the nose to the right.
 use super::*;
-const HALF: Vec2 = Vec2::new(0.69, 1.925);
+const HALF: Vec2 = Vec2::new(0.82, 1.925);
 const ROUND: f32 = 0.32;
-const NOSE: f32 = 0.12;
+const NOSE: f32 = 0.12 + BODY_CG_SHIFT;
 #[derive(Clone, Copy)]
 struct Hit {
     n: Vec2,   // outward, in world coordinates
@@ -86,18 +86,20 @@ impl Car {
         if closing <= 0. {
             return;
         }
-        let effective = |axis: Vec2| 1. / (1. / MASS + lever.dot(axis).powi(2) / IZ);
+        let mass = self.mass;
+        let iz = self.yaw_inertia();
+        let effective = |axis: Vec2| 1. / (1. / mass + lever.dot(axis).powi(2) / iz);
         // Parking taps settle; at high impact speeds less energy returns as bounce.
         let e = bounce * smooth((closing - 0.55) / 2.5) / (1. + 0.023 * (closing - 8.).max(0.));
         let j = closing * (1. + e) * effective(hit.n);
-        self.vel += hit.n * (j / MASS);
-        self.spin += lever.dot(hit.n) * j / IZ;
+        self.vel += hit.n * (j / self.mass);
+        self.spin += lever.dot(hit.n) * j / self.yaw_inertia();
         let t = hit.n.perp();
         let slip = (self.vel + lever * self.spin).dot(t);
         let drag = (-slip * effective(t)).clamp(-j * friction, j * friction);
-        self.vel += t * (drag / MASS);
-        self.spin = (self.spin + lever.dot(t) * drag / IZ).clamp(-3.9, 3.9);
-        let severity = ((j / MASS - 0.38) / 14.).clamp(0., 1.);
+        self.vel += t * (drag / self.mass);
+        self.spin = (self.spin + lever.dot(t) * drag / self.yaw_inertia()).clamp(-3.9, 3.9);
+        let severity = ((j / self.mass - 0.38) / 14.).clamp(0., 1.);
         if severity > self.impact {
             self.impact = severity;
             self.hit_kind = hit.kind;
@@ -137,8 +139,8 @@ impl Car {
     // Stop the inward component there instead of winding up the springs.
     pub(super) fn bank(&mut self, world: &World, f: Vec2) {
         let r = right(f);
-        for x in [-0.86, 0.86] {
-            for y in [-2.04, 2.24] {
+        for x in [-0.98, 0.98] {
+            for y in [-2.04 + BODY_CG_SHIFT, 2.24 + BODY_CG_SHIFT] {
                 let arm = r * x + f * y;
                 let p = self.pos + arm;
                 let h = world.ground(p);

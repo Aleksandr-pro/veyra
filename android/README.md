@@ -38,4 +38,4 @@ adb shell am start -W -n kz.veyra.drive.alpha/android.app.NativeActivity
 VEYRA_SIDE_BY_SIDE=1 ./tools/android.sh target/aarch64-linux-android/release/libveyra.so
 \`\`\`
 
-Результат: \`target/android/veyra-preview-arm64.apk\`. На телефоне появится отдельное приложение VEYRA Preview. Это тестовый APK; он не заменяет производственную схему подписи.
+Результат: \`target/android/veyra-preview-arm64.apk\`. На телефоне появится отдельное приложение VEYRA 0.2.9 Preview. Это тестовый APK; он не заменяет производственную схему подписи.

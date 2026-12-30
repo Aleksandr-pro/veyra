@@ -1,0 +1,32 @@
+VEYRA 0.2.8 model=default (SIMULATION only, not measured Lamborghini performance)
+Fixture: unlimited level asphalt, empty world, DT=1/120s; speed samples interpolated; brake stop threshold 0.15m/s; no launch preload, no edits to trajectory. NR=not reached over 180s.
+
+=== DRY asphalt ===
+ACCEL 0-50=2.090s 0-100=4.010s 0-160=7.158s 0-200=10.363s 100-200=6.353s 0-300=27.589s
+SHIFT changes=6 peak_rpm=7561 first_12=[1>2@72.2km/h,2.91s 2>3@118.2km/h,4.76s 3>4@164.5km/h,7.45s 4>5@214.0km/h,11.69s 5>6@265.5km/h,18.79s 6>7@322.1km/h,38.06s]
+TOP observed=336.91km/h last10s_mean=336.91km/h range=0.000km/h last10s_change=+0.000km/h stable=true gear=7 rpm=6455 distance=15712.4m
+LAUNCH 5-100km/h positive_slip mean_front=0.000 mean_rear=0.438 peak_front=0.000 peak_rear=1.159 max_cross_track=0.000m max_slide=0.00deg complete_airborne_steps=0
+BRAKE steer=+0.00 100-to-0.54km/h path=33.73m forward=33.73m lateral=+0.00m time=2.627s equivalent_decel=1.166g peak_decel=1.211g peak_lat=0.000g max_slide=0.00deg max_yaw_rate=0.00deg/s peak_abs_slip_front=1.000 rear=0.576 airborne_steps=0
+ABS >20km/h peak_braking_slip_front=0.712 rear=0.229 lock_fraction_front=0.00% rear=0.00% max_front_normal_load_share=0.703
+BRAKE steer=+0.60 100-to-0.54km/h path=38.27m forward=35.41m lateral=+10.38m time=2.878s equivalent_decel=1.028g peak_decel=1.136g peak_lat=0.758g max_slide=10.32deg max_yaw_rate=36.73deg/s peak_abs_slip_front=1.000 rear=0.576 airborne_steps=0
+ABS >20km/h peak_braking_slip_front=0.729 rear=0.287 lock_fraction_front=0.00% rear=0.00% max_front_normal_load_share=0.678
+TURN entry=10.0km/h steer=+1.00 mode=speed-hold steady_window_avg_speed=9.50km/h path_radius=3.24m avg_body_yaw_rate=+46.71deg/s max_steer=42.97deg peak_lat=0.306g max_slide=18.75deg max_side_speed=1.02m/s peak_abs_slip_front=0.012 rear=0.105 airborne_steps=0
+TURN entry=30.0km/h steer=+1.00 mode=speed-hold steady_window_avg_speed=28.83km/h path_radius=9.96m avg_body_yaw_rate=+46.22deg/s max_steer=34.89deg peak_lat=0.662g max_slide=6.14deg max_side_speed=0.83m/s peak_abs_slip_front=0.013 rear=0.136 airborne_steps=0
+TURN entry=70.0km/h steer=+0.65 mode=speed-hold steady_window_avg_speed=69.29km/h path_radius=41.11m avg_body_yaw_rate=+26.83deg/s max_steer=8.34deg peak_lat=0.947g max_slide=1.70deg max_side_speed=0.57m/s peak_abs_slip_front=0.003 rear=0.033 airborne_steps=0
+TURN entry=100.0km/h steer=+0.60 mode=speed-hold steady_window_avg_speed=99.07km/h path_radius=86.54m avg_body_yaw_rate=+18.22deg/s max_steer=5.07deg peak_lat=0.931g max_slide=2.79deg max_side_speed=1.34m/s peak_abs_slip_front=0.001 rear=0.026 airborne_steps=0
+TURN entry=10.0km/h steer=+1.00 mode=coast steady_window_avg_speed=5.12km/h path_radius=3.07m avg_body_yaw_rate=+26.28deg/s max_steer=44.44deg peak_lat=0.305g max_slide=17.04deg max_side_speed=0.92m/s peak_abs_slip_front=0.011 rear=0.028 airborne_steps=0
+
+=== WET asphalt ===
+ACCEL 0-50=2.516s 0-100=5.062s 0-160=8.615s 0-200=12.139s 100-200=7.077s 0-300=32.418s
+SHIFT changes=6 peak_rpm=8048 first_12=[1>2@72.0km/h,3.60s 2>3@112.3km/h,5.70s 3>4@162.0km/h,8.76s 4>5@211.5km/h,13.34s 5>6@263.1km/h,21.19s 6>7@319.8km/h,45.36s]
+TOP observed=327.81km/h last10s_mean=327.81km/h range=0.000km/h last10s_change=+0.000km/h stable=true gear=7 rpm=6326 distance=15183.0m
+LAUNCH 5-100km/h positive_slip mean_front=0.000 mean_rear=0.602 peak_front=0.000 peak_rear=1.956 max_cross_track=0.000m max_slide=0.00deg complete_airborne_steps=0
+BRAKE steer=+0.00 100-to-0.54km/h path=41.92m forward=41.92m lateral=+0.00m time=3.153s equivalent_decel=0.938g peak_decel=0.949g peak_lat=0.000g max_slide=0.00deg max_yaw_rate=0.00deg/s peak_abs_slip_front=0.966 rear=0.586 airborne_steps=0
+ABS >20km/h peak_braking_slip_front=0.547 rear=0.206 lock_fraction_front=0.00% rear=0.00% max_front_normal_load_share=0.653
+BRAKE steer=+0.60 100-to-0.54km/h path=46.98m forward=43.81m lateral=+11.98m time=3.430s equivalent_decel=0.837g peak_decel=0.935g peak_lat=0.590g max_slide=10.26deg max_yaw_rate=36.46deg/s peak_abs_slip_front=0.970 rear=0.583 airborne_steps=0
+ABS >20km/h peak_braking_slip_front=0.564 rear=0.244 lock_fraction_front=0.00% rear=0.00% max_front_normal_load_share=0.635
+TURN entry=10.0km/h steer=+1.00 mode=speed-hold steady_window_avg_speed=9.50km/h path_radius=3.24m avg_body_yaw_rate=+46.65deg/s max_steer=42.97deg peak_lat=0.264g max_slide=18.71deg max_side_speed=1.02m/s peak_abs_slip_front=0.012 rear=0.105 airborne_steps=0
+TURN entry=30.0km/h steer=+1.00 mode=speed-hold steady_window_avg_speed=28.99km/h path_radius=12.45m avg_body_yaw_rate=+37.18deg/s max_steer=34.05deg peak_lat=0.536g max_slide=4.55deg max_side_speed=0.62m/s peak_abs_slip_front=0.013 rear=0.112 airborne_steps=0
+TURN entry=70.0km/h steer=+0.65 mode=speed-hold steady_window_avg_speed=69.35km/h path_radius=50.36m avg_body_yaw_rate=+21.90deg/s max_steer=8.43deg peak_lat=0.779g max_slide=2.28deg max_side_speed=0.76m/s peak_abs_slip_front=0.002 rear=0.032 airborne_steps=0
+TURN entry=100.0km/h steer=+0.60 mode=speed-hold steady_window_avg_speed=99.14km/h path_radius=107.67m avg_body_yaw_rate=+14.62deg/s max_steer=5.18deg peak_lat=0.754g max_slide=3.31deg max_side_speed=1.59m/s peak_abs_slip_front=0.001 rear=0.027 airborne_steps=0
+TURN entry=10.0km/h steer=+1.00 mode=coast steady_window_avg_speed=5.11km/h path_radius=3.07m avg_body_yaw_rate=+26.22deg/s max_steer=44.44deg peak_lat=0.263g max_slide=16.99deg max_side_speed=0.92m/s peak_abs_slip_front=0.011 rear=0.028 airborne_steps=0

@@ -64,8 +64,13 @@ apk_name=veyra-arm64.apk
 # The normal package, application and signing options are unchanged.
 if [[ "${VEYRA_SIDE_BY_SIDE:-0}" == 1 ]]; then
     manifest="$tmp/preview-manifest.xml"
-    sed -e 's/package="kz.veyra.drive.alpha"/package="kz.veyra.drive.preview"/' \
-        -e 's/android:label="VEYRA Alpha"/android:label="VEYRA Preview"/' \
+    # Version-specific preview package avoids certificate conflicts even
+    # if a fresh test environment no longer has the previous alpha key.
+    version=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$root/android/AndroidManifest.xml")
+    suffix=$(printf '%s' "$version" | tr -cd '0-9')
+    [[ -n "$suffix" ]] || { echo "Missing preview version" >&2; exit 1; }
+    sed -e "s/package=\"kz.veyra.drive.alpha\"/package=\"kz.veyra.drive.preview.v$suffix\"/" \
+        -e "s/android:label=\"VEYRA Alpha\"/android:label=\"VEYRA $version Preview\"/" \
         "$root/android/AndroidManifest.xml" > "$manifest"
     apk_name=veyra-preview-arm64.apk
 fi

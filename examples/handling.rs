@@ -4,8 +4,8 @@ use veyra::{physics::*, road::*, scenery, suspension::Suspension};
 fn rolling(w: &World, p: Vec2, dir: Vec2, v: f32) -> Car {
     let mut c = Car::on_surface(w, p, heading(dir));
     c.vel = dir * v;
-    for wheel in &mut c.wheels {
-        wheel.omega = v / RADIUS;
+    for (i,wheel) in c.wheels.iter_mut().enumerate() {
+        wheel.omega = v / wheel_radius(i);
     }
     c
 }

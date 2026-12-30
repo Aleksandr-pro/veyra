@@ -27,7 +27,7 @@ fn power_brakes_and_reverse() {
             ..Default::default()
         },
     );
-    assert!((17.0..26.0).contains(&car.speed()));
+    assert!((23.0..35.0).contains(&car.speed()), "AWD launch {:.2} m/s", car.speed());
     let speed = car.speed();
     let brake = Input {
         brake: 1.,

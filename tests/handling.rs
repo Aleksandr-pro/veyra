@@ -3,8 +3,8 @@ use veyra::{physics::*, road::*, scenery, suspension::Suspension};
 fn rolling(world: &World, p: Vec2, dir: Vec2, speed: f32) -> Car {
     let mut c = Car::on_surface(world, p, heading(dir));
     c.vel = dir * speed;
-    for wheel in &mut c.wheels {
-        wheel.omega = speed / RADIUS;
+    for (i,wheel) in c.wheels.iter_mut().enumerate() {
+        wheel.omega = speed / wheel_radius(i);
     }
     c
 }
@@ -98,7 +98,7 @@ fn parking_lock_and_reverse_follow_the_same_arc() {
             assert!(c.wheel_steer(inner).abs() > c.wheel_steer(1 - inner).abs());
             assert!(c.spin * speed * sign > 0.);
             let radius = c.speed() / c.spin.abs();
-            assert!((3.0..3.38).contains(&radius));
+            assert!((4.1..4.9).contains(&radius), "parking CoM turn radius {radius:.2} m");
             radii.push(radius);
             for _ in 0..60 {
                 c.step(&w, Input::default());
@@ -164,7 +164,7 @@ fn full_lock_is_available_inside_touch_button() {
             g.advance(DT);
         }
         assert_eq!(g.input.steer, expected);
-        assert!((g.car.steer - expected * 0.78).abs() < 0.002);
+        assert!((g.car.steer - expected * STEERING_LOCK).abs() < 0.002);
         g.touch(8, x, 604., false);
     }
 }

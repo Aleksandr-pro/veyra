@@ -5,18 +5,55 @@ use glam::{vec2, Vec2};
 #[path = "contact.rs"]
 mod contact;
 pub const DT: f32 = 1. / 120.;
-pub(crate) const MASS: f32 = 1530.;
-const IZ: f32 = 2420.;
-pub(crate) const FRONT: f32 = 1.48;
-pub(crate) const REAR: f32 = 1.24;
-pub const RADIUS: f32 = 0.353;
+// Estimated running masses, not the author's measured concept. The 2.72 m
+// imported mesh wheelbase is retained; the CG is moved 0.10 m rearward to
+// reproduce the LP610-4's 42:58 static axle load.
+pub const BLACK_PANTHER_MASS: f32 = 1660.;
+pub(crate) const MASS: f32 = BLACK_PANTHER_MASS;
+const STOCK_MASS: f32 = 1628.; // 1553 kg instrumented curb reference + ~75 kg driver
+const IZ: f32 = 2710.;
+pub(crate) const FRONT: f32 = 1.58;
+pub(crate) const REAR: f32 = 1.14;
+pub(crate) const BODY_CG_SHIFT: f32 = 0.10;
+pub const RADIUS: f32 = 0.353; // visual imported tire radius
 pub const AXLES: [(f32, f32); 4] = [
     (-0.833, FRONT),
     (0.833, FRONT),
     (-0.844, -REAR),
     (0.844, -REAR),
 ];
-const RATIOS: [f32; 7] = [3.11, 2.16, 1.58, 1.23, 1.0, 0.83, 0.68];
+// Effective rolling radii approximate the stock 245/30R20 and 305/30R20 tyres.
+// The model's mesh radius remains independent so its wheels touch the ground.
+pub fn wheel_radius(i: usize) -> f32 {
+    if i < 2 {
+        0.3275
+    } else {
+        0.3455
+    }
+}
+// Combined ratios of the two LDF output shafts; effective published secondary
+// gearing consistent with the 3.94 EPA axle ratio. Not a measured SDC gearbox.
+const RATIOS: [f32; 7] = [15.3057, 10.2046, 7.7224, 6.0636, 4.7922, 3.8612, 3.3096];
+const TUNED_SEVENTH: f32 = 2.95; // assumed longer top gear in twin-turbo build
+const REV_RATIO: f32 = 11.9;
+const EFFICIENCY: f32 = 0.84;
+const REDLINE: f32 = 8500.;
+pub const STEERING_LOCK: f32 = 0.59;
+const RPMS: [f32; 10] = [
+    1000., 1500., 2500., 3500., 4500., 5500., 6500., 7500., 8250., 8500.,
+];
+const NA_TORQUE: [f32; 10] = [300., 390., 445., 490., 520., 545., 560., 545., 520., 480.];
+const BOOSTED_TORQUE: [f32; 10] = [300., 390., 500., 650., 870., 980., 1000., 925., 852.2, 800.];
+fn torque_curve(rpm: f32, table: &[f32; 10]) -> f32 {
+    let j = RPMS.partition_point(|&x| x < rpm).clamp(1, RPMS.len() - 1);
+    let f = ((rpm - RPMS[j - 1]) / (RPMS[j] - RPMS[j - 1])).clamp(0., 1.);
+    table[j - 1] + (table[j] - table[j - 1]) * f
+}
+/// Estimated full-boost crankshaft output; reference mode uses LP610-4 data.
+pub fn engine_torque_nm(rpm: f32, boost: f32) -> f32 {
+    let na = torque_curve(rpm, &NA_TORQUE);
+    na + (torque_curve(rpm, &BOOSTED_TORQUE) - na) * boost.clamp(0., 1.)
+}
 #[derive(Default, Clone, Copy, Debug)]
 pub struct Input {
     pub steer: f32,
@@ -54,6 +91,12 @@ pub struct Car {
     pub roughness: f32,
     pub shift_pulse: f32,
     pub brake: f32,
+    /// Normalized extra boost (not a claim of measured pressure).
+    pub boost: f32,
+    /// Requested centre-clutch front torque share, 0..0.5.
+    pub front_share: f32,
+    pub(crate) mass: f32,
+    stock_reference: bool,
     pub distance: f32,
     pub impact: f32,
     pub hit_kind: Material,
@@ -85,6 +128,10 @@ impl Car {
             roughness: 0.,
             shift_pulse: 0.,
             brake: 0.,
+            boost: 0.,
+            front_share: 0.30,
+            mass: MASS,
+            stock_reference: false,
             distance: 0.,
             impact: 0.,
             hit_kind: Material::Post,
@@ -101,6 +148,17 @@ impl Car {
             world.terrain_at(p, d) + world.micro_surface(p, d)
         }));
         c
+    }
+    /// Bench-only naturally aspirated reference for comparison on the same track.
+    #[doc(hidden)]
+    pub fn set_stock_reference(&mut self, stock: bool) {
+        self.stock_reference = stock;
+        self.mass = if stock { STOCK_MASS } else { MASS };
+        self.ride.set_mass(self.mass);
+        self.boost = 0.;
+    }
+    pub(super) fn yaw_inertia(&self) -> f32 {
+        IZ * self.mass / MASS
     }
     pub fn wheel_steer(&self, i: usize) -> f32 {
         if i >= 2 {
@@ -139,15 +197,21 @@ impl Car {
         self.throttle = approach(
             self.throttle,
             gas.clamp(0., 1.),
-            if gas > 0. { 5.5 } else { 12. },
+            if gas > 0. { 5.8 } else { 12. },
         );
         self.brake = brake.clamp(0., 1.);
-        let grip = if cmd.drift { 0.947 } else { 1.0 };
+        let grip = if cmd.drift { 0.94 } else { 1.0 };
         let sideslip = v.atan2(u.abs().max(3.));
-        let assist = if cmd.drift { 0.65 } else { 0.79 };
+        let assist = if cmd.drift { 0.35 } else { 0.68 };
         // Increased steering travel at parking speeds, with a progressive
         // reduction as speed rises. Preserve fine control around centre.
-        let max_lock = 0.09 + 0.69 / (1. + (speed / 11.8).powi(2));
+        let max_lock = 0.028
+            + 0.562 / (1. + (speed / 10.6).powi(2))
+            + if cmd.drift {
+                0.17 * smooth(speed / 6.) * (1. - smooth((speed - 18.) / 30.))
+            } else {
+                0.
+            };
         let counter = if u > 1. {
             smooth((u - 3.) / 6.) * (sideslip * assist - self.spin * 0.052)
         } else {
@@ -155,7 +219,7 @@ impl Car {
         };
         let stick = cmd.steer.clamp(-1., 1.);
         let steering = stick * (0.76 + 0.24 * stick.abs());
-        let desired = (steering * max_lock + counter).clamp(-0.78, 0.78);
+        let desired = (steering * max_lock + counter).clamp(-STEERING_LOCK, STEERING_LOCK);
         let centering = (self.steer - desired) * self.steer > 0.;
         let rate = ((2.9 - speed * 0.054).max(0.85) + 0.74 * (1. - smooth(speed / 15.)))
             * if centering { 1.15 } else { 1. };
@@ -164,17 +228,43 @@ impl Car {
             desired,
             rate.min(3.68).min((desired - self.steer).abs() * 20.),
         );
-        let avg = (self.wheels[2].omega + self.wheels[3].omega) * 0.5;
-        let get_rpm = |g: usize| avg.abs() * RATIOS[g] * 3.66 * 9.5493;
+        // The centre clutch joins two different tire radii. Use average
+        // peripheral speed, referred to the rear final drive; wheelspin cannot
+        // make the automatic shift while the car is nearly stationary.
+        let wheel_mps: [f32; 4] = core::array::from_fn(|i| self.wheels[i].omega * wheel_radius(i));
+        let front_mps = (wheel_mps[0] + wheel_mps[1]) * 0.5;
+        let rear_mps = (wheel_mps[2] + wheel_mps[3]) * 0.5;
+        let shaft_speed = ((front_mps * self.front_share + rear_mps * (1. - self.front_share))
+            .abs())
+        .min(u.abs() * 1.14 + 1.5);
+        let stock = self.stock_reference;
+        let gear_ratio = |g: usize| {
+            if g == 6 && !stock {
+                TUNED_SEVENTH
+            } else {
+                RATIOS[g]
+            }
+        };
+        let get_rpm = |g: usize| shaft_speed / wheel_radius(2) * gear_ratio(g) * 9.5493;
         let previous_gear = self.gear;
         self.shift = (self.shift - DT).max(0.);
         if self.shift <= 0. && !self.reverse {
-            if self.gear < 6 && get_rpm(self.gear) > 7550. && u * RATIOS[self.gear] > 62. {
+            let up = if self.throttle > 0.72 {
+                8250.
+            } else {
+                5100. + self.throttle * 3000.
+            };
+            let down = if self.throttle > 0.72 {
+                4600.
+            } else {
+                2050. + self.throttle * 1900.
+            };
+            if self.gear < 6 && get_rpm(self.gear) > up && u.abs() > 6. {
                 self.gear += 1;
-                self.shift = 0.12;
-            } else if self.gear > 0 && get_rpm(self.gear) < 3450. {
+                self.shift = 0.09;
+            } else if self.gear > 0 && get_rpm(self.gear) < down && get_rpm(self.gear - 1) < 7900. {
                 self.gear -= 1;
-                self.shift = 0.12;
+                self.shift = 0.09;
             }
         }
         self.shift_pulse = if previous_gear != self.gear {
@@ -182,48 +272,82 @@ impl Car {
         } else {
             (self.shift_pulse - DT * 7.).max(0.)
         };
-        self.rpm = approach(
-            self.rpm,
-            get_rpm(self.gear)
-                .max(930. + self.throttle * 2100.)
-                .min(8320.),
-            28000.,
-        );
-        let nm = 650. - (self.rpm - 4900.).powi(2) * 0.000014;
-        let excess = (avg * RADIUS - u).abs();
-        let tcs = if cmd.drift {
-            (1.2 - (excess - 3.).max(0.) * 0.064).max(0.24)
+        let ratio = if self.reverse {
+            REV_RATIO
         } else {
-            (1.1 - (excess - 1.).max(0.) * 0.093).max(0.16)
+            gear_ratio(self.gear)
         };
-        let limit = if self.shift > 0.07 || self.rpm >= 8200. || (self.reverse && u < -13.) {
+        // Launch clutch allows the engine to reach torque before wheel speed
+        // catches up; the clutch progressively locks as the car accelerates.
+        let launch_rpm = 930. + self.throttle * if self.reverse { 1800. } else { 3100. };
+        let coupled = if self.reverse {
+            shaft_speed / wheel_radius(2) * ratio * 9.5493
+        } else {
+            get_rpm(self.gear)
+        };
+        self.rpm = approach(self.rpm, coupled.max(launch_rpm).min(REDLINE), 27500.);
+        let filling = if self.stock_reference || self.reverse {
             0.
         } else {
-            tcs
+            self.throttle * smooth((self.rpm - 1800.) / 2600.)
         };
-        let torque = nm
-            * RATIOS[self.gear]
-            * 3.66
-            * 0.91
-            * self.throttle
-            * limit
-            * if self.reverse { -0.52 } else { 1. };
-        let torque = if cmd.drift {
-            torque
+        let tau = if filling > self.boost { 0.43 } else { 0.22 };
+        self.boost += (filling - self.boost) * (1. - (-DT / tau).exp());
+        let nm = engine_torque_nm(self.rpm, self.boost);
+        let torque_cut = if self.shift > 0.048 {
+            0.13
         } else {
-            // Ramp the available launch torque in Sport rather than spinning
-            // both rear wheels as soon as the driver touches the pedal.
-            let cap = 2580. + 4800. * smooth(speed / 9.);
-            torque.clamp(-cap, cap)
+            1. - 0.87 * smooth(self.shift / 0.048)
         };
-        // Effective shaft torque after traction control, limiter and shift
-        // cut. A lightly loaded engine sounds different at the same rpm.
-        let shaft = (torque.abs() / (RATIOS[self.gear] * 3.66 * 0.91 * 650.)).min(1.);
-        self.engine_load +=
-            (shaft - self.engine_load) * if shaft > self.engine_load { 0.19 } else { 0.32 };
-        // Allow the rear wheels to trace different arcs at parking lock.
+        let limiter = 1. - smooth((self.rpm - 8380.) / 115.);
+        let rev_limit = if self.reverse {
+            1. - smooth((-u - 10.5) / 2.7)
+        } else {
+            1.
+        };
+        let clutch = if self.gear == 0 && !self.reverse {
+            0.70 + 0.30 * smooth(speed / 5.)
+        } else {
+            1.
+        };
+        let mut torque =
+            nm * ratio * EFFICIENCY * self.throttle * torque_cut * limiter * rev_limit * clutch;
+        if self.reverse {
+            torque *= -0.56;
+        }
+        // Overrun engine braking is carried by the driven wheels; negligible
+        // at crawling speed to keep parking smooth and reverse intuitive.
+        if !self.reverse && u > 6. && self.throttle < 0.08 {
+            torque -= (45. + self.rpm * 0.010)
+                * ratio
+                * EFFICIENCY
+                * smooth((u - 6.) / 6.)
+                * (1. - self.throttle / 0.08);
+        }
+        // Electrohydraulic AWD: normally 30:70, moves toward the axle
+        // with grip. In DRIFT, retain rear bias and allow larger slip.
+        let front_slip = (front_mps - u).abs();
+        let rear_slip = (rear_mps - u).abs();
+        let nominal = if cmd.drift { 0.12 } else { 0.30 };
+        let total_load = self.ride.loads.iter().sum::<f32>();
+        let load_bias = if total_load > 100. {
+            ((self.ride.loads[0] + self.ride.loads[1]) / total_load - 0.42) * 0.22
+        } else {
+            0.
+        };
+        let share_target = (nominal + load_bias + (rear_slip - front_slip) * 0.035).clamp(
+            if cmd.drift { 0.08 } else { 0.15 },
+            if cmd.drift { 0.34 } else { 0.50 },
+        );
+        self.front_share += (share_target - self.front_share) * (1. - (-DT * 9.).exp());
+        if cmd.hand {
+            torque *= 0.12; // disengage torque during the game handbrake maneuver
+        }
+        // Front axle is near-open. A rear mechanical LSD transfers limited
+        // torque between wheels. The coupling dissipates differential speed.
         let coupling = 7. + 22. * smooth(speed / 10.);
-        let diff = ((self.wheels[2].omega - self.wheels[3].omega) * coupling).clamp(-620., 620.);
+        let front_diff = ((self.wheels[0].omega - self.wheels[1].omega) * 5.).clamp(-200., 200.);
+        let diff = ((self.wheels[2].omega - self.wheels[3].omega) * coupling).clamp(-680., 680.);
         let patches = AXLES.map(|(x, y)| {
             let p = self.pos + r * x + f * y;
             let d = world.road_distance(p);
@@ -245,7 +369,11 @@ impl Car {
         }
         self.roughness += (dirt - self.roughness) * 0.13;
         self.road_noise += (level.min(1.) * smooth(speed / 8.) - self.road_noise) * 0.23;
-        let mut forces = vec2(-v.abs() * v * 0.8, -u.abs() * u * 0.405);
+        // EPA stock road-load C=0.3653 N/(m/s)^2; the front/rear aero
+        // package is an estimate for the widebody, not a measured CFD value.
+        let drag_coeff = if self.stock_reference { 0.3653 } else { 0.455 };
+        let mut forces = vec2(-v.abs() * v * 0.80, -u.abs() * u * drag_coeff - 3.203 * u);
+        let mut delivered = 0f32;
         let mut moment = 0.;
         let mut skid: f32 = 0.;
         let angles = [self.wheel_steer(0), self.wheel_steer(1), 0., 0.];
@@ -259,7 +387,7 @@ impl Car {
             } else {
                 1.
             };
-            let mu = (1.19 - 0.54 * dirt)
+            let mu = ((if self.stock_reference { 1.16 } else { 1.22 }) - 0.59 * dirt)
                 * (1. - 0.07 * (load / 3750. - 1.))
                 * if front {
                     1.
@@ -276,45 +404,107 @@ impl Car {
             let longitudinal = lon * c + lat * s;
             let lateral = lat * c - lon * s;
             let slip_angle = lateral.atan2(longitudinal.abs().max(2.55));
-            let wheel_slip = (w.omega * RADIUS - longitudinal) / longitudinal.abs().max(3.2);
-            let drive = if front {
-                0.
-            } else {
-                torque * 0.5 + if i == 2 { -diff } else { diff }
-            };
+            let radius = wheel_radius(i);
+            let inertia = if front { 1.58 } else { 2.55 };
+            let denom = longitudinal.abs().max(3.2);
             let hand = cmd.hand && !front;
             let braking = self.brake * if front { 2690. } else { 1530. };
-            let drag = load * (0.014 + 0.114 * dirt) * longitudinal.clamp(-1., 1.);
-            // A time-step dependent stiffness bound avoids stationary wheel chatter.
-            let inertia = if front { 1.58 } else { 2.55 };
-            let stiffness = (cap * 11.0 / longitudinal.abs().max(3.2))
-                .min(inertia / (RADIUS * RADIUS * DT) * 0.9);
-            let mut fx = stiffness * (w.omega * RADIUS - longitudinal);
-            if hand {
-                fx = -longitudinal.clamp(-1., 1.) * cap;
-            }
-            let fy = -cap * (1.46 * (9.8 * slip_angle).atan()).sin();
-            // Force ellipse. Saturation trades steering authority for drive force.
-            let limit = (cap / vec2(fx, fy).length().max(1.)).min(1.);
-            fx *= limit;
-            let fy = fy * limit;
-            let free = w.omega + DT * (drive - fx * RADIUS) / inertia;
-            // Limit brake torque before the wheel would lock. Estimate target
-            // wheel speed from the available friction and discrete tire stiffness.
-            let usable_brake = if braking > 0. && longitudinal.abs() > 2. && !hand && cap > 1. {
-                let slip_speed = (0.97 * cap / stiffness).max(0.12 * longitudinal.abs());
-                let target = (longitudinal.abs() - slip_speed).max(0.) / RADIUS;
-                let max_torque = (free * longitudinal.signum() - target) * inertia / DT;
-                braking.min(max_torque.max(0.))
+            let drag = load * (0.013 + 0.114 * dirt) * longitudinal.clamp(-1., 1.);
+            let axle_share = if front {
+                self.front_share
+            } else {
+                1. - self.front_share
+            };
+            let diff_torque = if front {
+                if i == 0 {
+                    -front_diff
+                } else {
+                    front_diff
+                }
+            } else if i == 2 {
+                -diff
+            } else {
+                diff
+            };
+            let requested = torque * axle_share * 0.5 + diff_torque;
+            // Combined-slip force ellipse. Longitudinal force has a real
+            // peak and then falls during excessive slip, rather than an
+            // infinite plateau. The wet/dirt/load factors remain per tire.
+            let lat_raw = -cap * (1.46 * (9.8 * slip_angle).atan()).sin();
+            let force_at = |slip: f32| {
+                let fx = cap * (1.64 * (12.5 * slip).atan()).sin();
+                let limit = (cap / vec2(fx, lat_raw).length().max(1.)).min(1.);
+                (fx * limit, lat_raw * limit)
+            };
+            // Predict wheel speed at a target slip before applying torque;
+            // torque is limited by the actual road force, not a fake speed cap.
+            let direction = if torque.abs() > 1. {
+                torque.signum()
+            } else {
+                longitudinal.signum()
+            };
+            let allowed = if cmd.drift && !front { 0.50 } else { 0.105 };
+            let desired_omega = (longitudinal + direction * denom * allowed) / radius;
+            let road_at_target = force_at(direction * allowed).0;
+            let drive_limit = ((desired_omega - w.omega) * direction * inertia / DT
+                + road_at_target.abs() * radius)
+                .max(0.);
+            let drive = if self.throttle > 0.08 && requested * direction > 0. {
+                direction * requested.abs().min(drive_limit)
+            } else {
+                requested
+            };
+            delivered += (drive - diff_torque).abs();
+            // ABS predicts slip after the available friction has reacted.
+            // Its 11% target is independent of the numerical tire stiffness.
+            let free_drive = w.omega + DT * drive / inertia;
+            let usable_brake = if braking > 0. && longitudinal.abs() > 1.7 && !hand && cap > 1. {
+                let sign = longitudinal.signum();
+                let goal = (longitudinal.abs() - 0.11 * denom).max(0.) / radius;
+                let road = force_at(-sign * 0.11).0.abs() * radius;
+                braking.min(((free_drive * sign - goal) * inertia / DT + road).max(0.))
             } else {
                 braking
+            };
+            let free = approach(free_drive, 0., usable_brake / inertia);
+            // Semi-implicit scalar tire solve: force acts back on wheel
+            // angular velocity *during* this 120 Hz step. Bisection solves
+            // the friction law within a physical bound, avoiding the old
+            // stiff explicit tire's large numerical launch/braking slip.
+            let reaction = radius * radius * DT / inertia;
+            let free_slip = free * radius - longitudinal;
+            let (fx, fy) = if hand {
+                let lat = lat_raw;
+                let lon = -longitudinal.clamp(-1., 1.) * cap;
+                let k = (cap / vec2(lon, lat).length().max(1.)).min(1.);
+                (lon * k, lat * k)
+            } else {
+                let sign = free_slip.signum();
+                let mut lo = 0.;
+                let mut hi = cap.min(free_slip.abs() / reaction);
+                // 8 iterations are enough to bound error to <0.4% of grip.
+                for _ in 0..8 {
+                    let mid = (lo + hi) * 0.5;
+                    let residual = (free_slip.abs() - mid * reaction).max(0.) / denom;
+                    let target = force_at(sign * residual).0.abs();
+                    if mid > target {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                let fx = sign * (lo + hi) * 0.5;
+                let res = (free_slip.abs() - fx.abs() * reaction).max(0.) / denom;
+                let fy = force_at(sign * res).1;
+                (fx, fy)
             };
             w.omega = if hand {
                 0.
             } else {
-                approach(free, 0., usable_brake / inertia).clamp(-120., 310.)
+                (free - DT * fx * radius / inertia).clamp(-130., 335.)
             };
-            w.angle = wrap(w.angle + w.omega * DT);
+            let wheel_slip = (w.omega * radius - longitudinal) / denom;
+            w.angle = wrap(w.angle + w.omega * radius / RADIUS * DT);
             w.slip = wheel_slip;
             w.load = load;
             w.rubber = ((slip_angle.abs() - 0.092) * 3.1
@@ -328,19 +518,26 @@ impl Car {
             forces += vec2(side, along);
             moment += side * y - along * x;
         }
+        let shaft = if self.throttle > 0.02 {
+            (delivered / (ratio * EFFICIENCY * nm.max(1.))).min(1.)
+        } else {
+            0.
+        };
+        self.engine_load +=
+            (shaft - self.engine_load) * if shaft > self.engine_load { 0.19 } else { 0.32 };
         let plane = Suspension::plane(ground);
         let resultant = self.ride.loads.iter().sum::<f32>();
         forces -= resultant * vec2(plane.z, plane.y).clamp_length_max(0.42);
         if speed < 0.65 && gas < 0.02 && resultant > 100. {
-            forces -= self.vel_to_local() * MASS * 11.;
+            forces -= self.vel_to_local() * self.mass * 11.;
         }
         self.accel = self
             .accel
-            .lerp((forces / MASS).clamp_length_max(17.), 0.102);
+            .lerp((forces / self.mass).clamp_length_max(17.), 0.102);
         let esc = if cmd.hand {
             0.52
         } else if cmd.drift {
-            0.97 + smooth((sideslip.abs() - 0.26) / 0.35) * 2.0
+            0.58 + smooth((sideslip.abs() - 0.28) / 0.35) * 2.0
         } else {
             1.9
         };
@@ -350,8 +547,8 @@ impl Car {
             } else {
                 0.
             };
-        self.spin = (self.spin + (moment / IZ - damper) * DT).clamp(-3.9, 3.9);
-        self.vel += (r * forces.x + f * forces.y) * (DT / MASS);
+        self.spin = (self.spin + (moment / self.yaw_inertia() - damper) * DT).clamp(-3.9, 3.9);
+        self.vel += (r * forces.x + f * forces.y) * (DT / self.mass);
         if speed < 0.15 && gas < 0.02 && resultant > 100. {
             self.vel = Vec2::ZERO;
             self.spin *= 0.7;
@@ -365,7 +562,7 @@ impl Car {
         if !cmd.hand && speed < 7. && self.impact < 0.05 {
             let k = self.steer.tan() / (FRONT + REAR);
             let side = k * REAR;
-            let weight = IZ / MASS;
+            let weight = self.yaw_inertia() / self.mass;
             let rolling = (self.vel.dot(f + r * side) + self.spin * weight * k)
                 / (1. + side * side + weight * k * k);
             let grip = self.ride.loads.iter().copied().fold(f32::MAX, f32::min);
