@@ -1,6 +1,6 @@
 [package]
 name = "veyra"
-version = "0.2.6"
+version = "0.2.7"
 edition = "2021"
 rust-version = "1.85"
 publish = false
@@ -11,6 +11,7 @@ crate-type = ["cdylib","rlib"]
 [dependencies]
 glam = "=0.30.5"
 jpeg-decoder = { version = "0.3.1", default-features = false }
+miniz_oxide = { version = "0.8.9", default-features = false, features = ["with-alloc"] }
 
 [profile.release]
 opt-level = 3

@@ -1,0 +1,76 @@
+{
+  "source": "huracan-sdc.glb",
+  "sourceSha256": "948a7f101398ffa0e2b44d9690f66455bdbbe6aa19a8b3a93b987e20d879cbf6",
+  "format": "VYMX, xyz millimeters, signed normals normalized; colors/material enum",
+  "groups": {
+    "body": {
+      "triangles": 51487,
+      "vertices": 81005,
+      "bytes": 1670921,
+      "sha256": "0d2667d4b3cb60607af3560ec386809b8afc0982c6c8f1f7d6b06e2122bd554d",
+      "bounds": [
+        [
+          -1.1451277371673583,
+          0.0735619088898351,
+          -2.5861488499429566
+        ],
+        [
+          1.14512603175354,
+          1.1504281563875258,
+          2.0492299156778597
+        ]
+      ],
+      "indexSize": 4,
+      "compressedBytes": 716601,
+      "compressedSha256": "6e094ce29f6b8444db6b4e62e4dd154809013041e3f2308778e8e76f4453e3c1"
+    },
+    "wheel": {
+      "triangles": 8598,
+      "vertices": 7571,
+      "bytes": 150023,
+      "sha256": "303464d1ed58bbe504e433807026ad52165d1b78e48bfc36e024ec7589df3cc3",
+      "bounds": [
+        [
+          -0.15746751744873044,
+          -0.3530000860416961,
+          -0.35316717004695763
+        ],
+        [
+          0.16078704492919924,
+          0.3529999702679591,
+          0.35316772408116576
+        ]
+      ],
+      "indexSize": 2,
+      "compressedBytes": 88441,
+      "compressedSha256": "f08270349b3ed8f5878d80f7ed86114c731191f006c289affc4b2f66cd33619c"
+    },
+    "caliper": {
+      "triangles": 1000,
+      "vertices": 1757,
+      "bytes": 28853,
+      "sha256": "d97c8329e452168140525bb765ef88f0628373455a574bb6c669f29752dc8e2f",
+      "bounds": [
+        [
+          -0.05190160710937498,
+          -0.18483694284458288,
+          0.11565265425971995
+        ],
+        [
+          0.009103481696777365,
+          0.19992387023861566,
+          0.24270975679311926
+        ]
+      ],
+      "indexSize": 2,
+      "compressedBytes": 11033,
+      "compressedSha256": "4e9bae1472d8d3bb4aa1b8b14726b58787df87a0fcc6d95f8c3422ae3e387092"
+    }
+  },
+  "author": "SDC PERFORMANCE",
+  "license": "CC BY 4.0",
+  "url": "https://sketchfab.com/3d-models/huracan-black-panthertm-f61f211f21c442e68fb4a1fc0cc0d6ea",
+  "modifications": "Geometry simplified, rescaled and axis-converted; wheel and caliper separated, original textures remapped to engine materials.",
+  "archiveUrl": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-103/f61f211f21c442e68fb4a1fc0cc0d6ea.glb",
+  "licenseUrl": "https://creativecommons.org/licenses/by/4.0/"
+}

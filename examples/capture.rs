@@ -204,6 +204,16 @@ fn main() {
             game.touch(0, 600., 300., true);
             game.touch(0, 780., 300., true);
         }
+        if mode == "huracanfront" || mode == "huracanrear" {
+            game.frame(&mut renderer, w as u32, h as u32, 0.);
+            let unit = h as f32 / 720.;
+            let x = w as f32 * 0.45;
+            let y = h as f32 * 0.40;
+            let orbit = if mode == "huracanfront" { 2.42 } else { 0.67 };
+            game.touch(90, x, y, true);
+            game.touch(90, x + orbit / 0.007 * unit, y, true);
+            game.touch(90, x + orbit / 0.007 * unit, y, false);
+        }
         if mode.contains("village") || mode.contains("villa") {
             let close = mode.contains("villa") && !mode.contains("village");
             let z = if mode.ends_with('2') {

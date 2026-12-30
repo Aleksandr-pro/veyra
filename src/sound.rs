@@ -91,31 +91,228 @@ impl Audio {
         VOLUME.store(1, Ordering::Relaxed);
     }
 }
+// One four-stroke cycle is 720 crank degrees. A common-crankpin 90°
+// 5.2-litre V10 has ten combustion events, alternating 90° and 54° apart.
+// Their odd-fire signature has strong 5th, 10th and 15th cycle orders rather
+// than the old 8th-order sine buzz. All acoustic assets below are original
+// synthesis; no real-world recording is embedded.
+const TABLE: usize = 1024;
+const PIPE: usize = 1024;
+const TAU: f32 = std::f32::consts::TAU;
+
+// Band-limited pressure waveforms. The arrays are built ONCE outside the
+// audio callback, using only the first 42 harmonics (< 3 kHz at the limiter).
+// Each cylinder has a small independent level and the two banks have
+// different outlet paths. Closed/open exhaust valves and induction are
+// separate layers, not pitch-shifted WAV loops.
+struct Voices {
+    closed: [f32; TABLE],
+    open: [f32; TABLE],
+    intake: [f32; TABLE],
+}
+impl Voices {
+    fn new() -> Self {
+        let mut closed = [0.; TABLE];
+        let mut open = [0.; TABLE];
+        let mut intake = [0.; TABLE];
+        let ports = [1., 0.92, 1.04, 0.89, 0.97, 1.01, 0.94, 0.98, 1.05, 0.91];
+        for h in 1..=42 {
+            let k = h as f32;
+            let mut ex = (0., 0.);
+            let mut ind = (0., 0.);
+            for (c, &gain) in ports.iter().enumerate() {
+                // Bank A fires at .0/.2/.4/.6/.8; bank B follows 90° later.
+                // The remaining gap is 54°. Tiny fixed port offsets are
+                // acoustic path lengths; the firing timing remains exact.
+                let fire = (c / 2) as f32 * 0.2 + if c % 2 == 1 { 0.125 } else { 0. };
+                let offset = [0., 0.0010, -0.0008, 0.0004, -0.0005][c / 2];
+                let e = TAU * k * (fire + offset + if c % 2 == 0 { 0. } else { 0.003 });
+                let i = TAU * k * (fire + 0.075 - offset);
+                ex.0 += gain * e.cos();
+                ex.1 -= gain * e.sin();
+                // The induction paths don't combine in exactly the same way.
+                let bank = if c % 2 == 0 { 1. } else { 0.64 };
+                ind.0 += gain * bank * i.cos();
+                ind.1 -= gain * bank * i.sin();
+            }
+            // Finite pressure-rise and decay; width and damping-dependent
+            // spectra. Broad impulse at closed throttle, sharper pulse
+            // when the bypass is open. A low-order return pressure prevents
+            // a thin high-register tone at idle.
+            let closed_gain = (-0.5 * (TAU * 0.022 * k).powi(2)).exp()
+                * (0.64 + 0.36 / (1. + k * 0.22));
+            let open_gain = (-0.5 * (TAU * 0.010 * k).powi(2)).exp()
+                * (0.50 + 0.50 / (1. + k * 0.085));
+            let intake_gain = (-0.5 * (TAU * 0.015 * k).powi(2)).exp()
+                * (k / (k + 6.));
+            let ex_lag = (k / 19.).atan();
+            let closed_lag = ex_lag + (k / 9.).atan();
+            let in_lag = (k / 12.).atan();
+            for j in 0..TABLE {
+                let p = TAU * k * j as f32 / TABLE as f32;
+                let cp = p - closed_lag;
+                closed[j] += (ex.0 * cp.cos() - ex.1 * cp.sin()) * closed_gain;
+                let op = p - ex_lag;
+                open[j] += (ex.0 * op.cos() - ex.1 * op.sin()) * open_gain;
+                let ip = p - in_lag;
+                intake[j] += (ind.0 * ip.cos() - ind.1 * ip.sin()) * intake_gain;
+            }
+        }
+        // Equal perceived energy at the crossfade; pressure retains its
+        // non-sinusoidal crest factor. The DC component is explicitly absent.
+        for t in [&mut closed, &mut open, &mut intake] {
+            let energy = t.iter().map(|x| x * x).sum::<f32>() / TABLE as f32;
+            let scale = 0.42 / energy.sqrt().max(0.0001);
+            for v in t.iter_mut() {
+                *v *= scale;
+            }
+        }
+        Self { closed, open, intake }
+    }
+    #[inline]
+    fn sample(table: &[f32; TABLE], phase: f32) -> f32 {
+        let index = phase * TABLE as f32;
+        let i = index as usize & (TABLE - 1);
+        let next = (i + 1) & (TABLE - 1);
+        let a = index - index.floor();
+        table[i] + (table[next] - table[i]) * a
+    }
+}
+
 #[derive(Default)]
+struct Band {
+    z1: f32,
+    z2: f32,
+}
+#[derive(Clone, Copy)]
+struct BandCoeffs {
+    b0: f32,
+    a1: f32,
+    a2: f32,
+}
+impl BandCoeffs {
+    fn new(hz: f32, q: f32, rate: f32) -> Self {
+        let w = TAU * hz.min(rate * 0.42) / rate;
+        let a = w.sin() / (2. * q);
+        let a0 = 1. + a;
+        Self { b0: a / a0, a1: -2. * w.cos() / a0, a2: (1. - a) / a0 }
+    }
+}
+impl Band {
+    #[inline]
+    fn tick(&mut self, x: f32, c: BandCoeffs) -> f32 {
+        // Transposed DF2, constant peak gain band-pass, stable at all
+        // supported sample rates. Suppress subnormal tails in silent loops.
+        let y = self.z1 + c.b0 * x;
+        self.z1 = self.z2 - c.a1 * y;
+        self.z2 = -c.b0 * x - c.a2 * y;
+        y
+    }
+}
+#[inline]
+fn lp(s: &mut f32, input: f32, a: f32) -> f32 {
+    *s += (input - *s) * a;
+    *s
+}
+#[inline]
+fn alpha(hz: f32, rate: f32) -> f32 {
+    1. - (-TAU * hz / rate).exp()
+}
+#[inline]
+fn approach(s: &mut f32, v: f32, rise: f32, fall: f32) {
+    *s += (v - *s) * if v > *s { rise } else { fall };
+}
+#[inline]
+fn sat(v: f32) -> f32 {
+    // Gentle peak compression rather than clipping. Unity is unreachable;
+    // near zero this is essentially linear.
+    v / (1. + v.abs())
+}
+#[inline]
+fn noise(seed: &mut u32) -> f32 {
+    *seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+    (*seed as i32) as f32 / 2147483648.
+}
+
 pub struct Synth {
+    voices: Voices,
     phase: f32,
-    whine: f32,
+    pulse_cell: u32,
+    pulse_gain: f32,
+    pulse_target: f32,
     rpm: f32,
     gas: f32,
+    pedal: f32,
     lift: f32,
     cut: f32,
     rumble: f32,
     cabin: f32,
     cabin_filter: f32,
-    air: f32,
-    road: f32,
+    cabin_low: f32,
+    slow: f32,
+    body: f32,
+    mid: f32,
+    bright: f32,
+    grit_low: f32,
+    side_low: f32,
+    speed: f32,
+    dirt: f32,
+    wet: f32,
     skid: f32,
     gain: f32,
-    low: f32,
+    exhaust_filter: f32,
+    pipe: [f32; PIPE],
+    pipe_at: usize,
+    tire_a: Band,
+    tire_b: Band,
+    road_band: Band,
     random: u32,
+    side_random: u32,
     last_hit: f32,
+    hit_kind: u32,
     strike: f32,
     hit_phase: f32,
+    last_cut: f32,
+    pop: f32,
+    pop_phase: f32,
+    grit: f32,
+    prev_out: f32,
+    dc: f32,
 }
+impl Default for Synth {
+    fn default() -> Self {
+        Self {
+            voices: Voices::new(), phase: 0., pulse_cell: 0, pulse_gain: 1.,
+            pulse_target: 1., rpm: 930., gas: 0., pedal: 0.,
+            lift: 0., cut: 0., rumble: 0., cabin: 0., cabin_filter: 0.,
+            cabin_low: 0., slow: 0., body: 0., mid: 0., bright: 0.,
+            grit_low: 0., side_low: 0., speed: 0., dirt: 0., wet: 0.,
+            skid: 0., gain: 0., exhaust_filter: 0., pipe: [0.; PIPE], pipe_at: 0,
+            tire_a: Band::default(), tire_b: Band::default(), road_band: Band::default(),
+            random: 0x7fc31128, side_random: 0xe1410ab1,
+            last_hit: 0., hit_kind: 0, strike: 0., hit_phase: 0., last_cut: 0.,
+            pop: 0., pop_phase: 0., grit: 0., prev_out: 0., dc: 0.,
+        }
+    }
+}
+
 impl Synth {
     pub fn fill(&mut self, out: &mut [f32], rate: f32) {
-        let rpm = RPM.load(Ordering::Relaxed) as f32;
-        let gas = LOAD.load(Ordering::Relaxed) as f32 * 0.001;
+        self.fill_channels(out, rate, 1)
+    }
+
+    /// Interleaved L/R, as used by the Android device callback.
+    pub fn fill_stereo(&mut self, out: &mut [f32], rate: f32) {
+        self.fill_channels(out, rate, 2)
+    }
+
+    fn fill_channels(&mut self, out: &mut [f32], rate: f32, channels: usize) {
+        if !rate.is_finite() || !(8_000. ..=192_000.).contains(&rate) || !(1..=2).contains(&channels) {
+            out.fill(0.);
+            return;
+        }
+        let rpm = (RPM.load(Ordering::Relaxed) as f32).clamp(850., 8400.);
+        let load = (LOAD.load(Ordering::Relaxed) as f32 * 0.001).min(1.);
         let surface = SURFACE.load(Ordering::Relaxed);
         let ground = (surface & 255) as f32 / 255.;
         let gravel = ((surface >> 8) & 255) as f32 / 255.;
@@ -124,90 +321,205 @@ impl Synth {
         let drive = DRIVE.load(Ordering::Relaxed);
         let throttle = (drive & 255) as f32 / 255.;
         let cut = ((drive >> 8) & 255) as f32 / 255.;
-        let lift = (1. - throttle) * (1. - cut) * ((rpm - 1400.) / 3200.).clamp(0., 1.);
-        let flow = (48000. / rate).clamp(0.45, 3.);
-        let road_alpha = 1. - (-4300. / rate).exp();
-        let air_alpha = 1. - (-1390. / rate).exp();
-        let cabin_alpha = 1. - (-7900. / rate).exp();
-        let skid = SKID.load(Ordering::Relaxed) as f32 * 0.01;
-        let speed = SPEED.load(Ordering::Relaxed) as f32 * 0.1;
-        let gain = VOLUME.load(Ordering::Relaxed) as f32;
-        let tau = std::f32::consts::TAU;
-        // Trigger only on a rising edge, not every frame spent against a wall.
+        let lift = (1. - throttle) * (1. - cut) * ((rpm - 1500.) / 3900.).clamp(0., 1.);
+        let skid = (SKID.load(Ordering::Relaxed) as f32 * 0.01).min(1.);
+        let speed = (SPEED.load(Ordering::Relaxed) as f32 * 0.1).min(120.);
+        let gain = (VOLUME.load(Ordering::Relaxed) as f32).min(1.);
+        let inv_rate = 1. / rate;
+
+        // Once-per-block coefficients. No allocation, lock or I/O in the
+        // device callback, with sample-rate independent envelopes/filters.
+        let pitch_a = alpha(22., rate);
+        let gas_a = alpha(18., rate);
+        let gas_down = alpha(29., rate);
+        let pedal_a = alpha(13., rate);
+        let cut_a = alpha(46., rate);
+        let skid_a = alpha(18., rate);
+        let slow_a = alpha(10., rate);
+        let speed_a = alpha(5., rate);
+        let gain_a = alpha(24., rate);
+        let noise_slow_a = alpha(19., rate);
+        let pulse_a = alpha(235., rate);
+        let body_a = alpha(125., rate);
+        let mid_a = alpha(900., rate);
+        let bright_a = alpha(5200., rate);
+        let grit_a = alpha(2150., rate);
+        let side_a = alpha(1350., rate);
+        let cab_a = alpha(990., rate);
+        let cab_b = alpha(145., rate);
+        let dc_a = 1. - alpha(18., rate);
+        let ex_closed_a = alpha(1350., rate);
+        let ex_open_a = alpha(4700., rate);
+        let tire_a = BandCoeffs::new(850. + speed * 4. + skid * 240., 1.8, rate);
+        let tire_b = BandCoeffs::new(1740. + speed * 7., 2.4, rate);
+        let road_band = BandCoeffs::new(195. + speed * 3.5, 0.9, rate);
+        let tap1 = (0.00135 * rate).round() as usize;
+        let tap2 = (0.00290 * rate).round() as usize;
+        let pop_decay = (-35. * inv_rate).exp();
+        let grit_decay = (-85. * inv_rate).exp();
+
+        // Rising edges trigger exactly once per new event rather than once
+        // per game update. Remember the material until its impact has faded.
         let event = HIT.load(Ordering::Relaxed);
-        let level = (event & 65535) as f32 * 0.001;
-        if level > self.last_hit + 0.035 {
-            self.strike = level;
+        let level = ((event & 65535) as f32 * 0.001).min(1.4);
+        if gain > 0. && level > self.last_hit + 0.045 {
+            self.strike = (self.strike * 0.25 + level).min(1.4);
+            self.hit_kind = event >> 16;
             self.hit_phase = 0.;
         }
         self.last_hit = level;
+        let (tone, ring, decay) = match self.hit_kind {
+            1 => (116., 0.20, 14.), // metal rail: low body plus brief metallic ringing
+            2 => (138., 0.16, 20.),
+            3 => (87., 0.06, 23.), // wood: dull knock and splinters
+            _ => (71., 0.025, 26.), // masonry: short, heavy thump
+        };
+        let strike_fade = (-decay / rate).exp();
+        if gain > 0. && cut > self.last_cut + 0.30 && rpm > 3100. {
+            self.pop = self.pop.max(0.22 + self.gas * 0.45 + throttle * 0.16);
+            self.pop_phase = 0.;
+        }
+        self.last_cut = cut;
         if gain == 0. {
+            self.pop = 0.;
             self.strike = 0.;
         }
-        let (tone, ring, decay) = match event >> 16 {
-            1 => (104., 0.34, 18.),
-            2 => (132., 0.26, 22.),
-            3 => (81., 0.07, 26.),
-            _ => (63., 0.04, 28.),
-        };
-        let fade = (-decay / rate).exp();
-        for v in out {
-            self.rpm += (rpm - self.rpm) * 0.003;
-            self.gas += (gas - self.gas) * (0.0018 * flow);
-            self.lift += (lift - self.lift) * (0.00078 * flow);
-            self.cut += (cut - self.cut) * (0.004 * flow);
-            self.cabin += (cabin - self.cabin) * (0.00094 * flow);
-            self.rumble += (ground - self.rumble) * (0.0013 * flow);
-            self.skid += (skid - self.skid) * 0.001;
-            self.gain += (gain - self.gain) * 0.002;
-            self.random = self.random.wrapping_mul(1664525).wrapping_add(1013904223);
-            let noise = (self.random as i32) as f32 / 2147483648.;
-            self.low += 0.087 * (noise - self.low);
-            self.phase += self.rpm * tau / (120. * rate);
-            if self.phase >= tau {
-                self.phase -= tau
-            }
-            self.whine += (883. + speed * 6. + self.low * 190.) * tau / rate;
-            if self.whine >= tau {
-                self.whine -= tau
-            }
+
+        // Device callbacks are whole frames; handle a short caller buffer
+        // safely as well, without leaving a stale value in its trailing slot.
+        let whole = out.len() / channels * channels;
+        out[whole..].fill(0.);
+        for frame in out[..whole].chunks_exact_mut(channels) {
+            lp(&mut self.rpm, rpm, pitch_a);
+            approach(&mut self.gas, load, gas_a, gas_down);
+            lp(&mut self.pedal, throttle, pedal_a);
+            lp(&mut self.lift, lift, slow_a);
+            lp(&mut self.cut, cut, cut_a);
+            lp(&mut self.cabin, cabin, slow_a);
+            lp(&mut self.rumble, ground, slow_a);
+            lp(&mut self.dirt, gravel, slow_a);
+            lp(&mut self.wet, wet, slow_a);
+            lp(&mut self.skid, skid, skid_a);
+            lp(&mut self.speed, speed, speed_a);
+            lp(&mut self.gain, gain, gain_a);
+
+            let n = noise(&mut self.random);
+            let slow = lp(&mut self.slow, n, noise_slow_a);
+            let body = lp(&mut self.body, n, body_a);
+            let mid = lp(&mut self.mid, n, mid_a);
+            let bright = lp(&mut self.bright, n, bright_a);
+            let diff = bright - mid;
+            let rev = ((self.rpm - 930.) / 7400.).clamp(0., 1.);
+            let opening = (self.gas * 0.78 + self.pedal * 0.25 + rev * 0.24).clamp(0., 1.);
+            let flow = 0.18 + opening * 0.82;
+            // Slight pressure irregularity at idle, vanishing toward high
+            // revs. The integral crank phase stays continuous through shifts.
+            self.phase += self.rpm * (1. + slow * (0.58 - 0.51 * rev)) * inv_rate / 120.;
+            if self.phase >= 1. { self.phase -= 1.; }
             let p = self.phase;
-            // Four firing events per crank revolution. Under load the intake
-            // and upper exhaust harmonics open up, on lift the low orders remain.
-            let load = self.gas;
-            let rev = self.rpm / 8400.;
-            let intake = (6. * p + 0.15 * self.low).sin();
-            let firing = (8. * p + (0.12 + 0.22 * load) * (3. * p).sin()).sin();
-            let motor = firing * (0.055 + 0.088 * load + 0.026 * rev)
-                + (4. * p).sin() * (0.036 + 0.054 * load + 0.046 * self.lift)
-                + (2. * p).sin() * (0.027 + 0.039 * load + 0.033 * self.cut)
-                + intake * (0.014 + 0.062 * load * load)
-                + (16. * p + 0.72).sin() * (0.006 + 0.058 * rev * load)
-                + (12. * p).sin() * (0.013 + 0.032 * load)
-                + self.low * (0.036 + 0.083 * load + 0.22 * self.cut + 0.13 * self.lift);
-            self.road += road_alpha * (noise - self.road);
-            self.air += air_alpha * (self.road - self.air);
-            let wind = (speed / 60.).min(1.35);
-            let rolling = (speed / 23.).min(1.);
-            let rush = self.air * wind * wind * 0.48
-                + (self.road - self.air) * (self.rumble * (0.15 + gravel * 0.16) + rolling * 0.049)
-                + (noise - self.road) * rolling * (wet * 0.025 + gravel * 0.017);
-            let tire = (self.whine.sin() * 0.4 + self.low * 1.1 + noise * 0.17) * self.skid;
-            let mut thud = 0.;
-            if self.strike > 0.0005 {
-                self.hit_phase += tone * tau * (1. + self.strike * 0.53) / rate;
-                let p = self.hit_phase;
-                thud = self.strike
-                    * (0.38 * p.sin()
-                        + ring * (p * 5.39).sin()
-                        + self.low * 0.48
-                        + noise * 0.31 * self.strike);
-                self.strike *= fade;
+            let muted = Voices::sample(&self.voices.closed, p);
+            let raw = Voices::sample(&self.voices.open, p);
+            let ind = Voices::sample(&self.voices.intake, p);
+            // Small non-repeating cylinder-pressure differences, smoothed
+            // over a millisecond so no digital clicks are introduced.
+            let pair = (p * 5.) as u32;
+            let cell = pair * 2 + ((p * 5. - pair as f32) >= 0.625) as u32;
+            if cell != self.pulse_cell {
+                self.pulse_cell = cell;
+                self.pulse_target = 1. + n * (0.16 - self.gas * 0.08);
             }
-            let outer = motor + tire * 0.153 + rush + thud;
-            self.cabin_filter += cabin_alpha * (outer - self.cabin_filter);
-            let inside = self.cabin_filter * 0.78 + 0.028 * load * (4. * p).sin() + thud * 0.12;
-            *v = self.gain * (outer + (inside - outer) * self.cabin).clamp(-1., 1.);
+            lp(&mut self.pulse_gain, self.pulse_target, pulse_a);
+            let pressure = (muted + (raw - muted) * opening) * self.pulse_gain;
+            // Two damped outlet reflections have fixed *time* delays. This
+            // gives a changing resonant colour as engine revs move, like
+            // manifold/exhaust pipes rather than invariant electronic tones.
+            let ahead = self.pipe[(self.pipe_at + PIPE - tap1.min(PIPE - 1)) & (PIPE - 1)];
+            let far = self.pipe[(self.pipe_at + PIPE - tap2.min(PIPE - 1)) & (PIPE - 1)];
+            self.pipe[self.pipe_at] = pressure + ahead * 0.09;
+            self.pipe_at = (self.pipe_at + 1) & (PIPE - 1);
+            let pipe = pressure + 0.22 * ahead - 0.13 * far;
+            let exhaust = lp(&mut self.exhaust_filter, pipe, ex_closed_a + opening * (ex_open_a - ex_closed_a));
+            let torque_gate = 1. - 0.40 * self.cut;
+            let motor = exhaust * (0.135 + 0.40 * self.gas + 0.13 * self.pedal + self.lift * 0.07)
+                * (1. + slow * 2.25) * torque_gate
+                + ind * (0.015 + rev * rev * self.gas * 0.21 + self.pedal * 0.038) * torque_gate
+                + (body - slow) * (0.055 + 0.14 * flow)
+                + diff * (0.030 + 0.13 * flow) * (0.25 + pressure.abs().min(1.))
+                + (n - bright) * (0.014 + rev * self.gas * 0.035);
+            // Rare, short exhaust burble under high-rpm lift. The probability
+            // is in events/sec, not samples or frames; no steady firecracker.
+            if self.lift > 0.36 && self.pedal < 0.13 && self.pop < 0.025 && gain > 0.
+                && n > 1. - (0.7 + self.lift * 1.8) * 2. * inv_rate
+            {
+                self.pop = (0.10 + rev * 0.19) * self.lift;
+                self.pop_phase = 0.;
+            }
+            let mut crack = 0.;
+            if self.pop > 0.001 {
+                self.pop_phase += TAU * (112. + self.pop * 85.) * inv_rate;
+                if self.pop_phase >= TAU { self.pop_phase -= TAU; }
+                crack = self.pop * (0.34 * (mid - slow) + 0.27 * diff
+                    + 0.23 * self.pop_phase.sin() + 0.10 * n);
+                self.pop *= pop_decay;
+            }
+
+            let speed_norm = (self.speed / 57.).clamp(0., 1.35);
+            let rolling = (self.speed / 25.).clamp(0., 1.15);
+            let road_texture = self.road_band.tick(n, road_band);
+            let mut rush = (mid - body) * speed_norm * speed_norm * 0.26
+                + (body - slow) * speed_norm * 0.24
+                + road_texture * rolling * (0.075 + self.rumble * 0.18 + self.dirt * 0.13)
+                + diff * rolling * (0.024 + self.wet * 0.092 + self.dirt * 0.040)
+                + (mid - body) * 0.006; // quiet open-air bed while stationary
+            // Gravel kicks/road irregularities are non-periodic and get denser
+            // on loose surfaces. Wet asphalt adds broadband spray, not hiss
+            // at a stop. Two resonant bands give scrub a broad rubber rasp.
+            if self.dirt > 0.03 && n > 1. - 2. * (self.speed * self.dirt * 2.1).min(95.) * inv_rate {
+                self.grit = (self.grit + 0.48 + 0.3 * self.rumble).min(1.);
+            }
+            let gravel_grain = lp(&mut self.grit_low, n, grit_a);
+            rush += self.grit * rolling * self.dirt * (gravel_grain * 0.18 + (n - bright) * 0.05);
+            self.grit *= grit_decay;
+            let t1 = self.tire_a.tick(n, tire_a);
+            let t2 = self.tire_b.tick(n, tire_b);
+            let slip = self.skid * (0.60 + 0.40 * self.skid);
+            let tire = slip * (0.30 * (mid - body) + 0.37 * t1
+                + 0.14 * (1. - 0.65 * self.dirt) * t2
+                + diff * (0.12 + self.dirt * 0.10))
+                * (0.68 + 0.32 * rolling.min(1.)) * (1. + 0.28 * slow);
+
+            let mut thud = 0.;
+            if self.strike > 0.0007 {
+                self.hit_phase += tone * TAU * (1. + self.strike * 0.30) * inv_rate;
+                if self.hit_phase >= TAU { self.hit_phase -= TAU; }
+                thud = self.strike * (0.33 * self.hit_phase.sin()
+                    + ring * (self.hit_phase * 5.).sin()
+                    + (mid - slow) * 0.45 + diff * 0.21 * self.strike);
+                self.strike *= strike_fade;
+            }
+            let outer = motor + crack + rush + tire + thud;
+            let filtered = lp(&mut self.cabin_filter, outer, cab_a);
+            let low = lp(&mut self.cabin_low, motor + thud, cab_b);
+            // Cabin view lowers the outside wind and highs; low chassis
+            // vibration and muffled mid-engine induction remain audible.
+            let inside = filtered * 0.61 + low * 0.24 + ind * self.gas * 0.045 + thud * 0.08;
+            let center = outer + (inside - outer) * self.cabin;
+            let highpass = center - self.prev_out + dc_a * self.dc;
+            self.prev_out = center;
+            self.dc = highpass;
+            // Soft headroom under the worst simultaneous collision, drift and
+            // full throttle. Android stereo adds decorrelated air/road texture
+            // and a small asymmetric exhaust reflection. Mono web stays centred.
+            if channels == 2 {
+                let ns = noise(&mut self.side_random);
+                let side = lp(&mut self.side_low, ns, side_a);
+                let width = (1. - self.cabin * 0.65) * ((ahead - far) * (0.025 + 0.04 * self.gas)
+                    + side * speed_norm * 0.08 + (ns - side) * slip * 0.025);
+                frame[0] = self.gain * sat(highpass + width);
+                frame[1] = self.gain * sat(highpass - width);
+            } else {
+                frame[0] = self.gain * sat(highpass);
+            }
         }
     }
 }
@@ -231,15 +543,22 @@ mod native {
         );
         fn AAudioStreamBuilder_openStream(b: H, s: *mut H) -> i32;
         fn AAudioStream_getState(s: H) -> i32;
+        fn AAudioStream_getSampleRate(s: H) -> i32;
+        fn AAudioStream_getChannelCount(s: H) -> i32;
         fn AAudioStream_requestStart(s: H) -> i32;
         fn AAudioStream_requestStop(s: H) -> i32;
         fn AAudioStream_close(s: H) -> i32;
     }
-    unsafe extern "C" fn callback(_: H, user: H, data: H, n: i32) -> i32 {
+    unsafe extern "C" fn callback(stream: H, user: H, data: H, n: i32) -> i32 {
         if n > 0 {
-            (*user.cast::<Synth>()).fill(
-                std::slice::from_raw_parts_mut(data.cast(), n as usize),
-                48000.,
+            // Honour the actual negotiated device format instead of assuming
+            // 48 kHz and mono. AAudio reports these fields without blocking.
+            let channels = AAudioStream_getChannelCount(stream).max(1) as usize;
+            let rate = AAudioStream_getSampleRate(stream) as f32;
+            (*user.cast::<Synth>()).fill_channels(
+                std::slice::from_raw_parts_mut(data.cast(), n as usize * channels),
+                rate,
+                channels,
             );
         }
         0
@@ -259,7 +578,7 @@ mod native {
                 return None;
             }
             let mut synth = Box::<Synth>::default();
-            AAudioStreamBuilder_setChannelCount(b, 1);
+            AAudioStreamBuilder_setChannelCount(b, 2);
             AAudioStreamBuilder_setSampleRate(b, 48000);
             AAudioStreamBuilder_setFormat(b, 2);
             AAudioStreamBuilder_setPerformanceMode(b, 12);
@@ -308,5 +627,46 @@ fn same_rpm_load_and_cabin_change_the_mix() {
     let loaded = measure(0.9, false);
     let cabin = measure(0.9, true);
     assert!(loaded > unloaded * 2. && cabin < loaded * 0.85);
+    // At 6000 rpm a V10 cycle is 50 Hz: odd-fire bank order = 250 Hz,
+    // firing order = 500 Hz. The old V8's 8th order would be 400 Hz.
+    car.rpm = 6000.;
+    car.engine_load = 0.8;
+    car.throttle = 0.9;
+    audio.update(&car, false, false, false);
+    let mut v10 = Synth::default();
+    let mut pcm = vec![0.; 48000];
+    v10.fill(&mut pcm, 48000.);
+    let power = |freq:f32| {
+        let mut i = 0.;
+        let mut q = 0.;
+        for (n, v) in pcm[12000..].iter().enumerate() {
+            let p = TAU * freq * n as f32 / 48000.;
+            i += *v * p.sin();
+            q += *v * p.cos();
+        }
+        i*i + q*q
+    };
+    assert!(power(250.) + power(500.) > power(400.) * 8.,
+        "V10 bank/firing orders must dominate the old V8 order");
+    car.skid = 1.;
+    car.impact = 1.;
+    car.shift_pulse = 1.;
+    car.roughness = 1.;
+    car.road_noise = 1.;
+    car.vel = glam::Vec2::new(45., 0.);
+    for rate in [16000., 44100., 48000., 96000.] {
+        audio.update(&car, false, false, true);
+        let mut intense = Synth::default();
+        let mut s = vec![0.; 4097];
+        intense.fill_stereo(&mut s, rate);
+        assert!(s.iter().all(|x| x.is_finite() && x.abs() <= 1.));
+        assert_eq!(s[4096], 0.);
+        assert!(s.chunks_exact(2).any(|f| (f[0] - f[1]).abs() > 0.001),
+            "stereo ambience must not be dual mono");
+    }
     audio.quiet();
+    v10.fill(&mut pcm, 48000.);
+    assert!(pcm[24000..].iter().all(|x| x.abs() < 0.0001));
+    v10.fill(&mut pcm, f32::NAN);
+    assert!(pcm.iter().all(|x| *x == 0.));
 }

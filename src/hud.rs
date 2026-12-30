@@ -276,7 +276,8 @@ impl Hud {
         self.rect(center, g.layout, 0xbc080f19);
         let w = min_menu(g.layout.x);
         self.text("V E Y R A", center - vec2(0., 275.), 37., WHITE, true, 2.);
-        self.label("СВОБОДНАЯ ЕЗДА", center - vec2(0., 222.), 16., ACCENT);
+        self.label("HURACAN BLACK PANTHER", center - vec2(0., 222.), 16., ACCENT);
+        self.label("МОДЕЛЬ: SDC PERFORMANCE / CC BY 4.0", center - vec2(0., 194.), 13., SOFT);
         let mode = ["ЭКО", "БАЛАНС", "УЛЬТРА"][g.quality as usize];
         let gfx = format!("ГРАФИКА   /   {mode}");
         for (i, s) in [

@@ -1,4 +1,5 @@
 pub mod coupe;
+mod huracan;
 mod effects;
 mod feedback;
 mod foliage;

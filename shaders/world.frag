@@ -189,14 +189,18 @@ void main(){
         vec3 R=reflect(-V,N);
         vec3 env=reflection(R);
         float fres=pow(1.-nv,4.);
-        float F=(m==4?.105:m==5?.43:.68);
+        float metalTone=max(max(albedo.r,albedo.g),albedo.b);
+        float F=(m==4?.105:m==5?.43:m==6?(.28+.42*metalTone):.68);
         F+=(1.-F)*fres;
-        float spec=pow(nh,m==5?210.:420.)*shadeVal;
+        float spec=pow(nh,m==5?210.:m==6?140.:420.)*shadeVal;
+        if(m==6) env*=mix(vec3(.72),vec3(1.),metalTone);
         if(m==4){
             // Pigmented base coat, broad metallic lobe and a narrower clear coat.
             float up=smoothstep(-.48,.89,N.y);
-            c=albedo*vec3(.89,.54,.49)*(.41+.49*up+.28*nl*shadeVal);
-            c+=albedo*vec3(.58,.33,.24)*pow(nh,21.)*shadeVal;
+            // Neutral metallic base lets the imported material retain its actual hue.
+            // Highlights are warm sunlight, not a fixed red pigment tint.
+            c=albedo*(skyLight*.52+vec3(1.0,.89,.77)*(.16+.38*nl*shadeVal));
+            c+=mix(albedo,vec3(.44),.18)*vec3(.64,.59,.53)*pow(nh,28.)*shadeVal;
             F+=.09*up;
         }
         c=mix(c,env,min(F,1.))+vec3(1.,.91,.79)*spec*1.63;

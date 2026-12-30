@@ -1,10 +1,10 @@
 # VEYRA для Android
 
-Тестовый APK для ARM64, Android 8.0 и новее, OpenGL ES 3.0. Точка входа — `ANativeActivity_onCreate` в `libveyra.so`. Игра не запрашивает разрешений Android.
+Тестовый APK для ARM64, Android 8.0 и новее, OpenGL ES 3.0. Точка входа — `ANativeActivity_onCreate` в `libveyra.so`. Игра использует обычное разрешение VIBRATE; чувствительных runtime-разрешений не запрашивает.
 
 ## Сборка
 
-Понадобятся Linux или macOS, Bash, Rust с Cargo, JDK 17 или 21, `zip`, Android SDK Platform 35, Build Tools 35.0.0 и NDK r28b. Задайте `ANDROID_HOME` для SDK и `ANDROID_NDK_HOME` для NDK. Из корня проекта выполните
+Понадобятся Linux или macOS, Bash, Rust с Cargo, JDK 17 или 21, `zip`, Android SDK Platform 35, Build Tools 35.0.0 и NDK r27d или r28b. Задайте `ANDROID_HOME` для SDK и `ANDROID_NDK_HOME` для NDK. Из корня проекта выполните
 
 ```sh
 rustup target add aarch64-linux-android

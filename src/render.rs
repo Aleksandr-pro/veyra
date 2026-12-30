@@ -1,4 +1,4 @@
-use crate::{coupe, gl::*, mesh::*, physics::*, road::*, scenery, Game};
+use crate::{huracan, gl::*, mesh::*, physics::*, road::*, scenery, Game};
 use glam::{vec2, vec3, vec4, Mat4, Vec3, Vec4};
 const TRI: &str = include_str!("../shaders/triangle.vert");
 const SUN: Vec3 = Vec3::new(0.367, 0.125, -0.922);
@@ -51,6 +51,7 @@ pub struct Renderer {
     bonnet: Buffer,
     cabin: Program,
     tire: Buffer,
+    caliper: Buffer,
     hud: Buffer,
     fx: Buffer,
     empty: u32,
@@ -212,7 +213,7 @@ impl Renderer {
             let mut empty = 0;
             glGenVertexArrays(1, &mut empty);
             let mut body = Buffer::new(false);
-            let exterior = coupe::body();
+            let exterior = huracan::body();
             body.set(&exterior.0, false);
             // Only the nose is visible through the windscreen. The exterior
             // glass is opaque from inside, so keep it out of the driver's pass.
@@ -227,7 +228,9 @@ impl Renderer {
             bonnet.set(&nose, false);
             let cabin = Program::new(TRI, include_str!("../shaders/cabin.frag"));
             let mut tire = Buffer::new(false);
-            tire.set(&coupe::wheel().0, false);
+            tire.set(&huracan::wheel().0, false);
+            let mut caliper = Buffer::new(false);
+            caliper.set(&huracan::caliper().0, false);
             Self {
                 scene,
                 sky,
@@ -239,6 +242,7 @@ impl Renderer {
                 bonnet,
                 cabin,
                 tire,
+                caliper,
                 hud: Buffer::new(true),
                 fx: Buffer::new(false),
                 empty,
@@ -516,23 +520,26 @@ impl Renderer {
                 vec(self.scene.dyns, dyns);
                 if pass != 2 {
                     mat(self.scene.model, cam.body);
-                    if pass == 0 && g.camera == 2 {
-                        self.bonnet.all()
-                    } else {
-                        self.body.all()
-                    }
+                    let shell = if pass == 0 && g.camera == 2 { &self.bonnet } else { &self.body };
+                    shell.all();
+                    self.triangles += shell.count as usize / 3;
+                    self.draws += 1;
                     for (i, (x, y)) in AXLES.iter().copied().enumerate() {
                         let steer = -g.car.wheel_steer(i);
                         let height = g.car.ride.wheel_bottom(i) + 0.028 + RADIUS;
-                        let wheel = Mat4::from_translation(lift(g.car.pos, height))
+                        let hub = Mat4::from_translation(lift(g.car.pos, height))
                             * Mat4::from_rotation_y(-g.car.yaw)
                             * Mat4::from_translation(vec3(x, 0., -y))
                             * Mat4::from_rotation_z(g.car.ride.roll.atan() * 0.60)
-                            * Mat4::from_rotation_y(steer)
-                            * Mat4::from_rotation_x(-g.car.wheels[i].angle)
-                            * Mat4::from_scale(vec3(x.signum(), 1., 1.));
-                        mat(self.scene.model, wheel);
+                            * Mat4::from_rotation_y(steer);
+                        let mirror = Mat4::from_scale(vec3(x.signum(), 1., 1.));
+                        mat(self.scene.model, hub * Mat4::from_rotation_x(-g.car.wheels[i].angle) * mirror);
                         self.tire.all();
+                        // Brake calipers steer with the wheel carrier, but do not roll.
+                        mat(self.scene.model, hub * mirror);
+                        self.caliper.all();
+                        self.triangles += (self.tire.count + self.caliper.count) as usize / 3;
+                        self.draws += 2;
                     }
                 }
                 mat(self.scene.model, Mat4::IDENTITY);

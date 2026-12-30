@@ -53,8 +53,13 @@ awk '
 }
 
 "$bt/aapt2" compile --dir "$root/android/res" -o "$tmp/res.zip"
+# Include third-party asset and library attribution even when the APK is shared standalone.
+mkdir -p "$tmp/credits"
+cp "$root/assets/vehicles/huracan/ATTRIBUTION.md" "$tmp/credits/Huracan-ATTRIBUTION.md"
+cp "$root/assets/miniz-oxide-LICENSE.txt" "$tmp/credits/"
+cp "$root/assets/adler2-LICENSE.txt" "$tmp/credits/"
 "$bt/aapt2" link -I "$platform" --manifest "$root/android/AndroidManifest.xml" \
-    -o "$tmp/base.apk" "$tmp/res.zip"
+    -A "$tmp/credits" -o "$tmp/base.apk" "$tmp/res.zip"
 mkdir -p "$tmp/lib/arm64-v8a"
 cp "$so" "$tmp/lib/arm64-v8a/libveyra.so"
 (cd "$tmp" && zip -q -0 -X base.apk lib/arm64-v8a/libveyra.so)
