@@ -6,6 +6,8 @@ use miniz_oxide::inflate::decompress_to_vec_zlib_with_limit;
 
 const BODY: &[u8] = include_bytes!("../assets/vehicles/huracan/body.vymx.zlib");
 const WHEEL: &[u8] = include_bytes!("../assets/vehicles/huracan/wheel.vymx.zlib");
+const COCKPIT: &[u8] = include_bytes!("../assets/vehicles/huracan/cockpit.vymx.zlib");
+const STEERING: &[u8] = include_bytes!("../assets/vehicles/huracan/steering.vymx.zlib");
 const CALIPER: &[u8] = include_bytes!("../assets/vehicles/huracan/caliper.vymx.zlib");
 
 fn decode(compressed: &[u8]) -> Option<Mesh> {
@@ -70,9 +72,61 @@ pub fn caliper() -> Mesh {
     decode(CALIPER).expect("embedded Huracan brake caliper")
 }
 
+/// Original source cabin geometry, preserving all driver-visible components
+/// (roof, pillars, dash, air vents, door panels and seats). Source exterior
+/// glazing is excluded only for the first-person view.
+pub fn cockpit() -> Mesh {
+    decode(COCKPIT).expect("embedded original Huracan cockpit")
+}
+
+/// Original wheel ring/spokes/hub isolated by its measured steering plane;
+/// vertices retain chassis coordinates, so rotation is about the source pivot.
+pub fn steering_wheel() -> Mesh {
+    decode(STEERING).expect("embedded original Huracan steering wheel")
+}
+
+pub const STEERING_PIVOT: glam::Vec3 = glam::vec3(-0.358, 0.686, -0.644);
+fn steering_axis() -> glam::Vec3 {
+    glam::vec3(0.0, 0.34, 0.9404).normalize()
+}
+
+/// Smooth display of actual wheel steer through a plausible steering ratio;
+/// this only affects cabin animation, not vehicle handling.
+pub fn steering_transform(steer: f32) -> glam::Mat4 {
+    let angle = -steer.clamp(-0.78, 0.78) * 8.0;
+    glam::Mat4::from_translation(STEERING_PIVOT)
+        * glam::Mat4::from_axis_angle(steering_axis(), angle)
+        * glam::Mat4::from_translation(-STEERING_PIVOT)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn authentic_cockpit_and_steering_geometry() {
+        let cabin = cockpit();
+        let steering = steering_wheel();
+        assert_eq!(cabin.0.len(), 72079 * 3);
+        assert_eq!(steering.0.len(), 808 * 3);
+        for v in cabin.0.iter().chain(&steering.0) {
+            assert!(v.p.iter().all(|x| x.is_finite()));
+            assert!(v.n[..3].iter().any(|n| *n != 0));
+            assert_ne!(v.c[3], 5, "no opaque original windshield/side glass in driver pass");
+        }
+        let roof = cabin.0.iter().map(|v| v.p[1]).fold(0., f32::max);
+        assert!((1.148..1.152).contains(&roof));
+        let center = steering.0.iter().fold(glam::Vec3::splat(0.), |a,v| a + glam::Vec3::from_array(v.p)) / steering.0.len() as f32;
+        assert!((center.x - STEERING_PIVOT.x).abs() < 0.035);
+        assert!(steering.0.iter().all(|v| (glam::Vec3::from_array(v.p) - STEERING_PIVOT).length() < 0.225));
+        let zero = steering_transform(0.);
+        assert!(zero.abs_diff_eq(glam::Mat4::IDENTITY, 1e-5));
+        for angle in [-0.78, -0.3, 0.2, 0.78] {
+            let transform = steering_transform(angle);
+            assert!((transform.transform_point3(STEERING_PIVOT) - STEERING_PIVOT).length() < 1e-5);
+            let p = glam::Vec3::from_array(steering.0[0].p);
+            assert!(((transform.transform_point3(p) - STEERING_PIVOT).length() - (p - STEERING_PIVOT).length()).abs() < 1e-5);
+        }
+    }
     #[test]
     fn mesh_matches_vehicle_and_is_mobile_bounded() {
         let body = body();

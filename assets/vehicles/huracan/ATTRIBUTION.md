@@ -12,3 +12,6 @@ To rebuild mesh data, verify the original GLB SHA-256 in manifest.json and run t
     blender -b --factory-startup -t 4 --python tools/convert_huracan.py -- huracan-sdc.glb model-output
 
 Compress each generated .vymx file with Python zlib level 9. The format and hashes are recorded in manifest.json.
+
+## First-person cabin adaptation (0.2.8)
+The first-person cabin and steering wheel use the same original SDC PERFORMANCE source model, not fabricated or substituted geometry. Original cabin components are kept at source detail; exterior is simplified, original opaque windshield/side/rear glazing is omitted only in the driver view, original steering ring/spokes/hub are isolated for animation, and the source graphite/black colors are adapted for the native shader. See cockpit-manifest.json and tools/extract_cockpit.py.

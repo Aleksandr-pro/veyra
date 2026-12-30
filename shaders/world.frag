@@ -15,7 +15,7 @@ float frame(vec2 p,vec2 size,float aa) {
 }
 uniform sampler2D pavement,variation,ground,panorama;
 out vec4 pixel;
-uniform vec4 eye,sun,car,dynamics;
+uniform vec4 eye,sun,car,dynamics,cockpitLight;
 uniform mat4 light,mirroredVP;
 uniform vec4 clipPlane, lamps[4];
 uniform sampler2D mirror;
@@ -316,6 +316,13 @@ void main(){
             c+=warm*(.195*light+spec*1.27)*(1.-smoothstep(38.,485.,ds));
         }
     }
+ }
+ // Bounced daylight through the actual windshield lifts nearby black
+ // upholstery without replacing the author's graphite material colors.
+ if(cockpitLight.x>.5 && (m==0||m==11)) {
+    float fill=1.-smoothstep(.45,1.65,dist);
+    vec3 bounce=wet?vec3(.33,.37,.48):vec3(.64,.67,.72);
+    c+=fill*(albedo*bounce+vec3(.012,.013,.017)*(wet?.5:1.));
  }
  c=mix(c,haze,air);
  c+=vec3(1.,.636,.268)*pow(sunward,15.)*min(.112,dist*.00118)*shadeVal*(wet?.27:1.);

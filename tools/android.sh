@@ -58,7 +58,18 @@ mkdir -p "$tmp/credits"
 cp "$root/assets/vehicles/huracan/ATTRIBUTION.md" "$tmp/credits/Huracan-ATTRIBUTION.md"
 cp "$root/assets/miniz-oxide-LICENSE.txt" "$tmp/credits/"
 cp "$root/assets/adler2-LICENSE.txt" "$tmp/credits/"
-"$bt/aapt2" link -I "$platform" --manifest "$root/android/AndroidManifest.xml" \
+manifest="$root/android/AndroidManifest.xml"
+apk_name=veyra-arm64.apk
+# Alternate package for testing alongside an existing alpha with a different signer.
+# The normal package, application and signing options are unchanged.
+if [[ "${VEYRA_SIDE_BY_SIDE:-0}" == 1 ]]; then
+    manifest="$tmp/preview-manifest.xml"
+    sed -e 's/package="kz.veyra.drive.alpha"/package="kz.veyra.drive.preview"/' \
+        -e 's/android:label="VEYRA Alpha"/android:label="VEYRA Preview"/' \
+        "$root/android/AndroidManifest.xml" > "$manifest"
+    apk_name=veyra-preview-arm64.apk
+fi
+"$bt/aapt2" link -I "$platform" --manifest "$manifest" \
     -A "$tmp/credits" -o "$tmp/base.apk" "$tmp/res.zip"
 mkdir -p "$tmp/lib/arm64-v8a"
 cp "$so" "$tmp/lib/arm64-v8a/libveyra.so"
@@ -78,5 +89,5 @@ fi
     --v4-signing-enabled false --out "$tmp/signed.apk" "$tmp/aligned.apk"
 "$bt/zipalign" -c -P 16 4 "$tmp/signed.apk"
 "$bt/apksigner" verify --verbose "$tmp/signed.apk"
-mv "$tmp/signed.apk" "$output/veyra-arm64.apk"
-echo "APK: $output/veyra-arm64.apk"
+mv "$tmp/signed.apk" "$output/$apk_name"
+echo "APK: $output/$apk_name"

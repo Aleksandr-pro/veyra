@@ -189,6 +189,7 @@ impl Game {
         self.camera = (self.camera + 1) % 4;
         self.orbit = 0.;
         self.look_up = 0.;
+        self.motion.reset_boom();
     }
     pub fn key(&mut self, id: u32, down: bool) {
         if id >= 31 {
@@ -353,6 +354,8 @@ impl Game {
             self.orbit *= 0.964;
             self.look_up *= 0.964;
         }
+        self.motion.camera_step(&self.car, &self.world, self.camera, self.view_yaw,
+            self.view_pitch, self.orbit, self.look_up);
         let angle = slip.abs().to_degrees();
         if self.car.impact > 0.5 {
             self.combo = 0.;

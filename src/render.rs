@@ -10,6 +10,7 @@ struct WorldProgram {
     sun: i32,
     car: i32,
     dyns: i32,
+    cockpit_light: i32,
     light: i32,
 }
 impl WorldProgram {
@@ -35,6 +36,7 @@ impl WorldProgram {
             sun: p.loc(c"sun"),
             car: p.loc(c"car"),
             dyns: p.loc(c"dynamics"),
+            cockpit_light: p.loc(c"cockpitLight"),
             light: p.loc(c"light"),
             p,
         }
@@ -48,8 +50,8 @@ pub struct Renderer {
     depth: Program,
     map: Buffer,
     body: Buffer,
-    bonnet: Buffer,
-    cabin: Program,
+    cockpit: Buffer,
+    steering: Buffer,
     tire: Buffer,
     caliper: Buffer,
     hud: Buffer,
@@ -88,8 +90,9 @@ impl Camera {
         let car = &g.car;
         let pitch = car.ride.pitch.atan();
         let roll = car.ride.roll.atan();
-        let up = Vec3::Y;
         let base = lift(car.pos, car.ride.height + 0.028);
+        // The suspension still controls the displayed body; the horizon and
+        // driver's gaze have their own much smaller, damped inertial response.
         let body = Mat4::from_translation(base)
             * Mat4::from_rotation_y(-car.yaw)
             * Mat4::from_rotation_x(pitch)
@@ -97,74 +100,101 @@ impl Camera {
         let m = &g.motion;
         let seated = g.camera == 2;
         let first = seated || g.camera == 3;
-        let fast = m.speed;
-        let (back, h, aim, fov) = match g.camera {
-            1 => (
-                8.45 + fast * 0.66,
-                3.82 + fast * 0.21,
-                0.01,
-                54. + fast * 6.,
-            ),
-            2 => (0., 1.128, 0., 66. + fast * 6.5),
-            3 => (0., 1.175, 0., 60. + fast * 7.),
-            _ => (
-                6.22 + fast * 0.84,
-                2.08 + fast * 0.17,
-                0.005,
-                51. + fast * 8.5,
-            ),
-        };
-        let side = lift(right(forward(car.yaw)), 0.);
         let a = m.accel;
-        let (pos, target, bank) = if first {
+        let (pos, target, bank, fov, near) = if first {
             let orbit = g.orbit.clamp(-1.12, 1.12);
+            let manual = smooth(orbit.abs() / 0.57);
             let local = if seated {
-                vec3(-0.285 - a.x * 0.036, h - 0.018 * a.y, -0.17 + a.y * 0.052)
+                // Real driver eye inside the new cockpit; even at full
+                // braking/steering, it stays below the 1.15 m roof and away
+                // from the glass and steering wheel. Tiny local vibration
+                // does not throw the eye through the roof/pillars.
+                vec3(
+                    (-0.358 - a.x * 0.032 + m.shake.x * 0.22).clamp(-0.40, -0.31),
+                    (0.945 - a.y * 0.015 + m.shake.y * 0.18).clamp(0.920, 0.970),
+                    (-0.285 + a.y * 0.039).clamp(-0.340, -0.230),
+                )
             } else {
-                vec3(0., h, -0.672)
+                vec3(-a.x * 0.016, 1.135 - a.y * 0.012 + m.shake.y * 0.30, -0.78)
             };
-            let pos = body.transform_point3(local) + side * m.shake.x + up * m.shake.y;
-            let yaw = car.yaw + orbit + m.lean * 0.105 + car.slide.clamp(-0.75, 0.75) * 0.23;
-            let look = g.view_pitch + g.look_up - 0.052 + a.y * 0.012 - m.shift * 0.012;
-            (
-                pos,
-                pos + lift(forward(yaw), look),
-                roll * 0.36 - a.x * 0.025,
-            )
+            let pos = body.transform_point3(local);
+            let lead = m.turn * (1. - manual * 0.78);
+            let yaw = car.yaw + orbit + lead + car.slide.clamp(-0.75, 0.75) * 0.115;
+            // Follow grade, not body roll/instant suspension spikes. A small
+            // acceleration pitch and shift nod give speed/weight sensation.
+            let gaze_pitch = (g.view_pitch * 0.91 + g.look_up - if seated { 0.15 } else { 0.065 }
+                + a.y * 0.035 - m.shift * 0.011).clamp(-0.46, 0.51);
+            let target = pos + lift(forward(yaw), gaze_pitch.tan());
+            let bank = roll * 0.13 - a.x * 0.029;
+            let fov = if seated { 58. + m.speed * 8. } else { 61. + m.speed * 10. };
+            (pos, target, bank, fov, if seated { 0.042 } else { 0.075 })
         } else {
-            let track = lift(forward(g.view_yaw + g.orbit), 0.);
-            let mut pos = base - track * (back + 0.37 * a.y - 0.075 * m.shift)
-                + up * (h - back * g.view_pitch * 0.68 - a.y * 0.075 + m.shake.y * 1.4)
-                + side * (m.shake.x - a.x * 0.17);
-            let pos2 = vec2(pos.x, pos.z);
-            pos.y = pos.y.max(g.world.terrain(pos2) + 0.78);
-            for o in g.world.nearby(pos2) {
-                let d = pos2.distance(o.center) - o.radius;
-                if d < 0.68 {
-                    pos.y += 0.72 * smooth((0.68 - d) / 0.65);
-                    break;
-                }
-            }
-            let target = base
-                + track * 3.
-                + side * m.lean * 0.58
-                + up * (aim + g.view_pitch * 2.8 + (back + 3.) * g.look_up);
-            (pos, target, -a.x * 0.019)
+            let (pos, target, fov) = m.chase_view(car, &g.world, g.camera,
+                g.view_yaw, g.view_pitch, g.orbit, g.look_up);
+            (pos, target, -a.x * 0.017, fov, 0.102)
         };
-        let up = (up + side * bank.clamp(-0.085, 0.085)).normalize();
-        let dir = (target - pos).normalize();
-        let horizon = fov.to_radians().max(2. * (0.684 / aspect).atan());
-        let vp = Mat4::perspective_rh_gl(horizon, aspect, 0.102, 2400.)
+        let dir = (target - pos).normalize_or_zero();
+        // Roll around the actual viewing axis (not the chassis while
+        // orbiting). Keep a stable horizon even on steep off-camber roads.
+        let right = dir.cross(Vec3::Y).normalize_or_zero();
+        let up = (Vec3::Y + right * bank.clamp(-0.048, 0.048)).normalize();
+        // Preserve a useful horizontal angle on smaller viewports without
+        // allowing an extreme vertical fish-eye. fov is the vertical angle.
+        let aspect = aspect.clamp(0.40, 4.);
+        let horizon = fov.to_radians().max(2. * (0.684 / aspect).atan())
+            .min(98_f32.to_radians());
+        let vp = Mat4::perspective_rh_gl(horizon, aspect, near, 2400.)
             * Mat4::look_at_rh(pos, target, up);
-        Self {
-            pos,
-            dir,
-            vp,
-            body,
-            fov: horizon,
+        Self { pos, dir, vp, body, fov: horizon }
+    }
+}
+#[cfg(test)]
+mod camera_tests {
+    use super::*;
+    #[test]
+    fn driver_eye_and_projection_remain_inside_the_real_cabin() {
+        let mut g = Game::new();
+        g.camera = 2;
+        // Full combined braking/cornering and maximum residual vibration.
+        g.motion.accel = vec2(0.8, -0.6);
+        g.motion.shake = vec2(0.038, -0.036);
+        g.car.ride.pitch = -0.12;
+        g.car.ride.roll = 0.10;
+        let cam = Camera::from(&g, 2.);
+        let eye = cam.body.inverse().transform_point3(cam.pos);
+        assert!((-0.42..=-0.22).contains(&eye.x));
+        assert!((0.919..=0.971).contains(&eye.y));
+        assert!((-0.341..=-0.229).contains(&eye.z));
+        // The close near plane allows actual 3-D wheel/dashboard geometry
+        // just in front of the driver's eyes, without clipping it wholesale.
+        let projected = cam.vp.project_point3(cam.pos + cam.dir * 0.065);
+        assert!(projected.is_finite() && projected.z > -1. && projected.z < 1.);
+        let before = cam.dir;
+        g.orbit = 0.8;
+        let after = Camera::from(&g, 2.).dir;
+        assert!(before.dot(after) < 0.82); // manual look is still authoritative
+    }
+
+    #[test]
+    fn all_four_views_have_finite_matrices_and_smooth_speed_fov_range() {
+        let mut g = Game::new();
+        for view in 0..4 {
+            g.camera = view;
+            g.motion.speed = 0.;
+            let slow = Camera::from(&g, 2.).fov;
+            g.motion.speed = 1.;
+            let quick = Camera::from(&g, 2.).fov;
+            assert!((quick - slow).to_degrees() >= 7.9);
+            for aspect in [0.45, 1., 2., 3.] {
+                let c = Camera::from(&g, aspect);
+                assert!(c.pos.is_finite() && c.dir.is_finite() && c.vp.is_finite());
+                assert!((c.dir.length() - 1.).abs() < 0.001);
+                assert!(c.fov.to_degrees() <= 98.01);
+            }
         }
     }
 }
+
 impl Default for Renderer {
     fn default() -> Self {
         Self::new()
@@ -215,18 +245,12 @@ impl Renderer {
             let mut body = Buffer::new(false);
             let exterior = huracan::body();
             body.set(&exterior.0, false);
-            // Only the nose is visible through the windscreen. The exterior
-            // glass is opaque from inside, so keep it out of the driver's pass.
-            let nose: Vec<Vertex> = exterior
-                .0
-                .chunks_exact(3)
-                .filter(|t| t.iter().all(|v| v.p[2] < -0.84 && v.p[1] < 0.85))
-                .flatten()
-                .copied()
-                .collect();
-            let mut bonnet = Buffer::new(false);
-            bonnet.set(&nose, false);
-            let cabin = Program::new(TRI, include_str!("../shaders/cabin.frag"));
+            // Driver view uses the author's physical 3D interior. Its glazing
+            // is separated so the road is visible from inside the vehicle.
+            let mut cockpit = Buffer::new(false);
+            cockpit.set(&huracan::cockpit().0, false);
+            let mut steering = Buffer::new(false);
+            steering.set(&huracan::steering_wheel().0, false);
             let mut tire = Buffer::new(false);
             tire.set(&huracan::wheel().0, false);
             let mut caliper = Buffer::new(false);
@@ -239,8 +263,8 @@ impl Renderer {
                 depth,
                 map: Buffer::new(false),
                 body,
-                bonnet,
-                cabin,
+                cockpit,
+                steering,
                 tire,
                 caliper,
                 hud: Buffer::new(true),
@@ -518,12 +542,24 @@ impl Renderer {
                 mat(self.scene.vp, camera.vp);
                 vec(self.scene.eye, eye);
                 vec(self.scene.dyns, dyns);
+                vec(self.scene.cockpit_light, Vec4::ZERO);
                 if pass != 2 {
                     mat(self.scene.model, cam.body);
-                    let shell = if pass == 0 && g.camera == 2 { &self.bonnet } else { &self.body };
+                    let inside = pass == 0 && g.camera == 2;
+                    let shell = if inside { &self.cockpit } else { &self.body };
+                    if inside { vec(self.scene.cockpit_light, Vec4::X); }
                     shell.all();
                     self.triangles += shell.count as usize / 3;
                     self.draws += 1;
+                    if inside {
+                        // The wheel is the original mesh, separated from its
+                        // static cockpit. Rotation follows actual steering input.
+                        mat(self.scene.model, cam.body * huracan::steering_transform(g.car.steer));
+                        self.steering.all();
+                        self.triangles += self.steering.count as usize / 3;
+                        self.draws += 1;
+                    }
+                    vec(self.scene.cockpit_light, Vec4::ZERO);
                     for (i, (x, y)) in AXLES.iter().copied().enumerate() {
                         let steer = -g.car.wheel_steer(i);
                         let height = g.car.ride.wheel_bottom(i) + 0.028 + RADIUS;
@@ -586,7 +622,7 @@ impl Renderer {
             glBindVertexArray(self.empty);
             vec(
                 self.post.loc(c"speedFX"),
-                vec4(g.motion.speed, g.motion.lean, g.view_pitch, 0.),
+                vec4(g.motion.speed * if g.camera == 2 { 0.48 } else { 1. }, g.motion.lean, g.view_pitch, 0.),
             );
             let spot = cam.vp * sun.extend(0.);
             let sun_uv = vec2(spot.x, spot.y) / spot.w.max(0.001) * 0.5 + 0.5;
@@ -603,28 +639,6 @@ impl Renderer {
                 vec4(1. / w as f32, 1. / h as f32, aspect, quality as f32),
             );
             glDrawArrays(4, 0, 3);
-            if g.camera == 2 {
-                self.cabin.bind();
-                vec(
-                    self.cabin.loc(c"dash"),
-                    vec4(
-                        aspect,
-                        g.car.steer * 4.45,
-                        g.car.rpm / 8400.,
-                        wet as i32 as f32,
-                    ),
-                );
-                vec(
-                    self.cabin.loc(c"head"),
-                    vec4(
-                        g.motion.accel.x,
-                        g.motion.accel.y,
-                        g.orbit.clamp(-1.12, 1.12),
-                        g.look_up,
-                    ),
-                );
-                glDrawArrays(4, 0, 3);
-            }
             let mut hud = std::mem::take(&mut g.hud);
             hud.draw(g, self.res);
             self.ui.bind();

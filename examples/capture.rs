@@ -53,6 +53,25 @@ fn main() {
                 game.key(6, false);
             }
         }
+        if mode == "leftcabin" || mode == "rightcabin" {
+            game.frame(&mut renderer, w as u32, h as u32, 0.);
+            let unit = h as f32 / 720.;
+            let x = w as f32 * 0.46;
+            let y = h as f32 * 0.34;
+            let yaw = if mode == "leftcabin" { -0.52 } else { 0.52 };
+            game.touch(98, x, y, true);
+            game.touch(98, x + yaw / 0.007 * unit, y, true);
+            for _ in 0..45 { game.advance(physics::DT); }
+        }
+        if mode == "drivecabin" || mode == "brakecabin" {
+            game.key(0, true);
+            for _ in 0..350 { game.advance(physics::DT); }
+            if mode == "brakecabin" {
+                game.key(0, false);
+                game.key(1, true);
+                for _ in 0..35 { game.advance(physics::DT); }
+            }
+        }
         if mode == "coast" {
             let mut video = std::io::BufWriter::new(std::io::stdout().lock());
             let mut pixels = vec![0u8; (w * h * 4) as usize];

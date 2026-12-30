@@ -410,13 +410,9 @@ impl Hud {
         self.arc(p, 17.6, 2.7, 0., TAU, WHITE);
         self.rect(p - vec2(0., 3.), vec2(3.6, 11.), WHITE);
         self.disk(p + vec2(0., 6.9), 2.28, WHITE);
-        let main = if g.camera == 2 {
-            let x = 0.029 * g.motion.accel.x + 0.54 * g.orbit.clamp(-1.12, 1.12);
-            let y = 0.013 * g.motion.accel.y + 0.38 * g.look_up;
-            vec2(w * 0.5 - h * x, h * (0.859 + y))
-        } else {
-            vec2(w * 0.5, h - 121.)
-        };
+        // The speed readout is a game HUD, not a painted instrument cluster.
+        // Keep it anchored when the player looks around the original 3D cabin.
+        let main = vec2(w * 0.5, h - 121.);
         let speed = format!("{:.0}", g.car.speed() * 3.6);
         let gear = if g.car.reverse {
             "R".to_string()

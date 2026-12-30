@@ -1,0 +1,97 @@
+{
+  "sourceSha256": "948a7f101398ffa0e2b44d9690f66455bdbbe6aa19a8b3a93b987e20d879cbf6",
+  "author": "SDC PERFORMANCE",
+  "license": "CC BY 4.0",
+  "sourceURL": "https://sketchfab.com/3d-models/huracan-black-panthertm-f61f211f21c442e68fb4a1fc0cc0d6ea",
+  "groups": {
+    "cockpit": {
+      "vertices": 92770,
+      "triangles": 72079,
+      "indexSize": 4,
+      "bytes": 2070970,
+      "compressedBytes": 854309,
+      "sha256": "a6e164a44715d75bd0a3be3f970d21df819db8cb8c5ac319425537928104b1c9",
+      "compressedSha256": "997c68aa9e3ea8a541266c3402712bf6fa0467f5a27608fda1809a2f97c963b1",
+      "bounds": [
+        [
+          -1.1451276540756226,
+          0.07356192171573639,
+          -2.365119218826294
+        ],
+        [
+          1.1451259851455688,
+          1.150428056716919,
+          2.049370527267456
+        ]
+      ],
+      "quantizedDegeneratesRemoved": 1000
+    },
+    "steering": {
+      "vertices": 764,
+      "triangles": 808,
+      "indexSize": 2,
+      "bytes": 14792,
+      "compressedBytes": 8038,
+      "sha256": "2f5a71c7e3da29ab8abe047ebcb5a55b8deebf7222b2352f8fbcedfe183df1e9",
+      "compressedSha256": "677158833f52b7e0b32e470f0bd34328f2d1f9238a1c294a0dfd516b1d09fe74",
+      "bounds": [
+        [
+          -0.524549126625061,
+          0.532595157623291,
+          -0.7104290127754211
+        ],
+        [
+          -0.1922685205936432,
+          0.8446821570396423,
+          -0.5847582221031189
+        ]
+      ],
+      "quantizedDegeneratesRemoved": 0
+    }
+  },
+  "sourceInteriorTriangles": 25968,
+  "sourceGlazingTrianglesOmitted": 3836,
+  "sourceSteeringTriangles": 808,
+  "steeringPivot": [
+    -0.3580000102519989,
+    0.6859999895095825,
+    -0.6439999938011169
+  ],
+  "steeringAxis": [
+    0.0,
+    0.3400081396102905,
+    0.940422534942627
+  ],
+  "firstPersonEye": [
+    -0.358,
+    0.96,
+    -0.2
+  ],
+  "modifications": "Original cabin components preserved un-decimated; exterior decimated; author glazing omitted for first-person visibility; source steering triangle region separated, no geometry fabricated; engine-native grayscale/graphite material adaptation and existing collision-envelope/scale.",
+  "sourceMaterials": {
+    "Cabonne": 4127,
+    "Material.013": 176,
+    "Black_fond": 2192,
+    "Black_metal": 4660,
+    "CHrom": 1344,
+    "Carrosserie": 24968,
+    "Chrome": 16815,
+    "Color_B04": 1714,
+    "FrontColor": 2020,
+    "Head": 966,
+    "material_4": 1263,
+    "Miroir": 232,
+    "Color_B04_2": 264,
+    "black5": 1266,
+    "black": 1744,
+    "f_light1": 1500,
+    "f_light2": 1892,
+    "f_light3": 1678,
+    "r_light0": 424,
+    "r_light2": 500,
+    "r_light3": 547,
+    "r_light4": 1167,
+    "material": 500,
+    "Toit": 1120
+  }
+}
