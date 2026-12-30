@@ -33,6 +33,9 @@ pub struct Surface {
     pub softness: f32,
     pub dust: f32,
     pub corrugation: f32,
+    pub snow: f32,
+    pub ice: f32,
+    pub winter: f32,
 }
 impl Default for Surface {
     fn default() -> Self {
@@ -45,7 +48,7 @@ impl Surface {
         Self {soil:0.,grass:roughness,loose:0.,mud:0.,water:0.,
               roughness,mu_loss:0.59*roughness,rain:0.,rolling:0.013+0.114*roughness,
               longitudinal:12.5,lateral:9.8,tcs:0.105,abs:0.11,
-              softness:0.,dust:0.,corrugation:0.}
+              softness:0.,dust:0.,corrugation:0.,snow:0.,ice:0.,winter:0.}
     }
     pub fn soil(gravel: f32, grass: f32, relief: Relief, wet: bool) -> Self {
         let soil=gravel.clamp(0.,1.);
@@ -67,7 +70,28 @@ impl Surface {
               abs:(0.11*12.5/longitudinal).clamp(0.11,0.255),
               softness:0.002*soil+0.005*loose+0.005*grass+0.020*mud,
               dust:if wet {0.}else{(soil*0.40+loose*0.60+grass*0.12).clamp(0.,1.)},
-              corrugation:relief.corrugation*soil}
+              corrugation:relief.corrugation*soil,snow:0.,ice:0.,winter:0.}
+    }
+    /// Estimated winter tire/road calibration. Mixtures are sampled per
+    /// contact patch; no global velocity clamp or artificial yaw impulse.
+    pub fn winter(powder:f32,packed:f32,ice:f32,cold:f32,storm:bool)->Self{
+        let cold=cold.clamp(0.,1.);
+        let ice=ice.clamp(0.,cold);
+        let powder=(powder+if storm{0.10*cold*(1.-ice)}else{0.}).clamp(0.,cold-ice);
+        let packed=packed.clamp(0.,(cold-ice-powder).max(0.));
+        let bare=1.-ice-powder-packed;
+        // Friction on cleared winter asphalt, packed snow, loose powder,
+        // and polished ice; representative game coefficients, not Huracán data.
+        let mu=bare*(1.22-0.32*cold)+packed*0.39+powder*0.29+ice*0.14;
+        Self {soil:0.,grass:0.,loose:0.,mud:0.,water:0.,
+            roughness:powder*0.48+packed*0.15+ice*0.018,
+            mu_loss:1.22-mu,rain:0.,rolling:0.013+powder*0.105+packed*0.025+ice*0.002,
+            longitudinal:12.5*bare+9.0*packed+6.5*powder+18.*ice,
+            lateral:9.8*bare+11.5*packed+7.5*powder+24.*ice,
+            tcs:0.105*bare+0.13*packed+0.18*powder+0.065*ice,
+            abs:0.11*bare+0.14*packed+0.19*powder+0.075*ice,
+            softness:powder*0.050+packed*0.009,dust:0.,corrugation:powder*0.16,
+            snow:powder+packed*0.36,ice,winter:cold}
     }
     // Effective contact deflection; does not falsely claim that the world
     // heightfield is permanently deformed. Load is bounded to avoid feedback.

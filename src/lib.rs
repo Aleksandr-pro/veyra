@@ -18,6 +18,7 @@ mod indexed;
 pub mod road;
 pub mod terrain;
 pub mod taiga;
+pub mod winter;
 pub mod scenery;
 mod sea;
 pub mod suspension;
@@ -51,14 +52,14 @@ struct Touch {
     kind: Action,
 }
 
-const PINS: [Vec2; 7] = [START, PLAZA, Vec2::new(-249., -154.), VILLAGE_PIN, garage::PIN, taiga::PIN, taiga::QUARRY_PIN];
+const PINS: [Vec2; 8] = [START, PLAZA, Vec2::new(-249., -154.), VILLAGE_PIN, garage::PIN, taiga::PIN, taiga::QUARRY_PIN, winter::PIN];
 fn pin_row(i:usize)->f32 {-165.+i as f32*57.}
 // Same fitting transform for the visual map and touch hit testing.
 fn map_layout(layout:Vec2)->(Vec2,Vec2,f32) {
     let side=if layout.x<1200.{330.}else{380.};
     let c=vec2(side*0.5,layout.y*0.5);
-    let scale=((layout.x-side-46.)/2360.).min((layout.y-70.)/1100.);
-    let origin=vec2(side+(layout.x-side)*0.5-760.*scale,layout.y*0.5-110.*scale);
+    let scale=((layout.x-side-46.)/4490.).min((layout.y-70.)/1990.);
+    let origin=vec2(side+(layout.x-side)*0.5-1820.*scale,layout.y*0.5-570.*scale);
     (c,origin,scale)
 }
 pub struct Game {
@@ -175,6 +176,7 @@ impl Game {
             5 => (garage::SPAWN, -std::f32::consts::FRAC_PI_2),
             6 => (taiga::PIN, std::f32::consts::FRAC_PI_2),
             7 => (taiga::QUARRY_PIN, std::f32::consts::FRAC_PI_2),
+            8 => (winter::PIN, std::f32::consts::FRAC_PI_2),
             _ => {
                 let q = self.world.nearest(self.car.pos);
                 (
@@ -345,7 +347,7 @@ impl Game {
         let kind = if self.map_open {
             let (c,origin,scale) = map_layout(self.layout);
             let d = p - c;
-            if d.x.abs() < 164. && (d.y - 235.).abs() < 29. {
+            if d.x.abs() < 164. && (d.y - 299.).abs() < 29. {
                 self.pause();
             } else {
                 for (i, pin) in PINS.iter().enumerate() {

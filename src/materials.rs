@@ -45,7 +45,7 @@ fn rgb(map: &Map) -> Vec<u8> {
     assert_eq!(bytes.len(), map.w as usize * map.h as usize * 3);
     bytes
 }
-const EARTH:[Map;22]=[
+const EARTH:[Map;26]=[
     Map{data:include_bytes!("../assets/terrain/gravel_road_color.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/terrain/gravel_road_nrm.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/earth/gravel_color.jpg"),w:768,h:768},
@@ -69,6 +69,10 @@ const EARTH:[Map;22]=[
     Map{data:include_bytes!("../assets/quarry/rocks_ground_01_nrm.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/quarry/quarry_wall_02_color.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/quarry/quarry_wall_02_nrm.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/winter/snow_02_color.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/winter/snow_02_nrm.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/winter/snow_floor_color.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/winter/snow_floor_nrm.jpg"),w:768,h:768},
 ];
 const RURAL:[Map;20]=[
     Map{data:include_bytes!("../assets/rural/weathered_planks_color.jpg"),w:640,h:640},

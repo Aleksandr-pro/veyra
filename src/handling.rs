@@ -78,7 +78,12 @@ impl Steering {
             // only a steering reference, not a lateral force or speed clamp.
             // Wet, gravel and longitudinal input reserve reduce the target.
             let surface = if wet { 0.79 } else { 1. };
-            let grip = surface * (1. - 0.44 * car.roughness.clamp(0., 1.));
+            let winter=car.wheels.iter().map(|w|w.surface.winter).sum::<f32>()*0.25;
+            let grip = if winter>0.001 {
+                let load=car.wheels.iter().map(|w|w.load).sum::<f32>().max(1.);
+                let mu=car.wheels.iter().map(|w|w.load*(1.22-w.surface.mu_loss)).sum::<f32>()/load;
+                (mu/1.22).clamp(0.09,1.)
+            }else{surface * (1. - 0.44 * car.roughness.clamp(0., 1.))};
             let powered_corner = if intentional { 0. } else { 0.25 * smooth((cmd.gas - 0.35) / 0.65) };
             let reserve = (1. - powered_corner
                 - 0.56 * cmd.brake.clamp(0., 1.).powi(2)

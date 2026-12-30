@@ -3,8 +3,8 @@ precision highp float;
 in vec3 xyz;
 in vec2 swell;
 in vec4 projected;
-uniform vec4 eye,sun,params,bedOffset;
-uniform sampler2D waves,depthMap,surfaceView,skyMap;
+uniform vec4 eye,sun,params,bedOffset,winterBedInfo,winterWeather;
+uniform sampler2D waves,depthMap,surfaceView,skyMap,winterBed;
 out vec4 pixel;
 void main(){
  vec3 V=eye.xyz-xyz;
@@ -14,6 +14,11 @@ void main(){
  vec2 uv=(q+bedOffset.xy)*params.zw;
  float shore=textureLod(depthMap,uv,0.).r;
  float depth=mix(6.,6.-shore*12.+xyz.y,1.-smoothstep(.486,.499,max(abs(uv.x-.5),abs(uv.y-.5))));
+ vec2 winterUV=(q+winterBedInfo.xy)*winterBedInfo.zw;
+ if(winterUV.x>0.&&winterUV.y>0.&&winterUV.x<1.&&winterUV.y<1.){
+    float s=textureLod(winterBed,winterUV,0.).r;
+    depth=mix(6.,6.-s*12.+xyz.y,1.-smoothstep(.486,.499,max(abs(winterUV.x-.5),abs(winterUV.y-.5))));
+ }
  vec2 time=vec2(eye.w*.032,eye.w*.012);
  vec3 a=texture(waves,q*vec2(.020,.013)+time,-.55).rgb-.5;
  vec3 b=texture(waves,mat2(.043,.027,-.027,.043)*q-time*.91,-.45).rgb-.5;
@@ -48,5 +53,7 @@ void main(){
  c=mix(c,mix(vec3(.89,.95,.92),vec3(.51,.46,.555),params.x),froth*.9);
  float haze=1.-exp(-dist*.00097);
  c=mix(c,mix(vec3(.71,.79,.88),vec3(.275,.25,.39),params.x),haze);
+ vec3 polar=mix(c*vec3(.73,.88,1.02),vec3(.69,.77,.84),1.-exp(-dist*(.0012+.009*winterWeather.y*winterWeather.y)));
+ c=mix(c,polar,winterWeather.x);
  pixel=vec4(c,0.);
 }

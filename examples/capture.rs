@@ -500,6 +500,38 @@ fn main() {
             for _ in 0..180 {game.advance(physics::DT);}
             if hood{for _ in 0..3{game.key(6,true);game.key(6,false);}}
         }
+        if mode.starts_with("winter-") {
+            let (point,turn,wet)=match mode {
+                "winter-bridge"=>(glam::vec2(2050.,540.),0.,false),
+                "winter-tower"=>(glam::vec2(2120.,598.),0.,false),
+                "winter-entry"=>(veyra::winter::PIN,0.,false),
+                "winter-forest"|"winter-forest-eco"|"winter-forest-ultra"=>(glam::vec2(3210.,690.),0.,false),
+                "winter-ridge"=>(glam::vec2(3610.,795.),0.0,false),
+                "winter-storm"=>(glam::vec2(3230.,1152.),0.,true),
+                "winter-lake"=>(veyra::winter::LAKE-glam::vec2(56.,0.),0.,false),
+                "winter-spray"=>(glam::vec2(3330.,1155.),0.1,true),
+                _=>(veyra::winter::PIN,0.,false),
+            };
+            game.world.wet=wet;
+            let p=game.world.nearest(point);
+            let spawn=if mode=="winter-lake"{point}else{p.pos};
+            game.car=physics::Car::on_surface(&game.world,spawn,road::heading(p.dir)+turn);
+            if mode=="winter-forest-eco"||mode=="winter-forest-ultra" {
+                game.frame(&mut renderer,w as u32,h as u32,0.);
+                game.pause();
+                let unit=(h as f32/720.).min(w as f32/1040.);
+                for i in 0..if mode.ends_with("-eco"){2}else{1}{
+                    game.touch(65+i,w as f32*0.5,h as f32*0.5+61.*unit,true);
+                    game.touch(65+i,w as f32*0.5,h as f32*0.5+61.*unit,false);
+                }
+                if game.paused{game.pause();}
+            }
+            if mode=="winter-spray"{
+                game.key(8,true);game.key(8,false);game.key(0,true);
+                for i in 0..240{if i==145{game.key(3,true);}if i==165{game.key(4,true);}if i==182{game.key(4,false);}game.advance(physics::DT);}
+            }else{for _ in 0..170{game.advance(physics::DT);}}
+            if mode=="winter-map"{game.key(12,true);}
+        }
         if mode.starts_with("taiga-") {
             let (x,z,orbit,wet)=match mode {
                 "taiga-bridge"=>(902.,175.,0.18,false),

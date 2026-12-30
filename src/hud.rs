@@ -102,7 +102,9 @@ impl Hud {
             let d = p - g.car.pos;
             vec2(d.dot(s), -d.dot(f)) * 0.50
         };
-        for route in &g.world.paths {
+        for (i,route) in g.world.paths.iter().enumerate() {
+            // Entire remote sector can be ignored by the live minimap.
+            if g.car.pos.x<1600.&&i>=crate::winter::BRIDGE_ROUTE || g.car.pos.x>3000.&&i<crate::winter::BRIDGE_ROUTE {continue;}
             for pair in route.windows(2).step_by(2).enumerate() {
                 let i = pair.0 * 2;
                 let a = local(route[i].xz());
@@ -364,24 +366,24 @@ impl Hud {
         self.rect(mid,g.layout,0xff123549);
         // Draw the actual connected terrain, not a decorative island marker.
         // Horizontal strips follow the world height field including the channel.
-        for z in (-384..=630).step_by(9) {
+        for z in (-384..=1530).step_by(12) {
             let mut begin=None;
-            for x in (-408..=1932).step_by(9) {
-                let land=g.world.ground(vec2(x as f32,z as f32))>0.45;
+            for x in (-408..=4068).step_by(12) {
+                let land=(x>2820||z<=630)&&g.world.ground(vec2(x as f32,z as f32))>0.45;
                 if land && begin.is_none() {begin=Some(x);}
-                if (!land||x==1932)&&begin.is_some(){
+                if (!land||x==4068)&&begin.is_some(){
                     let a=project(vec2(begin.take().unwrap() as f32,z as f32));
-                    let b=project(vec2(x as f32,z as f32+9.));
-                    self.rect((a+b)*0.5,(b-a).max(Vec2::splat(1.)),0xff355854);
+                    let b=project(vec2(x as f32,z as f32+12.));
+                    self.rect((a+b)*0.5,(b-a).max(Vec2::splat(1.)),if x>2820{0xff7f9fab}else{0xff355854});
                 }
             }
         }
         // Subtle map grid within the chart area.
-        for x in (-400..=1900).step_by(200) {
-            self.line(project(vec2(x as f32,-370.)),project(vec2(x as f32,600.)),0.75,0x12ffffff);
+        for x in (-400..=4000).step_by(300) {
+            self.line(project(vec2(x as f32,-370.)),project(vec2(x as f32,1500.)),0.75,0x12ffffff);
         }
-        for z in (-300..=600).step_by(100) {
-            self.line(project(vec2(-400.,z as f32)),project(vec2(1930.,z as f32)),0.75,0x12ffffff);
+        for z in (-300..=1500).step_by(200) {
+            self.line(project(vec2(-400.,z as f32)),project(vec2(4050.,z as f32)),0.75,0x12ffffff);
         }
         self.label("COSTA LUCE",project(vec2(-50.,-340.)),13.,SOFT);
         self.label("БЕРЁЗОВКА",project(vec2(665.,-32.)),16.,WHITE);
@@ -389,6 +391,9 @@ impl Hud {
         self.label("ТАЙГА",project(vec2(1450.,-120.)),18.,WHITE);
         self.label("КАРЬЕР",project(vec2(1450.,355.)),14.,ACCENT);
         self.label("АРОЧНЫЙ МОСТ",project(vec2(955.,115.)),10.,ACCENT);
+        self.label("НОРДВИК",project(vec2(3460.,580.)),19.,WHITE);
+        self.label("СЕВЕРНЫЙ МОСТ",project(vec2(2360.,530.)),13.,ACCENT);
+        self.label("ЛЕДОВЫЙ ТРЕК",project(crate::winter::LAKE+vec2(0.,115.)),13.,WHITE);
         let north = vec2(g.layout.x - 60., 66.);
         self.label("N", north - vec2(0., 21.), 15., WHITE);
         self.tri(
@@ -410,15 +415,15 @@ impl Hud {
                 self.line(
                     a,
                     b,
-                    if i == 0 || i == BRIDGE_ROUTE || i==crate::taiga::BRIDGE_ROUTE { 2.8 } else { 1.9 },
-                    if i == BRIDGE_ROUTE || i==crate::taiga::BRIDGE_ROUTE { 0xffffab68 } else if i == 0 {0xffe5e7db} else if dirt_route(i){0xffd6ad73}else{0xff88c4b5},
+                    if i == 0 || i == BRIDGE_ROUTE || i==crate::taiga::BRIDGE_ROUTE || i==crate::winter::BRIDGE_ROUTE { 2.8 } else { 1.9 },
+                    if i == BRIDGE_ROUTE || i==crate::taiga::BRIDGE_ROUTE || i==crate::winter::BRIDGE_ROUTE { 0xffffab68 } else if i == 0 {0xffe5e7db} else if dirt_route(i){0xffd6ad73}else{0xff88c4b5},
                 );
                 a = b;
             }
         }
         self.text("VEYRA", c - vec2(0., 265.), 37., WHITE, true, -0.7);
         self.label("БЫСТРЫЙ ПЕРЕЕЗД", c - vec2(0., 209.), 15., ACCENT);
-        for (i, name) in ["ПОБЕРЕЖЬЕ", "ДРИФТ-ПАРК", "ПЕРЕВАЛ", "БЕРЁЗОВКА", "МОЙ ГАРАЖ", "ТАЙГА", "КАРЬЕР"].iter().enumerate()
+        for (i, name) in ["ПОБЕРЕЖЬЕ", "ДРИФТ-ПАРК", "ПЕРЕВАЛ", "БЕРЁЗОВКА", "МОЙ ГАРАЖ", "ТАЙГА", "КАРЬЕР", "НОРДВИК"].iter().enumerate()
         {
             let p = c + vec2(0., crate::pin_row(i));
             self.pill(p, 303., 50., 0xff263947);
@@ -446,12 +451,9 @@ impl Hud {
             p - d * 9. - r * 9.,
             0xff61e2ed,
         );
-        self.pill(c + vec2(0., 235.), 303., 61., WHITE);
-        self.label("ЗА РУЛЬ", c + vec2(0., 235.), 18., 0xff192630);
-        self.line(c+vec2(-132.,298.),c+vec2(-104.,298.),3.,0xffe5e7db);
-        self.label("АСФАЛЬТ",c+vec2(-57.,298.),11.,SOFT);
-        self.line(c+vec2(28.,298.),c+vec2(55.,298.),3.,0xffd6ad73);
-        self.label("ГРУНТ",c+vec2(99.,298.),11.,SOFT);
+        self.pill(c + vec2(0., 299.), 303., 52., WHITE);
+        self.label("ЗА РУЛЬ", c + vec2(0., 299.), 18., 0xff192630);
+
     }
     fn menu(&mut self, g: &Game, res: (i32, i32)) {
         let center = g.layout * 0.5;
@@ -478,7 +480,9 @@ impl Hud {
         for (i, s) in [
             "ПРОДОЛЖИТЬ",
             "НА ПЛОЩАДКУ ДЛЯ ДРИФТА",
-            if g.world.wet {
+            if crate::winter::climate(g.car.pos)>0.5 {
+                if g.world.wet {"ПОГОДА  /  МЕТЕЛЬ"}else{"ПОГОДА  /  СНЕГОПАД"}
+            } else if g.world.wet {
                 "ВЕЧЕР  /  ПОСЛЕ ДОЖДЯ"
             } else {
                 "УТРО  /  СУХАЯ ДОРОГА"

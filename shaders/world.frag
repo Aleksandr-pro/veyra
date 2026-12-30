@@ -16,7 +16,7 @@ float frame(vec2 p,vec2 size,float aa) {
 }
 uniform sampler2D pavement,variation,ground,panorama;
 uniform highp sampler2DArray earthColor,earthNrm,earthRelief,ruralColor,ruralNrm;
-uniform vec4 vehicleDirt,quarryInfo;
+uniform vec4 vehicleDirt,quarryInfo,winterWeather;
 uniform int terrainQuality;
 out vec4 pixel;
 uniform vec4 eye,sun,car,dynamics,cockpitLight,garageInfo;
@@ -255,7 +255,7 @@ void main(){
     if(dot(windowClip,vec4(xyz,1.))<.012) discard;
  }else if(dynamics.w>1.5){
     if(xyz.y<0.)discard;
- }else if(mirrored&&(m==1||m==13||m==2||m==40||m==90||m==91||dot(clipPlane,vec4(xyz,1.))<.003))discard;
+ }else if(mirrored&&(m==1||m==13||m==2||m==40||m==90||m==91||m==100||dot(clipPlane,vec4(xyz,1.))<.003))discard;
  bool panel=m==18||m==22||m==23||m==25||(m>=27&&m<=29);
  vec3 N=normalize(panel?vec3(n.x,0.,n.z):n),V=eye.xyz-xyz;
  float dist=length(V);V/=max(dist,.01);
@@ -274,6 +274,12 @@ void main(){
  vec3 c=albedo;
  if(m==15){pixel=vec4(.027,.023,.026,base.r);return;}
  else if(m==42){float a=1.-smoothstep(.02,1.,length(n.xy));vec3 wetColor=mix(vec3(.66,.76,.80),vec3(.42,.30,.20),base.g);pixel=vec4(wetColor,a*base.r*.68);return;}
+ else if(m==102||m==103||m==104){
+    float d=length(n.xy);float a=1.-smoothstep(m==102?.18:.12,1.,d);
+    float fluff=m==102?.68+.32*tex(n.xy*2.8+xyz.xz*.7):1.;
+    pixel=vec4(mix(vec3(.78,.85,.91),vec3(.98,.99,1.),fluff),a*base.r*(m==102?.72:.98));return;
+ }
+ else if(m==105){pixel=vec4(mix(vec3(.42,.51,.58),vec3(.67,.74,.78),base.g),base.r*.66);return;}
  else if(m==43){pixel=vec4(vec3(.44,.34,.24),base.r);return;}
  else if(m==44){vec3 dirt=mix(vec3(.30,.22,.14),vec3(.135,.091,.064),base.g);if(xyz.x>1060.)dirt=mix(dirt,mix(vec3(.55,.52,.44),vec3(.30,.29,.26),base.g),quarryMask(xyz.xz));pixel=vec4(dirt,base.r);return;}
  else if(m==16||m==41){
@@ -285,8 +291,8 @@ void main(){
  else if(m==7||m==8){
     c=(m==7?vec3(1.,.125,.05)+vec3(.31,.45,.31)*dynamics.x:albedo);
  }else{
-    if(m>=32&&m<=35){
-        vec2 st=(vec2(float(m-32)+.5,1.5)+n.xy*.49)*vec2(.25,.5);
+    if((m>=32&&m<=35)||m==106){
+        vec2 st=(vec2(m==106?1.5:float(m-32)+.5,1.5)+n.xy*.49)*vec2(.25,.5);
         // Bound the LOD so neighbouring atlas cells cannot bleed into the silhouette.
         vec2 dx=dFdx(st),dy=dFdy(st);
         float mip=clamp(log2(max(length(dx*vec2(1024.,512.)),length(dy*vec2(1024.,512.))))-.42,0.,4.4);
@@ -295,6 +301,13 @@ void main(){
         float lit=mask.g/mask.r;
         albedo=mix(albedo,vec3(.31,.21,.118),mask.b/mask.r)*(.16+lit*1.55)*(.96+.27*n.y);
         N=normalize(vec3(n.x,.53+n.y,.32)+vec3(.81,.65,-1.13)*(lit-.53));
+        if(m==106){
+            float snowMask=smoothstep(.46,.76,lit*.68+n.y*.12+tex(xyz.xz*1.7+xyz.y*.82)*.31);
+            snowMask*=1.-.72*clamp(mask.b/mask.r,0.,1.);
+            vec3 frost=mix(vec3(.71,.79,.84),vec3(.94,.97,.99),clamp(lit,0.,1.));
+            albedo=mix(albedo*vec3(.72,.87,.83),frost,snowMask*.91);
+            rough=.84;
+        }
     }else if(m==40){
         vec3 fld=terrainField(uv);
         vec2 st=terrainWarp(uv);
@@ -559,6 +572,36 @@ void main(){
         albedo*=grain*(.89+.21*wear);rough=wet?.39:.57;
         vec3 T=normalize(abs(N.x)<.65?vec3(1.,0.,0.)-N*N.x:vec3(0.,0.,1.)-N*N.z);
         N=normalize(N+(T*(micro.r*2.-1.)+cross(N,T)*(micro.g*2.-1.))*.16);
+    }else if(m==100){
+        // Two photographed snow surfaces, one world-space blend. Actual
+        // per-vertex powder, packed snow and ice are shared with tire physics.
+        float powder=base.r,compacted=base.g,ice=base.b;
+        powder=min(1.-ice,powder+smoothstep(.20,.90,winterWeather.y)*.10*(1.-ice));
+        compacted=min(compacted,max(0.,1.-ice-powder));
+        float snowCoverage=clamp(powder+compacted+ice,0.,1.);
+        vec2 st=uv*.48+vec2(.14*sin(uv.y*.12),.16*cos(uv.x*.095));
+        vec3 soft=texture(earthColor,vec3(st,11.)).rgb;
+        vec3 compact=texture(earthColor,vec3(st*.91,12.)).rgb;
+        vec3 ns=texture(earthNrm,vec3(st,11.)).rgb;
+        vec3 np=texture(earthNrm,vec3(st*.91,12.)).rgb;
+        float macro=0.90+.10*sin(uv.x*.069+sin(uv.y*.041))*cos(uv.y*.073);
+        vec3 fresh=mix(vec3(.86,.91,.94),soft*vec3(1.16,1.18,1.20),.46)*macro;
+        vec3 hard=mix(vec3(.66,.71,.76),compact*vec3(1.03,1.10,1.14),.49);
+        float rime=texture(variation,uv*.115).r;
+        float crackA=1.-smoothstep(.018,.072,abs(sin(uv.x*.27+uv.y*.19+texture(variation,uv*.055).g*6.)));
+        float crackB=1.-smoothstep(.014,.050,abs(sin(uv.x*.11-uv.y*.31+texture(variation,uv*.077).b*4.)));
+        float fractured=clamp(crackA*.72+crackB*.46,0.,1.);
+        vec3 frozen=mix(vec3(.34,.48,.58),vec3(.72,.82,.88),rime*.40+fractured*.48);
+        frozen=mix(frozen,soft*vec3(.96,1.02,1.10),smoothstep(.68,.91,texture(variation,uv*.034).r)*.34);
+        vec3 bare=texture(pavement,uv*.21).rgb*vec3(.62,.69,.77);
+        albedo=bare*(1.-snowCoverage)+fresh*powder+hard*compacted+frozen*ice;
+        albedo*=1.-.17*abs(lateral)*compacted;
+        vec2 slope=(mix(ns.xy,np.xy,compacted/(compacted+powder+.001))*2.-1.)*(1.-ice)*snowCoverage;
+        N=groundNormal(N,slope,.62);
+        rough=mix(.88,.14,ice);
+        soilAO=.95+.05*rime;
+    }else if(m==101){
+        albedo*=.89+.12*tex(uv*3.1+xyz.y*.54);rough=.88;
     }else if(m==90||m==91||m==2){
         vec3 fld=terrainField(uv);
         vec2 st=terrainWarp(uv);
@@ -655,11 +698,24 @@ void main(){
     float nh=max(0.,dot(N,H));
     shadeVal=shadow(N,dist);
     vec3 skyLight=mix(vec3(.42,.375,.35),vec3(.62,.734,.86),N.y*.5+.5);
-    bool terrainMat=m==40||m==2||m==90||m==91||m==95;
+    bool terrainMat=m==40||m==2||m==90||m==91||m==95||m==100||m==101;
     float quarryLight=terrainMat&&uv.x>1060.?quarryMask(uv):0.;
     skyLight=mix(skyLight,vec3(.70,.70,.67),quarryLight*.82);
     float ambient=terrainMat?.98+.10*quarryLight:.84;
     c=albedo*(skyLight*ambient*soilAO+vec3(1.095,.872,.621)*sqrt(nl)*shadeVal);
+    if(winterWeather.x>.001){
+        vec3 cool=albedo*(vec3(.72,.78,.85)*ambient*soilAO+vec3(.94,.99,1.04)*sqrt(nl)*mix(shadeVal,.82,winterWeather.y*.75)*(.75-.52*winterWeather.y));
+        c=mix(c,cool,winterWeather.x);
+    }
+    if(m==100){
+        float icy=base.b;
+        c+=vec3(.64,.81,.93)*pow(nh,mix(28.,115.,icy))*icy*.31*shadeVal;
+        c=mix(c,vec3(.56,.68,.78),icy*pow(1.-nv,4.)*.32);
+        vec2 rel=xyz.xz-car.xy;
+        vec2 ab=abs(vec2(dot(rel,car.zw),dot(rel,vec2(-car.w,car.z))));
+        float contact=smoothstep(.65,1.42,length(ab*vec2(.44,.92)));
+        c*=mix(.49,1.,contact);
+    }
     if(m==4||m==5||m==6||m==14){
         vec3 R=reflect(-V,N);
         vec3 env=reflection(R);
@@ -747,7 +803,7 @@ void main(){
         c=mix(vec3(.074,.066,.056),mix(glass,trim,bars),pane);
     }else if(m==93){c+=reflection(reflect(-V,N))*.13*pow(1.-nv,2.0);}
     else if(m==11) c*=.71;
-    else if(m==9||m==55||m==17||(m>=32&&m<=35))c+=albedo*vec3(.65,.54,.27)*pow(sunward,5.)*shadeVal;
+    else if(m==9||m==55||m==17||m==106||(m>=32&&m<=35))c+=albedo*vec3(.65,.54,.27)*pow(sunward,5.)*shadeVal;
  }
  vec3 haze=mix(vec3(.694,.772,.836),vec3(1.,.794,.58),pow(sunward,6.));
  float air=1.-exp(-dist*(.00097+.00063*sunward*sunward));
@@ -926,7 +982,7 @@ void main(){
     float droplets=smoothstep(.51-amount*.17,.71-amount*.16,blot);
     float low=1.-smoothstep(.32,.90,localPos.y);
     float stain=clamp(amount*(.22+.78*droplets)*low*1.52,0.,.91);
-    vec3 brown=wet?vec3(.24,.17,.115):vec3(.53,.416,.28);
+    vec3 brown=mix(wet?vec3(.24,.17,.115):vec3(.53,.416,.28),vec3(.81,.87,.91),winterWeather.x);
     brown*=.55+.45*max(.15,dot(N,L));
     c=mix(c,brown,stain);
  }
@@ -937,7 +993,12 @@ void main(){
     vec3 bounce=wet?vec3(.33,.37,.48):vec3(.64,.67,.72);
     c+=fill*(albedo*bounce+vec3(.012,.013,.017)*(wet?.5:1.));
  }
+ if(winterWeather.x>.001){
+    haze=mix(haze,mix(vec3(.71,.79,.87),vec3(.70,.76,.82),winterWeather.y),winterWeather.x);
+    float localFog=1.-exp(-dist*(.00145+.014*winterWeather.y*winterWeather.y));
+    air=mix(air,localFog,winterWeather.x);
+ }
  c=mix(c,haze,air);
- c+=vec3(1.,.636,.268)*pow(sunward,15.)*min(.112,dist*.00118)*shadeVal*(wet?.27:1.);
+ c+=vec3(1.,.636,.268)*pow(sunward,15.)*min(.112,dist*.00118)*shadeVal*(wet?.27:1.)*(1.-winterWeather.x*.86);
  pixel=vec4(c,0.);
 }

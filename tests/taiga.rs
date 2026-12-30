@@ -3,7 +3,7 @@ use veyra::{Game,scenery,road::{World,heading,forward},physics::{Car,Input},taig
 #[test]
 fn taiga_roads_connected_shaped_and_drivable(){
  let w=World::new();let mut length=0.;let mut grades=[0f32;9];
- for (id,path) in w.paths.iter().enumerate().skip(10){
+ for (id,path) in w.paths.iter().enumerate().take(19).skip(10){
   for v in path {
    assert!(w.drive_bounds(v.xz())&&w.terrain(v.xz())>3.,"route {id} at {v}");
    assert!(w.road_distance(v.xz())<0.03);

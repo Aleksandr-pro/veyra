@@ -90,7 +90,7 @@ const NORTH_FOREST:&[(f32,f32)]=&[(577.,117.),(553.,85.),(571.,43.),(621.,25.),(
 const SOUTH_SHORE:&[(f32,f32)]=&[(564.,225.),(515.,246.),(543.,296.),(596.,325.),(665.,337.),(727.,316.),(787.,269.),(786.,225.),(748.,215.)];
 const EAST_WOODS:&[(f32,f32)]=&[(752.,122.),(794.,145.),(817.,182.),(795.,211.),(786.,225.)];
 pub const DIRT_WIDTH:f32=3.15;
-pub fn dirt_route(route:usize)->bool { route>=6 && route!=crate::taiga::BRIDGE_ROUTE }
+pub fn dirt_route(route:usize)->bool { (6..crate::winter::BRIDGE_ROUTE).contains(&route) && route!=crate::taiga::BRIDGE_ROUTE }
 pub fn bridge_span(p: Vec2) -> bool {
     ((BRIDGE_START..=BRIDGE_END).contains(&p.x) && (p.y-175.).abs()<28.) || crate::taiga::bridge_span(p)
 }
@@ -125,7 +125,7 @@ pub fn road_y(p: Vec2) -> f32 {
 }
 fn sample(points: &[(f32, f32)], looped: bool) -> Vec<Vec3> { sample_route(points,looped,0) }
 fn sample_route(points: &[(f32, f32)], looped: bool, route:usize) -> Vec<Vec3> {
-    let height=|p|if route>=crate::taiga::BRIDGE_ROUTE{crate::taiga::profile_route(route,p,road_y(p))}else{road_y(p)};
+    let height=|p|if route>=crate::winter::BRIDGE_ROUTE{crate::winter::route_height(route,p)}else if route>=crate::taiga::BRIDGE_ROUTE{crate::taiga::profile_route(route,p,road_y(p))}else{road_y(p)};
     let n = points.len() as i32;
     let at = |i: i32| {
         let (x, z) = points[if looped {
@@ -190,8 +190,8 @@ pub(crate) struct Barrier {
     pub radius: f32,
     pub kind: Material,
 }
-const SIZE_X: usize = 108;
-const SIZE_Z: usize = 52;
+const SIZE_X: usize = 195;
+const SIZE_Z: usize = 92;
 fn cell(x:f32, size:usize)->usize { ((x/24.).floor() as i32+20).clamp(0,size as i32-1) as usize }
 fn idx(p: Vec2) -> usize {
     cell(p.x,SIZE_X) + cell(p.y,SIZE_Z) * SIZE_X
@@ -217,6 +217,8 @@ pub(crate) fn quarry_fine(p:Vec2)->bool{
 pub struct World {
     pub(crate) bed: Vec<f32>,
     quarry_bed: Vec<f32>,
+    pub(crate) winter_bed: Vec<f32>,
+    pub winter_tree_count:usize,
     clearings: Vec<Vec<Obstacle>>,
     pub wet: bool,
     pub garage_open:f32,
@@ -258,6 +260,13 @@ impl World {
             sample_route(crate::taiga::COAST,false,16),
             sample_route(crate::taiga::NORTH,false,17),
             sample_route(crate::taiga::SOUTH,false,18),
+            sample_route(crate::winter::BRIDGE,false,19),
+            sample_route(crate::winter::OUTER,true,20),
+            sample_route(crate::winter::RIDGE,false,21),
+            sample_route(crate::winter::LAKE_ACCESS,false,22),
+            sample_route(crate::winter::FOREST,false,23),
+            sample_route(crate::winter::SLALOM,false,24),
+            sample_route(crate::winter::EAST,false,25),
         ];
         let mut segments = vec![];
         let mut buckets = vec![vec![]; SIZE_X * SIZE_Z];
@@ -284,6 +293,7 @@ impl World {
         let mut world = Self {
             bed: Vec::new(),
             quarry_bed: Vec::new(),
+            winter_bed:Vec::new(),winter_tree_count:0,
             clearings:vec![vec![];SIZE_X*SIZE_Z],
             wet: false,
             garage_open:0.,
@@ -313,6 +323,10 @@ impl World {
             let exact=world.landform(p,d)-0.105*(1.-smooth((d-8.)/5.))-0.115*world.gravel_at(p);
             let margin=(p-QUARRY_FINE_ORIGIN).min(QUARRY_FINE_MAX-p).min_element();
             ground+(exact-ground)*smooth(margin/15.)
+        }).collect();
+        world.winter_bed=(0..crate::winter::NX*crate::winter::NZ).map(|i|{
+            let p=crate::winter::grid(i);
+            crate::winter::ground_height(&world,p,world.road_distance(p))
         }).collect();
         world
     }
@@ -366,6 +380,16 @@ impl World {
         }
         hit.dist = hit.dist.sqrt();
         hit
+    }
+    fn winter_bridge_nearest(&self,p:Vec2)->Option<Nearest>{
+        let mut best:Option<Nearest>=None;
+        for &i in &self.buckets[idx(p)]{
+            let s=&self.segments[i];if s.route!=crate::winter::BRIDGE_ROUTE{continue;}
+            let t=(p-s.a.xz()).dot(s.dir).clamp(0.,s.len);
+            let a=s.a.lerp(s.b,t/s.len);let d=p.distance(a.xz());
+            if best.as_ref().is_none_or(|b|d<b.dist){best=Some(Nearest{dist:d,pos:a.xz(),dir:s.dir,height:a.y,route:s.route});}
+        }
+        best
     }
     pub fn road_distance(&self, p: Vec2) -> f32 {
         if self.flat_test { return 0.; }
@@ -426,6 +450,8 @@ impl World {
     pub fn surface_at(&self,p:Vec2,d:f32)->Surface {
         let offroad=smooth((d-WIDTH)/1.7);
         if self.flat_test{return self.flat_test_surface;}
+        if p.x>2450. && crate::winter::climate(p)>0. {return crate::winter::surface(self,p,d);}
+        if p.x>1750.&&d<15. {let q=self.nearest(p);if q.route==crate::winter::BRIDGE_ROUTE&&d<crate::winter::half_width(q.route,p.x){return Surface::legacy(0.);}}
         if crate::garage::paved_at(p,d){return Surface::legacy(0.);}
         if p.x<500. {
             // Off the old asphalt the same grass/soft soil model applies.
@@ -486,6 +512,15 @@ impl World {
     }
     pub fn terrain_at(&self, p: Vec2, d: f32) -> f32 {
         if self.flat_test {return 6.;}
+        if p.x>1750.&&p.x<2950.&&d<17. {
+            let q=self.nearest(p);
+            if q.route==crate::winter::BRIDGE_ROUTE{
+                let width=crate::winter::half_width(q.route,p.x);
+                if d<width+0.55{return q.height;}
+                let g=self.ground(p);return q.height+(g-q.height)*smooth((d-width-0.55)/3.);
+            }
+        }
+        if p.x>2820.{return self.ground(p);}
         if crate::garage::paved_at(p,d){return crate::garage::apron_height(p);}
         // Dirt has narrower, naturally sloping shoulders. Only apply this
         // where a dirt route actually dominates; paved junctions stay level.
@@ -512,6 +547,17 @@ impl World {
     }
     pub fn ground(&self, p: Vec2) -> f32 {
         if self.flat_test{return 6.;}
+        if p.x>1989. {
+            if crate::winter::contains(p)&&!self.winter_bed.is_empty(){
+                let q=(p-crate::winter::ORIGIN)/crate::winter::STEP;
+                let nx=crate::winter::NX;let nz=crate::winter::NZ;
+                let i=(q.x as usize).min(nx-2);let j=(q.y as usize).min(nz-2);
+                let k=i+j*nx;let x=q.x-i as f32;let z=q.y-j as f32;
+                let a=self.winter_bed[k];let b=self.winter_bed[k+nx];let c=self.winter_bed[k+nx+1];let d=self.winter_bed[k+1];
+                return a*(1.-x.max(z))+c*x.min(z)+b*(z-x).max(0.)+d*(x-z).max(0.);
+            }
+            return -6.;
+        }
         if quarry_fine(p)&&!self.quarry_bed.is_empty(){
             let q=(p-QUARRY_FINE_ORIGIN)/QUARRY_FINE_STEP;
             let i=(q.x as usize).min(QUARRY_FINE_X-2);let j=(q.y as usize).min(QUARRY_FINE_Z-2);
@@ -536,6 +582,20 @@ impl World {
         a * (1. - x.max(z)) + c * x.min(z) + b * (z - x).max(0.) + d * (x - z).max(0.)
     }
     fn landform(&self, p: Vec2, d: f32) -> f32 {
+        if p.x>1750.&&d<24. {
+            if let Some(q)=self.winter_bridge_nearest(p){
+                let width=crate::winter::half_width(q.route,q.pos.x);
+                if q.dist<width+8.{
+                    // Cut the original hillside to the new abutment's full
+                    // width, including the join where an old dirt road could
+                    // otherwise become the nearest route and pierce asphalt.
+                    let h=crate::taiga::natural(p);
+                    let bed=(q.height-0.46).min(h);
+                    let edge=smooth((q.dist-width-2.5)/5.5);
+                    return bed+(h-bed)*edge;
+                }
+            }
+        }
         if p.x>855. {
             if p.distance(crate::taiga::PIN)<22. && d<11. {return 12.;}
             if crate::taiga::bridge_span(p) {
@@ -661,7 +721,7 @@ impl World {
         &self.solids[idx(p)]
     }
     pub fn drive_bounds(&self,p:Vec2)->bool {
-        p.x>=-381. && p.x<=1930. && if p.x>855.{(-350.0..=630.).contains(&p.y)}else if p.x>500.{(-381.0..=420.0).contains(&p.y)}else{p.y.abs()<=381.}
+        p.x>=-381. && p.x<=4050. && if p.x>1750.{(-350.0..=1530.).contains(&p.y)}else if p.x>855.{(-350.0..=630.).contains(&p.y)}else if p.x>500.{(-381.0..=420.0).contains(&p.y)}else{p.y.abs()<=381.}
     }
     pub fn start(&self) -> (Vec2, f32) {
         let hit = self.nearest(START);

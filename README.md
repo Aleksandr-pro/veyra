@@ -1,10 +1,17 @@
 # VEYRA · Costa Luce
 
-**Игровая альфа 0.6.5 Preview · Sport Grip** · Android ARM64, OpenGL ES 3.0
+**Игровая альфа 0.7.0 Preview · Nordvik — Вечная зима** · Android ARM64, OpenGL ES 3.0
 
-[Скачать 0.6.5 Preview APK напрямую](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.6.5-preview/VEYRA-0.6.5-preview-arm64.apk) · [Предыдущая 0.6.4](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.6.4-preview/VEYRA-0.6.4-preview-arm64.apk) · [Контрольная сумма](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.6.5-preview/SHA256SUMS) · [Физика и тесты](docs/SPORT-GRIP.md)
+[Скачать 0.7.0 Preview APK напрямую](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.7.0-preview/VEYRA-0.7.0-preview-arm64.apk) · [Предыдущая 0.6.5](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.6.5-preview/VEYRA-0.6.5-preview-arm64.apk) · [Контрольная сумма](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.7.0-preview/SHA256SUMS) · [Зимний движок и физика](docs/NORDVIK.md)
 
-**Отдельная версия:** `physics/sport-grip`. Все прежние релизы, ассеты и игровая карта сохранены.
+**Отдельная версия:** `world/nordvik-winter`. Старые острова остались на своих местах; дополнен только восточный узел Тайги.
+
+### 0.7.0 Preview · Нордвик
+
+- Четырёхполосный вантовый мост с изгибами длиной 1,57 км, новый остров смещён относительно старой цепочки. Более 6 км связанных зимних трасс, лес, замёрзшее озеро для дрифта и быстрый переезд.
+- Укатанный снег, глубокий снег, ледяные участки и частично очищенная дорога — индивидуальное сцепление каждого колеса, ABS/TCS/AWD, погружение в снег, сопротивление качению, грунтовые колеи, следы шин и снежные облака.
+- Переключаемый снегопад/метель, ветер, туман, фотоматериалы снеговых поверхностей, обледенелые хвойные кроны. Плотность частиц ограничена графическим профилем.
+- Раздельный сектор рельефа, BVH и индексация, согласованные низкие и высокие LOD зимнего рельефа, BVH морской поверхности. Графическое качество существующих островов не снижено.
 
 ### 0.6.5 Preview · Sport Grip
 
@@ -64,7 +71,7 @@
 
 [Стеллажи и коробки](docs/workshop-storage.jpg) · [Верстак](docs/workshop-bench.jpg) · [Четыре рабочих зоны](docs/workshop-overview.jpg) · [Прозрачное остекление](docs/garage-glass-inside.jpg) · [Карта](docs/my-garage-map.jpg)
 
-Для Android 8.0 и новее, ARM64 и OpenGL ES 3.0 скачай APK и открой его в «Загрузках». **VEYRA 0.6.5 Preview** — отдельный пакет, устанавливаемый рядом со старой версией. Обычный APK обновляется при совпадении подписи. Игра нативная, без браузера.
+Для Android 8.0 и новее, ARM64 и OpenGL ES 3.0 скачай APK и открой его в «Загрузках». **VEYRA 0.7.0 Preview** — отдельный пакет, устанавливаемый рядом со старой версией. Обычный APK обновляется при совпадении подписи. Игра нативная, без браузера.
 
 ### 0.5.2 · Workshop Detail
 

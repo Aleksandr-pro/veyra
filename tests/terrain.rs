@@ -28,7 +28,7 @@ fn soils_are_distinct_and_water_is_spatial(){
     assert!(muddy.water>0.02&&muddy.rain>0.08&&muddy.rolling>gravel.rolling&&muddy.sinkage(4100.)>0.015&&muddy.dust==0.);
     assert!(grass.grass==1.&&grass.mu_loss>packed.mu_loss&&grass.rolling>packed.rolling);
     let mut w=World::new();let mut shallow=(Vec2::ZERO,0.);
-    for path in &w.paths[6..] {for p in path.iter().step_by(2){
+    for path in &w.paths[6..19] {for p in path.iter().step_by(2){
         let pos=p.xz();let q=w.nearest(pos);
         for offset in [-1.7,-0.92,0.,0.92,1.7] {
             let p=pos+right(q.dir)*offset;

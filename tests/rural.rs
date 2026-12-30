@@ -15,7 +15,7 @@ fn new_rural_architecture_has_distinct_geometry_and_materials(){
     for m in [45,46,47,48,49,50,51,52,53,54,55]{assert!(material[m]>100,"missing material {m}");}
     assert!(normal_count>80000);
     // Original lots and road topology remain connected.
-    assert_eq!(w.paths.len(),19);
+    assert_eq!(w.paths.len(),26);
     for p in [vec2(592.,149.),vec2(642.,201.),vec2(692.,149.)] {
         assert!(w.nearby(p).iter().any(|o|o.center.distance(p)<0.01&&o.radius>4.8));
     }

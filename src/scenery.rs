@@ -103,6 +103,8 @@ mod village;
 mod russian;
 #[path="taiga_scene.rs"]
 mod taiga_scene;
+#[path="winter_scene.rs"]
+mod winter_scene;
 // One canonical skin for dirt paths and intersections. The old ribbon
 // overlays could cross each other and the coarse terrain; a world-aligned
 // cell now has exactly one set of faces in each selected LOD.
@@ -395,7 +397,7 @@ pub fn build(w: &mut World) -> MapMesh {
         }
     }}
     drop(normals);
-    for path_id in 0..w.paths.len() {
+    for path_id in 0..crate::winter::BRIDGE_ROUTE {
         let pts = w.paths[path_id].clone();
         if dirt_route(path_id){dirt_details(&mut b,w,&pts,path_id);continue;}
         let last = pts.len() - 1;
@@ -784,5 +786,7 @@ pub fn build(w: &mut World) -> MapMesh {
             v.n[3] = ((p.x * 0.25 + p.z * 0.109).sin() * 126.) as i8;
         }
     }
-    b.pack(flora::meadow(w, &houses))
+    let mut map=b.pack(flora::meadow(w, &houses));
+    winter_scene::append(&mut map,w);
+    map
 }

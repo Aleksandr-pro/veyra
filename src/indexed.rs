@@ -27,11 +27,11 @@ pub(crate) struct DrawTile {pub(crate) legacy:Tile,pub(crate) bounds:Bounds,pub(
 struct Flags {reflects:bool,uses:bool,class:Option<u8>,cutout:bool}
 impl Flags{
     fn add(&mut self,m:u8){
-        self.reflects|=!matches!(m,1|2|13|40|90|91);
+        self.reflects|=!matches!(m,1|2|13|40|90|91|100);
         self.uses|=matches!(m,1|13|40);
-        let class=match m{40=>1,2|90|91=>2,_=>0};
+        let class=match m{40=>1,2|90|91=>2,100=>5,_=>0};
         self.class=Some(match self.class {None=>class,Some(c) if c==class=>class,_=>0});
-        self.cutout|=m==17||(32..=35).contains(&m);
+        self.cutout|=m==17||m==106||(32..=35).contains(&m);
     }
     fn chunk(self,bounds:Bounds,first:usize,count:usize)->Chunk{Chunk{bounds,first,count,reflects_wet:self.reflects,uses_wet:self.uses,terrain_class:self.class.unwrap_or(0),shadow_cutout:self.cutout}}
 }

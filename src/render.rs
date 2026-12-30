@@ -59,6 +59,7 @@ pub struct Renderer {
     scene: WorldProgram,
     road_scene:WorldProgram,
     ground_scene:WorldProgram,
+    winter_scene:WorldProgram,
     sky: Program,
     post: Program,
     ui: Program,
@@ -256,6 +257,7 @@ impl Renderer {
             let road_scene=WorldProgram::new_material(Some(40));
             // IDs 2, 90 and 91 share the exact same natural-ground path.
             let ground_scene=WorldProgram::new_material(Some(90));
+            let winter_scene=WorldProgram::new_material(Some(100));
             let glass_shader=Program::new(include_str!("../shaders/world.vert"),include_str!("../shaders/garage_glass.frag"));
             glass_shader.sampler(c"grain",0);
             glass_shader.sampler(c"panorama",6);
@@ -308,7 +310,7 @@ impl Renderer {
             let tire=IndexedBuffer::from_vertices(&huracan::wheel().0);
             let caliper=IndexedBuffer::from_vertices(&huracan::caliper().0);
             Self {
-                scene,road_scene,ground_scene,
+                scene,road_scene,ground_scene,winter_scene,
                 sky,
                 post,
                 ui,
@@ -439,17 +441,17 @@ impl Renderer {
         self.triangles += 4 * self.visible.len();
     }
     fn map_program(&self,class:u8)->&Program{
-        match class {1=>&self.road_scene.p,2=>&self.ground_scene.p,3=>&self.depth_solid,4=>&self.depth,_=>&self.scene.p}
+        match class {1=>&self.road_scene.p,2=>&self.ground_scene.p,5=>&self.winter_scene.p,3=>&self.depth_solid,4=>&self.depth,_=>&self.scene.p}
     }
-    unsafe fn setup_terrain_programs(&self,camera:&Camera,eye:Vec4,sun:Vec4,car:Vec4,dyns:Vec4,lamps:&[Vec4;4],mirror:Mat4,garage:Vec4,quarry:Vec4){
-        for p in [&self.road_scene,&self.ground_scene]{
+    unsafe fn setup_terrain_programs(&self,camera:&Camera,eye:Vec4,sun:Vec4,car:Vec4,dyns:Vec4,lamps:&[Vec4;4],mirror:Mat4,garage:Vec4,quarry:Vec4,weather:Vec4){
+        for p in [&self.road_scene,&self.ground_scene,&self.winter_scene]{
             p.p.bind();mat(p.vp,camera.vp);mat(p.model,Mat4::IDENTITY);
             vec(p.eye,eye);vec(p.sun,sun);vec(p.car,car);vec(p.dyns,dyns);vec(p.cockpit_light,Vec4::ZERO);
             mat(p.light,self.light);mat(p.p.loc(c"mirroredVP"),mirror);
             glUniform1i(p.p.loc(c"terrainQuality"),self.quality);
             glUniform4fv(p.p.loc(c"lamps[0]"),4,lamps.as_ptr().cast());
             vec(p.p.loc(c"garageInfo"),garage);vec(p.p.loc(c"quarryInfo"),quarry);
-            vec(p.p.loc(c"vehicleDirt"),Vec4::ZERO);
+            vec(p.p.loc(c"vehicleDirt"),Vec4::ZERO);vec(p.p.loc(c"winterWeather"),weather);
         }
         self.scene.p.bind();
     }
@@ -473,8 +475,8 @@ impl Renderer {
             // Preserve the existing ranges, LOD cutovers and sea/garage
             // reflection rules; tighten only actual visibility within them.
             if parent.lod!=0 {
-                let near=parent.lod_center.distance(cam.pos.xz())<[92.,128.,164.][quality];
-                if (parent.lod==1||parent.lod==3)!=near{continue;}
+                let near=parent.lod_center.distance(cam.pos.xz())<if parent.lod>=7{[116.,156.,196.][quality]}else{[92.,128.,164.][quality]};
+                if matches!(parent.lod,1|3|7)!=near{continue;}
             }
             let delta=parent.center-cam.pos;let dist=delta.length();
             if parent.center.x>500.&&parent.range==152.&&dist>[86.,122.,152.][quality]+parent.radius{continue;}
@@ -608,7 +610,10 @@ impl Renderer {
                 if door_in_view {self.garage_doors.all(); self.draws+=1;self.triangles+=self.garage_doors.count as usize/3;}
                 self.garage_door_shadow=gate_open;
             }
-            let wet = g.world.wet;
+            let cold=crate::winter::climate(cam.pos.xz());
+            let storm=if g.world.wet {0.85+0.15*(g.clock*0.18).sin()}else{0.10+0.07*(g.clock*0.12).sin()};
+            let weather=vec4(cold,storm*cold,0.,0.);
+            let wet = g.world.wet&&cold<0.25;
             let main_frustum=Frustum::from_matrix(cam.vp);
             // Those three road materials are the only clients of the local
             // wet mirror. Their shader samples the rendered reflection only
@@ -722,6 +727,7 @@ impl Renderer {
             vec(self.scene.p.loc(c"windowClip"),window_clip);
             glUniform4fv(self.scene.p.loc(c"lamps[0]"), 4, lamps.as_ptr().cast());
             vec(self.scene.sun, l);
+            vec(self.scene.p.loc(c"winterWeather"),weather);
             let quarry=g.world.quarry_machine.map_or(Vec4::ZERO,|p|vec4(p.x,p.y,1.,0.));
             vec(self.scene.p.loc(c"quarryInfo"),quarry);
             let garage_info=vec4(crate::garage::CENTER.x,crate::garage::floor(),crate::garage::CENTER.y,gate_open);
@@ -773,7 +779,7 @@ impl Renderer {
                     let inside = pass == 0 && g.camera == 2;
                     let shell = if inside { &self.cockpit } else { &self.body };
                     if inside { vec(self.scene.cockpit_light, Vec4::X); }
-                    else {vec(self.scene.p.loc(c"vehicleDirt"),Vec4::from_array(g.car.grime));}
+                    else {vec(self.scene.p.loc(c"vehicleDirt"),Vec4::from_array(std::array::from_fn(|i|g.car.grime[i].max(g.car.snow_coating[i]*cold))));}
                     if object_frustum.classify(shell.bounds.transformed(cam.body))!=Visibility::Outside{
                         shell.all();self.triangles+=shell.count as usize/3;self.draws+=1;
                     }
@@ -808,7 +814,7 @@ impl Renderer {
                 mat(self.scene.model, Mat4::IDENTITY);
                 vec(self.scene.p.loc(c"vehicleDirt"),Vec4::ZERO);
 
-                if pass==0{self.setup_terrain_programs(camera,eye,l,car,dyns,&lamps,mirrored.vp,garage_info,quarry);}
+                if pass==0{self.setup_terrain_programs(camera,eye,l,car,dyns,&lamps,mirrored.vp,garage_info,quarry,weather);}
                 self.draw_map(camera, aspect, false, pass,if pass==3{window_clip}else{plane});
                 if door_in_view && self.garage_doors.count>0 {
                     self.garage_doors.all();self.draws+=1;self.triangles+=self.garage_doors.count as usize/3;
@@ -821,6 +827,7 @@ impl Renderer {
                 vec(self.sky.loc(c"eye"), eye);
                 vec(self.sky.loc(c"sun"), l);
                 vec(self.sky.loc(c"dynamics"), dyns);
+                vec(self.sky.loc(c"winterWeather"),weather);
                 glBindVertexArray(self.empty);
                 glDrawArrays(4, 0, 3);
                 if pass==1 {self.draw_glass(camera,eye,l,wet,None);}
@@ -839,7 +846,7 @@ impl Renderer {
             self.scene.p.bind();
             mat(self.scene.vp,cam.vp);mat(self.scene.model,Mat4::IDENTITY);
             vec(self.scene.eye,cam.pos.extend(g.clock));
-            g.effects.mesh(cam.dir);
+            g.effects.mesh_quality(cam.dir,quality);
             if !g.effects.mesh.0.is_empty() {
                 bind(0, self.noise);
                 bind(1, self.shadow.depth);
@@ -867,7 +874,7 @@ impl Renderer {
             );
             let spot = cam.vp * sun.extend(0.);
             let sun_uv = vec2(spot.x, spot.y) / spot.w.max(0.001) * 0.5 + 0.5;
-            let visible = (if crate::garage::inside(cam.pos.xz()){0.}else{1.}) * smooth((spot.w - 0.42) * 4.)
+            let visible = (1.-cold*0.92)*(if crate::garage::inside(cam.pos.xz()){0.}else{1.}) * smooth((spot.w - 0.42) * 4.)
                 * smooth((1.08 - sun_uv.x) * 6.)
                 * smooth((sun_uv.x + 0.08) * 6.)
                 * smooth((1.07 - sun_uv.y) * 5.);

@@ -2,7 +2,7 @@
 precision highp float;
 in vec2 uv;
 out vec4 pixel;
-uniform vec4 eye,sun,dynamics;
+uniform vec4 eye,sun,dynamics,winterWeather;
 uniform mat4 inv_vp;
 uniform sampler2D panorama;
 void main(){
@@ -23,5 +23,8 @@ void main(){
     sky+=vec3(1.,.39,.12)*(.19*pow(at,15.)+.55*pow(at,180.)+.59*pow(at,1500.));
  }
  sky=mix(sky,vec3(1.,.979,.804),smoothstep(.99981,.99988,at));
- pixel=vec4(sky,smoothstep(.956,1.,at));
+ vec3 polar=mix(vec3(.78,.84,.90),mix(vec3(.40,.54,.72),vec3(.78,.85,.92),cloud),smoothstep(0.,.30,h));
+ polar=mix(polar,vec3(.72,.77,.83)+cloud*.045,winterWeather.y*.87);
+ sky=mix(sky,polar,winterWeather.x);
+ pixel=vec4(sky,smoothstep(.956,1.,at)*(1.-winterWeather.x*.88));
 }

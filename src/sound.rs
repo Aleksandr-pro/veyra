@@ -6,6 +6,7 @@ static RPM: AtomicU32 = AtomicU32::new(930);
 static LOAD: AtomicU32 = AtomicU32::new(0);
 static SKID: AtomicU32 = AtomicU32::new(0);
 static SURFACE: AtomicU32 = AtomicU32::new(0);
+static WINTER: AtomicU32 = AtomicU32::new(0);
 static DRIVE: AtomicU32 = AtomicU32::new(0);
 static SPEED: AtomicU32 = AtomicU32::new(0);
 static HIT: AtomicU32 = AtomicU32::new(0);
@@ -34,6 +35,7 @@ impl Audio {
     pub fn quiet(&mut self) {
         HIT.store(0, Ordering::Relaxed);
         VOLUME.store(0, Ordering::Relaxed);
+        WINTER.store(0,Ordering::Relaxed);
         #[cfg(target_os = "android")]
         {
             self.native = None;
@@ -63,6 +65,9 @@ impl Audio {
                 }
             }
         }
+        let cold=crate::winter::climate(car.pos);
+        WINTER.store((car.snow_mix*255.)as u32|(((car.ice_mix*255.)as u32)<<8)|(((cold*if wet{1.}else{0.12}*255.)as u32)<<16),Ordering::Relaxed);
+        let wet=wet&&cold<0.25;
         RPM.store(car.rpm as u32, Ordering::Relaxed);
         LOAD.store((car.engine_load * 1000.) as u32, Ordering::Relaxed);
         SURFACE.store(
@@ -263,6 +268,7 @@ pub struct Synth {
     stone:f32,
     mud:f32,
     water:f32,
+    snow:f32,ice:f32,storm:f32,
     wet: f32,
     skid: f32,
     gain: f32,
@@ -292,7 +298,7 @@ impl Default for Synth {
             pulse_target: 1., rpm: 930., gas: 0., pedal: 0.,
             lift: 0., cut: 0., rumble: 0., cabin: 0., cabin_filter: 0.,
             cabin_low: 0., slow: 0., body: 0., mid: 0., bright: 0.,
-            grit_low: 0., side_low: 0., speed: 0., dirt: 0., stone:0.,mud:0.,water:0.,wet: 0.,
+            grit_low: 0., side_low: 0., speed: 0., dirt: 0., stone:0.,mud:0.,water:0.,snow:0.,ice:0.,storm:0.,wet: 0.,
             skid: 0., gain: 0., exhaust_filter: 0., pipe: [0.; PIPE], pipe_at: 0,
             tire_a: Band::default(), tire_b: Band::default(), road_band: Band::default(),
             random: 0x7fc31128, side_random: 0xe1410ab1,
@@ -327,6 +333,10 @@ impl Synth {
         let stone=((surface>>18)&31)as f32/31.;
         let mud=((surface>>23)&31)as f32/31.;
         let water=((surface>>28)&15)as f32/15.;
+        let winter=WINTER.load(Ordering::Relaxed);
+        let snow=(winter&255)as f32/255.;
+        let ice=((winter>>8)&255)as f32/255.;
+        let storm=((winter>>16)&255)as f32/255.;
         let drive = DRIVE.load(Ordering::Relaxed);
         let throttle = (drive & 255) as f32 / 255.;
         let cut = ((drive >> 8) & 255) as f32 / 255.;
@@ -409,6 +419,7 @@ impl Synth {
             lp(&mut self.dirt, gravel, slow_a);
             lp(&mut self.stone,stone,slow_a);lp(&mut self.mud,mud,slow_a);lp(&mut self.water,water,slow_a);
             lp(&mut self.wet, wet, slow_a);
+            lp(&mut self.snow,snow,slow_a);lp(&mut self.ice,ice,slow_a);lp(&mut self.storm,storm,slow_a);
             lp(&mut self.skid, skid, skid_a);
             lp(&mut self.speed, speed, speed_a);
             lp(&mut self.gain, gain, gain_a);
@@ -492,11 +503,16 @@ impl Synth {
             // Mud damps sharp grains; shallow pooled water produces an actual
             // short broad spray layer, driven by averaged contact depth.
             rush+=rolling*(self.mud*(body-slow)*0.17+self.water*((mid-body)*0.22+diff*0.30))*(0.45+0.55*self.speed.min(18.)/18.);
+            // Broad, granular crunch and icy scrape replace dry rubber rasp
+            // on winter contact. Gust noise is audible even at rest.
+            let crunch=(body-slow)*0.19+(mid-body)*0.24+diff*0.041;
+            rush+=rolling*self.snow*crunch*(0.64+slow*2.0)
+                +rolling*self.ice*(mid-body)*0.055+self.storm*(body-slow)*0.16;
             self.grit *= grit_decay;
             let t1 = self.tire_a.tick(n, tire_a);
             let t2 = self.tire_b.tick(n, tire_b);
             let slip = self.skid * (0.60 + 0.40 * self.skid);
-            let tire = slip * (0.30 * (mid - body) + 0.37 * t1
+            let tire = slip * (1.-0.70*self.snow-0.24*self.ice).max(0.08) * (0.30 * (mid - body) + 0.37 * t1
                 + 0.14 * (1. - 0.65 * self.dirt) * t2
                 + diff * (0.12 + self.dirt * 0.10))
                 * (0.68 + 0.32 * rolling.min(1.)) * (1. + 0.28 * slow);

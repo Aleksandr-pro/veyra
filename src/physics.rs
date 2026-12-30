@@ -98,7 +98,8 @@ pub struct Car {
     pub stone_mix:f32,
     pub mud_mix:f32,
     pub water_mix:f32,
-    pub grime:[f32;4],
+    pub snow_mix:f32, pub ice_mix:f32,
+    pub grime:[f32;4],pub snow_coating:[f32;4],
     pub shift_pulse: f32,
     pub brake: f32,
     /// Normalized extra boost (not a claim of measured pressure).
@@ -137,7 +138,7 @@ impl Car {
             engine_load: 0.,
             road_noise: 0.,
             roughness: 0.,
-            soil_mix:0.,stone_mix:0.,mud_mix:0.,water_mix:0.,grime:[0.;4],
+            soil_mix:0.,stone_mix:0.,mud_mix:0.,water_mix:0.,snow_mix:0.,ice_mix:0.,grime:[0.;4],snow_coating:[0.;4],
             shift_pulse: 0.,
             brake: 0.,
             boost: 0.,
@@ -400,21 +401,24 @@ impl Car {
         self.ride.step(ground, self.accel, speed);
         let mut level = 0.;
         let mut dirt = 0.;
-        let (mut soil,mut stone,mut mud,mut water)=(0.,0.,0.,0.);
+        let (mut soil,mut stone,mut mud,mut water,mut snow,mut ice)=(0.,0.,0.,0.,0.,0.);
         for (i, patch) in patches.iter().enumerate() {
             let weight = 0.25 * smooth(self.ride.loads[i] / 1600.);
             let surface=patch.1;
             dirt+=surface.roughness*weight;
             soil+=surface.soil*weight;stone+=surface.loose*weight;
-            mud+=surface.mud*weight;water+=smooth(surface.water/0.02)*weight;
+            mud+=surface.mud*weight;water+=smooth(surface.water/0.02)*weight;snow+=surface.snow*weight;ice+=surface.ice*weight;
             level += weight * (patch.2.abs() * 92. + 0.085 + 0.32 * surface.roughness+0.22*surface.corrugation);
             let spray=(surface.dust*0.24+surface.mud*0.66+surface.water*8.)*smooth(speed/9.);
             let wash=if world.wet && !crate::garage::inside(self.pos){0.014*(1.-surface.soil)*smooth(speed/20.)}else{0.002};
             self.grime[i]=(self.grime[i]+DT*(spray*(1.-self.grime[i])*0.092-wash*self.grime[i])).clamp(0.,1.);
+            let accumulation=surface.snow*smooth(speed/8.)*weight*0.20;
+            let melt=0.08*(1.-surface.winter)+0.005;
+            self.snow_coating[i]=(self.snow_coating[i]+DT*(accumulation*(1.-self.snow_coating[i])-melt*self.snow_coating[i])).clamp(0.,1.);
         }
         self.roughness += (dirt - self.roughness) * 0.13;
         self.soil_mix+=(soil-self.soil_mix)*0.12;self.stone_mix+=(stone-self.stone_mix)*0.12;
-        self.mud_mix+=(mud-self.mud_mix)*0.12;self.water_mix+=(water-self.water_mix)*0.20;
+        self.mud_mix+=(mud-self.mud_mix)*0.12;self.water_mix+=(water-self.water_mix)*0.20;self.snow_mix+=(snow-self.snow_mix)*0.18;self.ice_mix+=(ice-self.ice_mix)*0.18;
         self.road_noise += (level.min(1.) * smooth(speed / 8.) - self.road_noise) * 0.23;
         // EPA stock road-load C=0.3653 N/(m/s)^2; the front/rear aero
         // package is an estimate for the widebody, not a measured CFD value.
@@ -428,7 +432,7 @@ impl Car {
             let front = i < 2;
             let surface=patches[i].1;
             let load = self.ride.loads[i];
-            let rain = if world.wet && !crate::garage::inside(self.pos+r*x+f*y) {
+            let rain = if world.wet && surface.winter<0.001 && !crate::garage::inside(self.pos+r*x+f*y) {
                 0.82 - 0.08 * smooth(speed / 42.)-surface.rain
             } else {
                 1.
@@ -476,9 +480,9 @@ impl Car {
             // Combined-slip force ellipse. Longitudinal force has a real
             // peak and then falls during excessive slip, rather than an
             // infinite plateau. The wet/dirt/load factors remain per tire.
-            let lat_raw = -cap * (1.46 * (surface.lateral * slip_angle).atan()).sin();
+            let lat_raw = -cap * (1.46 * (surface.lateral * slip_angle).atan()).sin() * (1.-0.42*surface.ice*smooth((slip_angle.abs()-0.065)/0.22));
             let force_at = |slip: f32| {
-                let fx = cap * (1.64 * (surface.longitudinal * slip).atan()).sin();
+                let fx = cap * (1.64 * (surface.longitudinal * slip).atan()).sin() * (1.-0.32*surface.ice*smooth((slip.abs()-0.085)/0.32));
                 let limit = (cap / vec2(fx, lat_raw).length().max(1.)).min(1.);
                 (fx * limit, lat_raw * limit)
             };
@@ -576,7 +580,7 @@ impl Car {
             w.load = load;
             w.surface=surface;
             w.sinkage=patches[i].3;
-            w.coating=self.grime[i];
+            w.coating=self.grime[i].max(self.snow_coating[i]*surface.winter);
             w.rubber = ((slip_angle.abs() - 0.092) * 3.1
                 + (wheel_slip.abs() - 0.13).max(0.) * 1.25)
                 .clamp(0., 1.)
@@ -624,7 +628,8 @@ impl Car {
             let rolling = (self.vel.dot(f + r * side) + self.spin * weight * k)
                 / (1. + side * side + weight * k * k);
             let grip = self.ride.loads.iter().copied().fold(f32::MAX, f32::min);
-            let blend = (1. - smooth((speed - 2.5) / 4.5)) * smooth(grip / 1700.) * 0.36;
+            let winter_grip=self.wheels.iter().map(|w|if w.surface.winter>0.{((1.22-w.surface.mu_loss)/1.22).clamp(0.08,1.)}else{1.}).fold(1.,f32::min);
+            let blend = (1. - smooth((speed - 2.5) / 4.5)) * smooth(grip / 1700.) * 0.36 * winter_grip;
             self.vel = self.vel.lerp((f + r * side) * rolling, blend);
             self.spin += (k * rolling - self.spin) * blend;
         }
