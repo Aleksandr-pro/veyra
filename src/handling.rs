@@ -52,17 +52,26 @@ impl Steering {
         let contact = smooth(car.ride.loads.iter().sum::<f32>() / (car.mass * 9.81 * 0.62));
         // No intervention when stopped, reversing or airborne. Ramp the
         // helper in continuously so it cannot alter parking/reverse geometry.
+        let intentional = cmd.drift || cmd.hand;
         let assist = if enabled && u > 1. {
-            smooth((speed - 4.5) / 8.5) * contact
+            smooth((speed - 4.5) / if intentional { 8.5 } else { 6.0 }) * contact
         } else {
             0.
         };
         let mut angle = direct;
         let mut yaw_reference = 0.;
+        let rear_slip = (car.vel.dot(crate::road::right(crate::road::forward(car.yaw)))
+            - car.spin * REAR).atan2(u.abs().max(3.));
+        let effective_slip = if intentional { sideslip } else {
+            // At low speed, natural CG sideslip is not rear-tire breakaway.
+            // Blend into the calibrated high-speed correction.
+            let t = smooth((speed - 8.) / 9.);
+            rear_slip + (sideslip - rear_slip) * t
+        };
         let slip_severity = if cmd.drift {
             smooth((sideslip.abs() - 0.20) / 0.35)
         } else {
-            smooth((sideslip.abs() - 0.045) / 0.27)
+            smooth((effective_slip.abs() - 0.045) / 0.27)
         };
         if assist > 0. {
             // Driver request -> achievable lateral acceleration. This is
@@ -70,12 +79,20 @@ impl Steering {
             // Wet, gravel and longitudinal input reserve reduce the target.
             let surface = if wet { 0.79 } else { 1. };
             let grip = surface * (1. - 0.44 * car.roughness.clamp(0., 1.));
-            let reserve = (1.
+            let powered_corner = if intentional { 0. } else { 0.25 * smooth((cmd.gas - 0.35) / 0.65) };
+            let reserve = (1. - powered_corner
                 - 0.56 * cmd.brake.clamp(0., 1.).powi(2)
                 - 0.12 * cmd.gas.clamp(0., 1.).powi(2))
             .clamp(0.48, 1.)
             .sqrt();
-            let available_lat = 9.81 * 1.08 * grip * reserve;
+            // Full-lock touch input on coast should not ask the tire to sit
+            // on the absolute grip peak at speed. Partial analog input and
+            // intentional drift keep their previous calibration.
+            let lock_reserve = if intentional { 1. } else {
+                1. - 0.10 * smooth((stick.abs() - 0.75) / 0.25)
+                    * (1. - smooth(cmd.gas / 0.60)) * smooth((speed - 8.) / 9.)
+            };
+            let available_lat = 9.81 * 1.08 * grip * reserve * lock_reserve;
             let kinematic = u.abs() * max_lock.min(STEERING_LOCK).tan() / (FRONT + REAR);
             yaw_reference = authority * kinematic.min(available_lat / speed.max(3.));
             if cmd.drift || cmd.hand {
@@ -106,7 +123,7 @@ impl Steering {
                 };
                 let yaw_correction = (yaw_error * (0.150 + 0.088 * smooth(speed / 24.)) * reversal)
                     .clamp(-0.085, 0.085);
-                let slip_correction = (outside_deadband(sideslip, 0.042) * 0.75).clamp(-0.17, 0.17);
+                let slip_correction = (outside_deadband(effective_slip, 0.042) * 0.75).clamp(-0.17, 0.17);
                 let target = geometric + tire_hint + yaw_correction + slip_correction;
                 angle = direct + (target - direct) * assist;
                 // Recovery steering can exceed the normal envelope briefly,
@@ -152,7 +169,7 @@ impl Steering {
         let damping = if cmd.drift {
             0.58 + 1.45 * self.slip_severity
         } else {
-            1.75 + 2.6 * self.slip_severity
+            2.0 + 4.1 * self.slip_severity
         };
         let controlled = resist * damping;
         // A recent contact gets extra dissipative damping while the driver

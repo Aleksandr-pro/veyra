@@ -190,6 +190,12 @@ impl Car {
     pub fn speed(&self) -> f32 {
         self.vel.length()
     }
+    /// Rear contact-line angle excludes the natural lateral motion of the
+    /// center of mass when rolling around the rear axle at parking speed.
+    pub fn rear_slip_angle(&self) -> f32 {
+        let f = forward(self.yaw);
+        (self.vel.dot(right(f)) - self.spin * REAR).atan2(self.vel.dot(f).abs().max(3.))
+    }
     pub fn step(&mut self, world: &World, cmd: Input) {
         let f = forward(self.yaw);
         let r = right(f);
@@ -336,9 +342,27 @@ impl Car {
         }
         // Electrohydraulic AWD: normally 30:70, moves toward the axle
         // with grip. In DRIFT, retain rear bias and allow larger slip.
-        let front_slip = (front_mps - u).abs();
-        let rear_slip = (rear_mps - u).abs();
-        let nominal = if cmd.drift { 0.12 } else { 0.30 };
+        // Sport uses local rolling speeds. Normal geometry must not look
+        // like a spinning tire or a locked differential on a tight turn.
+        // Drift and handbrake retain the original driveline behavior.
+        let sport = !cmd.drift && !cmd.hand && !self.reverse;
+        let angles = [self.wheel_steer(0), self.wheel_steer(1), 0., 0.];
+        let local_mps: [f32; 4] = std::array::from_fn(|i| {
+            let (x, y) = AXLES[i];
+            let (s, c) = angles[i].sin_cos();
+            (u - self.spin * x) * c + (v + self.spin * y) * s
+        });
+        let front_slip = if sport {
+            ((wheel_mps[0] - local_mps[0]).abs() + (wheel_mps[1] - local_mps[1]).abs()) * 0.5
+        } else { (front_mps - u).abs() };
+        let rear_slip = if sport {
+            ((wheel_mps[2] - local_mps[2]).abs() + (wheel_mps[3] - local_mps[3]).abs()) * 0.5
+        } else { (rear_mps - u).abs() };
+        let rear_angle = (v - self.spin * REAR).atan2(u.abs().max(3.));
+        let turn = if sport {
+            smooth((speed - 4.) / 5.) * smooth((cmd.steer.abs().max(self.steer.abs() * 3.) - 0.12) / 0.75)
+        } else { 0. };
+        let nominal = if cmd.drift { 0.12 } else { 0.30 + 0.10 * turn * self.throttle };
         let total_load = self.ride.loads.iter().sum::<f32>();
         let load_bias = if total_load > 100. {
             ((self.ride.loads[0] + self.ride.loads[1]) / total_load - 0.42) * 0.22
@@ -356,8 +380,11 @@ impl Car {
         // Front axle is near-open. A rear mechanical LSD transfers limited
         // torque between wheels. The coupling dissipates differential speed.
         let coupling = 7. + 22. * smooth(speed / 10.);
-        let front_diff = ((self.wheels[0].omega - self.wheels[1].omega) * 5.).clamp(-200., 200.);
-        let diff = ((self.wheels[2].omega - self.wheels[3].omega) * coupling).clamp(-680., 680.);
+        let expected = |a: usize, b: usize| if sport {
+            (local_mps[a] / wheel_radius(a) - local_mps[b] / wheel_radius(b)) * turn
+        } else { 0. };
+        let front_diff = ((self.wheels[0].omega - self.wheels[1].omega - expected(0, 1)) * 5.).clamp(-200., 200.);
+        let diff = ((self.wheels[2].omega - self.wheels[3].omega - expected(2, 3)) * coupling).clamp(-680., 680.);
         let patches = std::array::from_fn::<_,4,_>(|i| {
             let (x,y)=AXLES[i];
             let p = self.pos + r * x + f * y;
@@ -396,7 +423,6 @@ impl Car {
         let mut delivered = 0f32;
         let mut moment = 0.;
         let mut skid: f32 = 0.;
-        let angles = [self.wheel_steer(0), self.wheel_steer(1), 0., 0.];
         for (i, w) in self.wheels.iter_mut().enumerate() {
             let (x, y) = AXLES[i];
             let front = i < 2;
@@ -463,7 +489,22 @@ impl Car {
             } else {
                 longitudinal.signum()
             };
-            let allowed = if cmd.drift && !front { 0.50 } else { surface.tcs };
+            let allowed = if cmd.drift && !front { 0.50 } else if sport && self.throttle > 0.08 {
+                // Reserve lateral capacity before a rear tire spins. Invert
+                // the ascending tire-force curve to select a feasible slip
+                // rather than scaling chassis velocity or inventing grip.
+                let lat_ratio = (lat_raw.abs() / cap.max(1.)).clamp(0., 1.);
+                let predicted = turn * (if front { 0.58 } else { 0.82 });
+                let lateral_reserve = lat_ratio.max(predicted).min(0.98);
+                let fx_fraction = (1. - lateral_reserve * lateral_reserve).sqrt();
+                let corner_limit = (fx_fraction.asin() / 1.64).tan() / surface.longitudinal;
+                let recovery = if front { 1. } else {
+                    1. - 0.72 * smooth((rear_angle.abs() - 0.095) / 0.15)
+                };
+                let limit = surface.tcs.min(corner_limit) * recovery;
+                surface.tcs + (limit - surface.tcs) * turn.max(
+                    smooth((speed - 5.) / 5.) * smooth((rear_angle.abs() - 0.095) / 0.15))
+            } else { surface.tcs };
             let desired_omega = (longitudinal + direction * denom * allowed) / radius;
             let road_at_target = force_at(direction * allowed).0;
             let drive_limit = ((desired_omega - w.omega) * direction * inertia / DT

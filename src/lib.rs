@@ -525,13 +525,21 @@ impl Game {
         self.motion.step(&self.car, self.clock, self.vibration);
         self.effects.tick(&self.world, &self.car);
         let slip = self.car.slide;
-        let loose = smooth((slip.abs() - 0.11) / 0.44);
-        let target = self.car.yaw + slip * (0.39 + loose * 0.29);
+        // Sport follows the chassis; only actual rear breakaway contributes
+        // a small view offset. Drift keeps the cinematic velocity alignment.
+        let camera_slip = if self.drift || self.input.hand { slip } else { self.car.rear_slip_angle() };
+        let loose = smooth((camera_slip.abs() - 0.11) / 0.44);
+        let offset = if self.drift || self.input.hand {
+            camera_slip * (0.39 + loose * 0.29)
+        } else {
+            (camera_slip * 0.16).clamp(-0.06, 0.06)
+        };
+        let target = self.car.yaw + offset;
         // A cliff under airborne wheels must not pitch the camera.
         let road_grade = self.car.ride.pitch.atan().clamp(-0.27, 0.27);
         self.view_pitch += (road_grade - self.view_pitch) * (1. - (-DT * 7.5).exp());
         self.view_yaw = wrap(
-            self.view_yaw + wrap(target - self.view_yaw) * (1. - (-DT * (9.2 - loose * 3.4)).exp()),
+            self.view_yaw + wrap(target - self.view_yaw) * (1. - (-DT * if self.drift || self.input.hand { 9.2 - loose * 3.4 } else { 14. }).exp()),
         );
         if !self.touches.iter().any(|t| matches!(t.kind, Action::Look)) {
             self.orbit *= 0.964;
@@ -547,7 +555,7 @@ impl Game {
             self.look_up,
         );
         let angle = slip.abs().to_degrees();
-        if self.car.impact > 0.5 {
+        if !self.drift || self.car.impact > 0.5 {
             self.combo = 0.;
             self.angle = 0.;
             self.grace = 0.;

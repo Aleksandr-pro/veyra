@@ -1,10 +1,16 @@
 # VEYRA · Costa Luce
 
-**Игровая альфа 0.6.4 Preview · Mobile Visibility Engine** · Android ARM64, OpenGL ES 3.0
+**Игровая альфа 0.6.5 Preview · Sport Grip** · Android ARM64, OpenGL ES 3.0
 
-[Скачать 0.6.4 Preview APK напрямую](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.6.4-preview/VEYRA-0.6.4-preview-arm64.apk) · [Предыдущая 0.6.3](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.6.3-preview/VEYRA-0.6.3-preview-arm64.apk) · [Контрольная сумма](releases/0.6.4/SHA256SUMS) · [Методика и измерения](docs/MOBILE-ENGINE.md)
+[Скачать 0.6.5 Preview APK напрямую](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.6.5-preview/VEYRA-0.6.5-preview-arm64.apk) · [Предыдущая 0.6.4](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.6.4-preview/VEYRA-0.6.4-preview-arm64.apk) · [Контрольная сумма](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.6.5-preview/SHA256SUMS) · [Физика и тесты](docs/SPORT-GRIP.md)
 
-**Отдельная версия:** `engine/mobile-visibility`. Все прежние релизы, ассеты и игровая карта сохранены.
+**Отдельная версия:** `physics/sport-grip`. Все прежние релизы, ассеты и игровая карта сохранены.
+
+### 0.6.5 Preview · Sport Grip
+
+- Sport: контроль тяги сохраняет поперечное сцепление каждого колеса, полный привод учитывает геометрию поворота. Руль и стабилизация сохраняют быстрые реакции.
+- Камера следует кузову, обычное качение вокруг задней оси не считается заносом, очки дрифта начисляются только в Drift.
+- Мощность двигателя, физический предел сцепления, ручник и Drift, графика и оптимизированный движок 0.6.4 сохранены. [Методика и сравнение](docs/SPORT-GRIP.md).
 
 ### 0.6.4 Preview · Оптимизация Rust/GLES-движка
 
@@ -58,7 +64,7 @@
 
 [Стеллажи и коробки](docs/workshop-storage.jpg) · [Верстак](docs/workshop-bench.jpg) · [Четыре рабочих зоны](docs/workshop-overview.jpg) · [Прозрачное остекление](docs/garage-glass-inside.jpg) · [Карта](docs/my-garage-map.jpg)
 
-Для Android 8.0 и новее, ARM64 и OpenGL ES 3.0 скачай APK и открой его в «Загрузках». **VEYRA 0.6.4 Preview** — отдельный пакет, устанавливаемый рядом со старой версией. Обычный APK обновляется при совпадении подписи. Игра нативная, без браузера.
+Для Android 8.0 и новее, ARM64 и OpenGL ES 3.0 скачай APK и открой его в «Загрузках». **VEYRA 0.6.5 Preview** — отдельный пакет, устанавливаемый рядом со старой версией. Обычный APK обновляется при совпадении подписи. Игра нативная, без браузера.
 
 ### 0.5.2 · Workshop Detail
 

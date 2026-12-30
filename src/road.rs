@@ -223,6 +223,7 @@ pub struct World {
     pub taiga_tree_count:usize,
     pub quarry_machine:Option<Vec2>,
     flat_test: bool,
+    flat_test_surface: Surface,
     pub lamps: Vec<Vec3>,
     pub paths: Vec<Vec<Vec3>>,
     segments: Vec<Segment>,
@@ -289,6 +290,7 @@ impl World {
             taiga_tree_count:0,
             quarry_machine:None,
             flat_test: false,
+            flat_test_surface: Surface::default(),
             lamps: Vec::new(),
             paths,
             segments,
@@ -318,9 +320,16 @@ impl World {
     /// The normal map is never replaced or touched by this fixture.
     #[doc(hidden)]
     pub fn flat_test_track(wet: bool) -> Self {
+        Self::flat_test_surface(wet, Surface::legacy(0.))
+    }
+    /// Homogeneous surface calibration: isolate grip from terrain slope.
+    /// Only explicit headless fixtures use this, not the real game map.
+    #[doc(hidden)]
+    pub fn flat_test_surface(wet: bool, surface: Surface) -> Self {
         let mut w = Self::new();
         w.wet = wet;
         w.flat_test = true;
+        w.flat_test_surface = surface;
         w
     }
     pub fn nearest(&self, p: Vec2) -> Nearest {
@@ -416,7 +425,7 @@ impl World {
     }
     pub fn surface_at(&self,p:Vec2,d:f32)->Surface {
         let offroad=smooth((d-WIDTH)/1.7);
-        if self.flat_test{return Surface::legacy(0.);}
+        if self.flat_test{return self.flat_test_surface;}
         if crate::garage::paved_at(p,d){return Surface::legacy(0.);}
         if p.x<500. {
             // Off the old asphalt the same grass/soft soil model applies.
