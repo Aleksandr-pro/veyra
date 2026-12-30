@@ -125,6 +125,55 @@ void main(){
         bump=mat2(.93,-.368,.368,.93)*(normalTex.rg*2.-1.);
         N=normalize(N+vec3(bump.x,0.,bump.y)*(.68-.60*film)*(1.-edge*.25));
         if(wet)albedo*=mix(.91,.59,muddy);
+    }else if(m>=61&&m<=63){
+        // Distinct workshop PBR scans: paper fibres, brushed steel, plywood.
+        // World-space dominant-axis mapping gives consistent physical scale
+        // on thin boards, box sides and rounded/chamfered solid edges.
+        bool top=abs(N.y)>.65;
+        vec3 U=top?vec3(1.,0.,0.):(abs(N.x)>abs(N.z)?vec3(0.,0.,1.):vec3(1.,0.,0.));
+        vec3 T=normalize(U-N*dot(U,N));vec3 B=normalize(cross(N,T));
+        vec2 st=top?xyz.xz:vec2(dot(xyz,U),xyz.y);
+        float layer=m==61?7.:m==62?9.:8.;
+        float scale=m==62?2.:m==61?1.8:2.7;
+        vec3 scan=texture(ruralColor,vec3(st*scale,layer)).rgb;
+        vec3 detail=texture(ruralNrm,vec3(st*scale,layer)).rgb;
+        float g=dot(scan,vec3(.299,.587,.114));
+        if(m==61){
+            // Neutral kraft paper, soft folds and surface fibers; avoid
+            // repeating bright coloured albedo on individual labeled boxes.
+            albedo=mix(albedo*clamp(g/.48,.66,1.32),scan*.68,.32);
+            rough=clamp(detail.b,.69,.98);
+        }else if(m==62){
+            albedo=mix(albedo*clamp(g/.59,.66,1.31),scan*.80,.50);
+            rough=clamp(detail.b,.52,.95);
+        }else{
+            albedo=mix(albedo*clamp(g/.57,.57,1.33),scan*.68,.31);
+            rough=clamp(detail.b*.79+.12,.21,.74);
+        }
+        vec2 xy=detail.rg*2.-1.;
+        N=normalize(N+(T*xy.x+B*xy.y)*(m==61?.17:m==62?.24:.32));
+    }else if(m==64){
+        // Powder-coated tool cabinetry: fine orange-peel and soft clearcoat.
+        float speck=tex(xyz.xz*3.7+xyz.y*vec2(1.8,2.2));
+        albedo*=.91+.15*speck;rough=.47+.14*speck;
+    }else if(m==65){
+        float grain=tex(xyz.xz*5.4+xyz.y*vec2(1.2,2.8));
+        albedo*=.93+.11*grain;rough=.36+.18*grain;
+    }else if(m==66){
+        float grain=tex(xyz.xz*8.9+xyz.y*vec2(4.,3.));
+        albedo*=.83+.23*grain;rough=.89;
+    }else if(m==67){
+        albedo*=.93+.09*tex(xyz.xz*6.1+xyz.y*1.7);rough=.77;
+    }else if(m==68){
+        // Accurate repeating circular pegboard apertures, as micro detail
+        // on the real 45-mm panel; anti-aliased at a grazing angle.
+        vec2 grid=vec2(xyz.z,xyz.y)*25.;
+        vec2 f=fract(grid)-.5;
+        float aa=clamp(max(fwidth(grid.x),fwidth(grid.y))*.48,.014,.28);
+        float bore=1.-smoothstep(.128-aa,.128+aa,length(f));
+        float rim=1.-smoothstep(.178-aa,.178+aa,length(f));
+        albedo=mix(albedo*.92,albedo*1.24,rim*.18);
+        albedo=mix(albedo,vec3(.018,.024,.027),bore*.88);rough=.90;
     }else if(m==56){
         // Real garage concrete photograph: surface scuffs, stains and normal
         // detail. The same material is used on the graded outdoor apron.
@@ -343,6 +392,11 @@ void main(){
             c*=.77+.23*smoothstep(-.1,.62,R.y);
         }
         if(m==14)c*=vec3(.8,.065,.062);
+    }else if(m==63){
+        vec3 R=reflect(-V,N);
+        c=mix(c,reflection(R)*albedo,.34+.25*pow(1.-nv,3.))+vec3(.92,.98,1.)*pow(nh,mix(86.,16.,rough))*.43*shadeVal;
+    }else if(m==64||m==65){
+        c+=vec3(.94,.98,1.)*pow(nh,mix(100.,18.,rough))*.19*shadeVal;
     }else if(m==56){
         vec2 dr=xyz.xz-car.xy;
         vec2 ab=abs(vec2(dot(dr,car.zw),dot(dr,vec2(-car.w,car.z))));
@@ -503,6 +557,20 @@ void main(){
         fill+=vec3(.91,.96,1.)*spread*(.28+.93*lambert);
         highlight+=vec3(.91,.95,1.)*pow(max(dot(normalize(ld+V),N),0.),m==4?42.:m==6?74.:m==56?12.:27.)*spread;
     }
+    // Actual localized under-cabinet task bars at the four workstations.
+    // Downward-oriented soft flux brightens the board/bench without making
+    // the parking hall uniformly overexposed.
+    vec3 task=vec3(garageInfo.x-6.53,garageInfo.y+2.415,rowZ+garageInfo.z)-xyz;
+    task.z=clamp(rowZ+garageInfo.z-xyz.z,-1.22,1.22);
+    task.z=(rowZ+garageInfo.z-xyz.z)-task.z;
+    float tds=dot(task,task);
+    if(gp.x< -3.6&&tds<12.0&&task.y>-.12){
+        vec3 tl=task*inversesqrt(max(tds,.025));
+        float down=smoothstep(-.08,.22,task.y);
+        float power=down/(1.+.58*tds);
+        fill+=vec3(1.,.93,.80)*(.20+1.18*max(dot(N,tl),.08))*power;
+        highlight+=vec3(1.,.90,.76)*pow(max(dot(normalize(tl+V),N),0.),m==63?48.:23.)*power*.72;
+    }
     float spill=garageInfo.w*exp(-(6.93-gp.x)*.23);
     fill+=vec3(1.,.85,.68)*spill*.53;
     // Light transmitted through the six true openings. Shadow map now
@@ -518,7 +586,15 @@ void main(){
         interior=albedo*(fill*.67+vec3(.14,.17,.19))+highlight*(m==6?.9:.57)+vec3(.09,.11,.13)*fres;
         if(m==5)interior=interior*.58+highlight*.35;
         if(m==14)interior*=vec3(.8,.065,.062);
-    }else if(m==56) interior+=highlight*.065*(1.-rough*.5);
+    }else if(m==63){
+        // Brushed metal tools and extrusions catch linear ceiling fixtures,
+        // unlike the diffuse paper or rubber sitting beside them.
+        float fres=pow(1.-abs(dot(N,V)),3.);
+        interior=albedo*(fill*.58+vec3(.15,.18,.20))+highlight*.62+vec3(.095,.12,.13)*fres;
+    }else if(m==64)interior+=highlight*.21;
+    else if(m==65)interior+=highlight*.15;
+    else if(m==61||m==62||m==67||m==68||m==66)interior+=highlight*.018;
+    else if(m==56) interior+=highlight*.065*(1.-rough*.5);
     else if(m==7||m==8)interior=c;
     else interior+=highlight*.055;
     // Contact shadows under the parked car and beside the wall. This replaces
@@ -530,6 +606,10 @@ void main(){
         interior*=.39+.61*smoothstep(.56,1.48,under);
         float wall=min(7.-abs(gp.x),8.8-abs(gp.z));
         interior*=.73+.27*smoothstep(.02,1.10,wall);
+        float rowZ=198.4+4.4*clamp(floor((xyz.z-196.2)/4.4),0.,3.);
+        float furniture=1.-smoothstep(.03,.70,length(vec2((xyz.x-531.15)*.95,(xyz.z-rowZ)*.44)));
+        float scuff=exp(-pow((xyz.x-532.22)*1.8,2.)-pow((xyz.z-rowZ-.28)*1.4,2.));
+        interior*=1.-.18*furniture-.12*scuff*texture(variation,xyz.xz*.77).r;
     }
     c=mix(interior,c,clamp(spill*.13,0.,.13));
     air*=.16;

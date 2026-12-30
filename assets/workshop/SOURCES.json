@@ -1,0 +1,49 @@
+[
+  {
+    "name": "Cardboard004",
+    "creator": "ambientCG (Lennart Demes)",
+    "license": "CC0 1.0",
+    "url": "https://ambientcg.com/view?id=Cardboard004",
+    "download": "https://ambientcg.com/get?file=Cardboard004_1K-JPG.zip",
+    "zip_sha256": "f427eb664e0cbc97fc1e7066a800f3ad656ad4eeaa0d0314182ea8b7f03e4a64",
+    "files": {
+      "Cardboard004_1K-JPG_Color.jpg": "21236a873daeff5b25c772d38e785aee5d876bf75d037c5cec6d6c863bb7b462",
+      "Cardboard004_1K-JPG_NormalGL.jpg": "4313f2e3bd777b4bc8ae784b92a3dfaa40dc5abe4a0c905a4f5d80af028090a3",
+      "Cardboard004_1K-JPG_Roughness.jpg": "515890f1f69ea9c49c55810f808c5b460a9733601c893b5b6705fda216479787"
+    }
+  },
+  {
+    "name": "Metal012",
+    "creator": "ambientCG (Lennart Demes)",
+    "license": "CC0 1.0",
+    "url": "https://ambientcg.com/view?id=Metal012",
+    "download": "https://ambientcg.com/get?file=Metal012_1K-JPG.zip",
+    "zip_sha256": "c4792207f133357c6a6bfb008f6192b8691268fb0a2ca95b45825ac797e5028f",
+    "files": {
+      "Metal012_1K-JPG_Color.jpg": "9d32b9bbcf071433a3ed69f0409cc11886bb3c554300acaf0da93a92a2059e5b",
+      "Metal012_1K-JPG_NormalGL.jpg": "6ea43f0b48f5fc7d1d11ead571c22f11233053e2a1926c5e21ea27de7d3a4287",
+      "Metal012_1K-JPG_Roughness.jpg": "d808a07ffe8786a8b410dfa29f19b0a31492e450256dd9191bb9731e110dba40"
+    }
+  },
+  {
+    "name": "Plywood",
+    "creator": "Rob Tuytel",
+    "license": "CC0 1.0",
+    "url": "https://polyhaven.com/a/plywood",
+    "files": {
+      "Diffuse": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/plywood/plywood_diff_1k.jpg",
+        "sha256": "800905650fc6cab2fe7c77c41851f8ea89669f1287ad5ce67c48f435654c0af8"
+      },
+      "nor_gl": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/plywood/plywood_nor_gl_1k.jpg",
+        "sha256": "a0d8459eb2586435790225440319586775c9b7dff8441062e077501fd0811e53"
+      },
+      "Rough": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/plywood/plywood_rough_1k.jpg",
+        "sha256": "c4600551fa90bf1222de07b5d92e09456501f0449a4f315c203770bfcbd97aaf"
+      }
+    },
+    "physical_width_m": 0.5
+  }
+]

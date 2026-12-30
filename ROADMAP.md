@@ -2,7 +2,12 @@
 
 ## Что можно запустить сейчас
 
-Сборка 0.5.1 включает [тестовый Android APK и отдельную Preview для безопасной проверки](releases/0.5.1/). [Контрольные суммы](releases/0.5.1/SHA256SUMS) · [Калибровка Black Panther AWD](docs/BLACK-PANTHER-PHYSICS.md) · [Driving Experience](docs/DRIVING-EXPERIENCE.md). [Управление и сборка](README.md) · [Результаты проверки](docs/VALIDATION.md).
+Сборка 0.5.2 включает [тестовый Android APK и отдельную Preview для безопасной проверки](releases/0.5.2/). [Контрольные суммы](releases/0.5.2/SHA256SUMS) · [Калибровка Black Panther AWD](docs/BLACK-PANTHER-PHYSICS.md) · [Driving Experience](docs/DRIVING-EXPERIENCE.md). [Управление и сборка](README.md) · [Результаты проверки](docs/VALIDATION.md).
+
+### 0.5.2 · Workshop Detail
+
+- Разные рабочие зоны, детальные оригинальные модели мебели, инструментов, запасов и оборудования. Фотоматериалы картона, стали и фанеры, более выразительное освещение.
+- Ранее выпущенные окна, въезд и четыре парковочных коридора сохранены. [Методика](docs/WORKSHOP-DETAIL.md).
 
 ### 0.5.1 · Garage Glazing
 

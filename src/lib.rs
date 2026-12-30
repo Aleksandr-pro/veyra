@@ -5,6 +5,7 @@ mod effects;
 mod feedback;
 mod foliage;
 pub mod garage;
+mod workshop;
 mod gl;
 mod hud;
 mod huracan;

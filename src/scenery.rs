@@ -585,6 +585,7 @@ pub fn build(w: &mut World) -> MapMesh {
         }
     }
     crate::garage::build(b.here(lift(crate::garage::CENTER,crate::garage::floor()),false),w);
+    crate::workshop::build(b.here(lift(crate::garage::CENTER,crate::garage::floor()),true),w);
     flora::populate(&mut b, w, &houses);
     russian::build(&mut b,w,&mut houses);
     // A striped lighthouse on a separate rocky skerry.
