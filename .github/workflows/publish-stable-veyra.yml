@@ -1,0 +1,165 @@
+name: Build and publish signed VEYRA stable update
+on:
+  push:
+    branches: [release/veyra-updater]
+    paths: [.github/workflows/publish-stable-veyra.yml, releases/stable-source.json]
+permissions:
+  contents: write
+concurrency:
+  group: veyra-stable-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      EXPECTED_CERT: "a56ec36775d0e9c9b3a51f86f19436740a7b45bfaab544e876e6a1b510814d0c"
+    steps:
+      - name: Read the pinned stable release selector
+        run: |
+          set -euo pipefail
+          git init selector
+          git -C selector remote add origin https://github.com/Aleksandr-pro/veyra.git
+          git -C selector fetch --depth=1 origin "$GITHUB_SHA"
+          git -C selector show FETCH_HEAD:releases/stable-source.json > "$RUNNER_TEMP/selector.json"
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          config=json.loads((Path(os.environ["RUNNER_TEMP"])/"selector.json").read_text())
+          sha=config["source"]; name=config["versionName"]; code=config["versionCode"]
+          assert isinstance(sha,str) and re.fullmatch(r"[a-f0-9]{40}",sha)
+          assert isinstance(name,str) and re.fullmatch(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}",name)
+          assert type(code) is int and 37<=code<=2100000000
+          with open(os.environ["GITHUB_ENV"],"a") as out:
+              out.write(f"SOURCE_SHA={sha}\nVERSION_NAME={name}\nVERSION_CODE={code}\n")
+          PY
+      - name: Check that permanent signing is configured
+        env:
+          VEYRA_SIGNING_BUNDLE: ${{ secrets.VEYRA_SIGNING_BUNDLE }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$VEYRA_SIGNING_BUNDLE" ]]; then
+            echo "::error::Repository secret VEYRA_SIGNING_BUNDLE is missing. Add the private signing bundle, then rerun this job."
+            exit 1
+          fi
+      - name: Checkout exact source and verify version
+        run: |
+          set -euo pipefail
+          git init game
+          git -C game remote add origin https://github.com/Aleksandr-pro/veyra.git
+          git -C game fetch --depth=1 origin "$SOURCE_SHA"
+          git -C game checkout --detach FETCH_HEAD
+          test "$(git -C game rev-parse HEAD)" = "$SOURCE_SHA"
+          python3 - <<'PY'
+          import os, xml.etree.ElementTree as ET
+          root=ET.parse("game/android/AndroidManifest.xml").getroot()
+          ns="{http://schemas.android.com/apk/res/android}"
+          assert root.attrib["package"]=="kz.veyra.drive"
+          assert root.attrib[ns+"versionName"]==os.environ["VERSION_NAME"]
+          assert root.attrib[ns+"versionCode"]==os.environ["VERSION_CODE"]
+          PY
+      - name: Require a newer stable version
+        run: |
+          set -euo pipefail
+          status=$(curl -sSL --max-time 30 -o "$RUNNER_TEMP/old-manifest.json" -w '%{http_code}' https://github.com/Aleksandr-pro/veyra/releases/latest/download/VEYRA-update.json)
+          if [[ "$status" == 200 ]]; then
+            python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          old=json.loads((Path(os.environ["RUNNER_TEMP"])/"old-manifest.json").read_text())
+          assert old["packageName"]=="kz.veyra.drive"
+          assert old["signingCertSha256"]==os.environ["EXPECTED_CERT"]
+          assert int(os.environ["VERSION_CODE"])>old["versionCode"],"Stable updates must increase versionCode"
+          PY
+          elif [[ "$status" != 404 || "$VERSION_CODE" != 37 || "$VERSION_NAME" != 0.8.9 ]]; then
+            echo "::error::Previous stable update metadata unavailable"
+            exit 1
+          fi
+      - name: Install pinned Rust toolchain
+        working-directory: game
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal --target aarch64-linux-android
+          rustup override set 1.85.1
+      - name: Verify game, updater policy and release manifest
+        working-directory: game
+        run: |
+          set -euo pipefail
+          if ! ldconfig -p | grep -F 'libGLESv2.so.2' >/dev/null || ! ldconfig -p | grep -F 'libEGL.so.1' >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y libgles2 libegl1 libgl1-mesa-dri
+          fi
+          cargo test --locked --release -- --test-threads=2 --nocapture
+          mkdir -p "$RUNNER_TEMP/update-test"
+          javac -d "$RUNNER_TEMP/update-test" android/src/kz/veyra/app/UpdatePolicy.java android/tests/UpdatePolicyTest.java
+          java -cp "$RUNNER_TEMP/update-test" kz.veyra.app.UpdatePolicyTest
+          python3 tools/test_update_manifest.py
+          cargo build --locked --release --example capture
+          target/release/examples/capture 1040 520 pause
+          target/release/examples/capture 1040 520 meridian-crane
+          target/release/examples/capture 1040 520 meridian-crane-detail
+          target/release/examples/capture 1040 520 meridian-crane-night
+          target/release/examples/capture 1040 520 meridian-crane-rain
+          target/release/examples/capture 800 400 meridian-sweep
+          target/release/examples/capture 1040 520 winter-reference
+      - name: Build and validate permanently signed stable APK
+        working-directory: game
+        env:
+          VEYRA_SIGNING_BUNDLE: ${{ secrets.VEYRA_SIGNING_BUNDLE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          signer_dir=$(mktemp -d "$RUNNER_TEMP/veyra-signer.XXXXXXXX")
+          trap 'rm -rf "$signer_dir"; unset VEYRA_RELEASE_STOREPASS VEYRA_SIGNING_BUNDLE' EXIT
+          export SIGNER_DIR="$signer_dir"
+          python3 - <<'PY'
+          import base64,json,os,re
+          from pathlib import Path
+          bundle=json.loads(os.environ["VEYRA_SIGNING_BUNDLE"])
+          password=bundle["password"]
+          assert isinstance(password,str) and re.fullmatch(r"[a-f0-9]{64}",password)
+          root=Path(os.environ["SIGNER_DIR"])
+          (root/"release.p12").write_bytes(base64.b64decode(bundle["keystore_b64"],validate=True))
+          (root/"pass").write_text(password)
+          PY
+          export VEYRA_RELEASE_KEYSTORE="$signer_dir/release.p12"
+          export VEYRA_RELEASE_STOREPASS="$(cat "$signer_dir/pass")"
+          unset VEYRA_SIGNING_BUNDLE
+          echo "::add-mask::$VEYRA_RELEASE_STOREPASS"
+          sdk="${ANDROID_HOME:?Android SDK missing}"
+          ndk="$sdk/ndk/27.3.13750724"
+          if [[ ! -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" || ! -x "$sdk/build-tools/35.0.0/aapt2" || ! -f "$sdk/platforms/android-35/android.jar" ]]; then
+            set +o pipefail
+            yes | sdkmanager --licenses >/dev/null
+            set -o pipefail
+            sdkmanager --install "ndk;27.3.13750724" "build-tools;35.0.0" "platforms;android-35"
+          fi
+          export ANDROID_NDK_HOME="$ndk"
+          export CARGO_TARGET_DIR="$PWD/target/android-build"
+          VEYRA_COMPRESSED_NATIVE=1 bash tools/android.sh
+          out="$RUNNER_TEMP/veyra-release"
+          mkdir -p "$out"
+          cp "$CARGO_TARGET_DIR/android/veyra-arm64.apk" "$out/VEYRA-arm64.apk"
+          "$sdk/build-tools/35.0.0/aapt2" dump badging "$out/VEYRA-arm64.apk" > "$out/badging.txt"
+          grep -F "name='kz.veyra.drive' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" "$out/badging.txt"
+          grep -F "launchable-activity: name='kz.veyra.app.VeyraActivity'" "$out/badging.txt"
+          "$sdk/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$out/VEYRA-arm64.apk" | tee "$out/cert.txt"
+          grep -F "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT" "$out/cert.txt"
+          "$sdk/build-tools/35.0.0/zipalign" -c -P 16 4 "$out/VEYRA-arm64.apk"
+          unzip -tq "$out/VEYRA-arm64.apk"
+          unzip -Z1 "$out/VEYRA-arm64.apk" | grep -Fx classes.dex
+          python3 tools/make_update_manifest.py --manifest android/AndroidManifest.xml --apk "$out/VEYRA-arm64.apk" --cert-sha256 "$EXPECTED_CERT" --output "$out/VEYRA-update.json"
+          cd "$out"
+          sha256sum VEYRA-arm64.apk > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Publish signed stable update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/veyra-release"
+          sha256sum -c SHA256SUMS
+          tag="veyra-v$VERSION_NAME"
+          gh release create "$tag" VEYRA-arm64.apk VEYRA-update.json SHA256SUMS --repo Aleksandr-pro/veyra --target "$SOURCE_SHA" --draft --title "VEYRA $VERSION_NAME — Stable update" --notes "Stable Android 8+ ARM64 package, persistent signing and in-app update checks. Existing stable app updates in place; preview package installs separately. APK size, SHA-256, package and signing certificate verified. See source documentation for changes."
+          gh release edit "$tag" --repo Aleksandr-pro/veyra --draft=false --latest
+          gh release view "$tag" --repo Aleksandr-pro/veyra --json url,isDraft,assets
