@@ -77,12 +77,78 @@ fn west_height(p:Vec2)->f32 {
 pub fn sample_height(route:usize,p:Vec2)->f32{
  if route==12{west_height(p)}else if route==13{ramp_height(p)}else if route==14{grade(QUARRY_PIN)}else{grade(p)}
 }
+// Quarry strata are tied to the excavation rather than the forest terrain.
+// The road profile still uses grade()/ramp_height() unchanged, and the world
+// blends protected road corridors into this more angular natural rock cut.
+#[derive(Clone,Copy,Debug)]
+pub struct QuarryGeology { pub displacement:f32, pub scree:f32, pub mineral:f32, pub moisture:f32 }
+// Real stockpiles are integrated into the terrain, not overlapping props.
+// Each centre is well outside the surveyed haul and floor routes.
+pub const STOCKPILES:[(Vec2,Vec2,f32);4]=[
+ (Vec2::new(1463.,174.),Vec2::new(8.8,6.2),3.0),
+ (Vec2::new(1490.,173.),Vec2::new(10.4,7.1),3.5),
+ (Vec2::new(1429.,237.),Vec2::new(6.5,4.8),1.65),
+ (Vec2::new(1544.,215.),Vec2::new(7.5,6.),2.35),
+];
+pub fn stockpile(p:Vec2)->f32 {
+ let mut height=0f32;
+ for (c,size,h) in STOCKPILES {
+  let q=(p-c)/size;let r=q.length();
+  if r>1.13{continue;}
+  let a=q.y.atan2(q.x);let lobe=0.055*(a*5.+0.7).sin()+0.027*(a*11.-1.4).cos();
+  let fall=(1.-r/(1.+lobe*r.min(1.))).max(0.);
+  height=height.max(h*fall.powf(1.13)*(0.96+0.04*(p.x*1.1+p.y*0.81).sin()));
+ }
+ height
+}
+fn strata_hash(x:i32,z:i32)->f32{
+ let mut h=(x as u32).wrapping_mul(0x9e3779b9)^(z as u32).wrapping_mul(0x85ebca6b)^0x75b9a31a;
+ h^=h>>16;h=h.wrapping_mul(0x7feb352d);h^=h>>15;h=h.wrapping_mul(0x846ca68b);h^=h>>16;
+ (h>>8)as f32/16777216.
+}
+fn strata_noise(p:Vec2)->f32{
+ let p0=p.floor();let t=p-p0;let t=t*t*(Vec2::splat(3.)-2.*t);
+ let x=p0.x as i32;let z=p0.y as i32;
+ let a=strata_hash(x,z);let b=strata_hash(x+1,z);let c=strata_hash(x,z+1);let d=strata_hash(x+1,z+1);
+ let lo=a+(b-a)*t.x;let hi=c+(d-c)*t.x;lo+(hi-lo)*t.y
+}
+pub fn geology(p:Vec2)->QuarryGeology{
+ let q=pit_radius(p);let weight=1.-smooth((q-1.02)/0.14);
+ if weight<0.00001{return QuarryGeology{displacement:0.,scree:0.,mineral:0.5,moisture:0.5};}
+ let d=p-QUARRY;let a=d.y.atan2(d.x);
+ // Fracturing around the rim follows irregular azimuthal and oblique
+ // bedding lines. No repeating ring texture or overlaid geometric ribbon.
+ let blocks=strata_noise(p*0.21)-0.5;
+ let seams=strata_noise(p*0.49+vec2(51.,27.))-0.5;
+ let fracture=0.011*(a*11.0+0.8).sin()+0.006*(a*27.0-0.9).sin()+0.012*blocks+0.0045*seams;
+ let r=q+fracture*smooth((q-0.30)/0.14);
+ let old=10.*smooth((q-0.44)/0.095)+9.*smooth((q-0.66)/0.092)+9.*smooth((q-0.85)/0.102);
+ let new=10.*smooth((r-0.462)/0.051)+9.*smooth((r-0.681)/0.050)+9.*smooth((r-0.876)/0.050);
+ let mut face=0f32;let mut scree=0f32;
+ for (start,end) in [(0.462,0.513),(0.681,0.731),(0.876,0.926)]{
+   face=face.max(smooth((r-start+0.025)/0.028)*(1.-smooth((r-end)/0.028)));
+   // Sloping loose rock at the foot of each cut; discontinuous heaps.
+   let toe=1.-smooth((r-(start-0.026)).abs()/0.055);
+   scree=scree.max(toe*(0.52+0.48*(a*9.0+0.70*(a*13.).sin()).sin().abs()));
+ }
+ let chip=(p.x*0.54+p.y*0.24).sin()*(p.y*0.43-p.x*0.21).cos();
+ let facet=(p.x*0.187-p.y*0.16+0.4*(a*13.).sin()).sin();
+ let mineral=(0.50+0.29*(p.x*0.037+p.y*0.048).sin()* (p.y*0.039-p.x*0.021).cos()+0.21*(p.x*0.18+p.y*0.12).sin()).clamp(0.,1.);
+ let moisture=(0.25+0.40*(1.-smooth((lake_radius(p)-1.)/1.7))+0.35*(0.5+0.5*(p.x*0.067-p.y*0.085).cos())).clamp(0.,1.);
+ let worn=0.14*chip+0.075*(p.x*1.77-p.y*1.38).sin();
+ let bedding=face*(facet*0.56+chip*0.33+blocks*0.85+seams*0.45);
+ let talus=scree*(0.38+1.20*mineral)*(0.66+0.34*chip+0.32*blocks);
+ // Lake shore keeps its pre-existing shape, and the forest remains intact.
+ let shore=smooth((lake_radius(p)-1.02)/0.35);
+ let displacement=((new-old)*(1.-smooth((q-0.98)/0.17))+bedding+talus+worn+stockpile(p))*weight*shore;
+ QuarryGeology{displacement,scree:scree*weight,mineral,moisture}
+}
 pub fn natural(p:Vec2)->f32 {
  let r=radius(p);let q=pit_radius(p);
  let relief=(p.x*0.143+p.y*0.091).sin()*(p.x*0.094-p.y*0.127).cos();
  let pit=if q<1.12 {0.5*relief+0.35*(p.x*0.35+p.y*0.32).sin()}else{1.55*relief};
  let lake=1.-smooth((lake_radius(p)-0.68)/0.42);
- let land=grade(p)+pit-12.6*lake;
+ let land=grade(p)+pit-12.6*lake+geology(p).displacement;
  let sea=smooth((r-0.84)/0.19);
  land*(1.-sea)-6.*sea
 }

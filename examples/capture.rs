@@ -482,20 +482,33 @@ fn main() {
                 "taiga-wet"=>(1660.,0.,0.0,true),
                 "taiga-quarry-rim"=>(1320.,187.,0.34,false),
                 "taiga-quarry-haul"=>(1570.,183.,0.32,false),
-                "taiga-quarry-floor"=>(1479.,201.,0.30,false),
+                "taiga-quarry-floor"|"taiga-quarry-eco"|"taiga-quarry-ultra"=>(1479.,201.,0.30,false),
+                "taiga-quarry-piles"=>(1465.,202.,0.,false),
+                "taiga-quarry-machine"=>(1515.,254.,0.,false),
+                "taiga-quarry-wet"=>(1479.,201.,0.30,true),
+                "taiga-quarry-closehood"=>(1465.,202.,0.0,false),
                 "taiga-quarry-lake"=>(1507.,267.,-0.40,false),
                 _=>(1140.,90.,0.,false),
             };
-            let pos=glam::vec2(x,z);
+            let pos=if mode=="taiga-quarry-machine"{game.world.quarry_machine.unwrap_or(glam::vec2(x,z))}else{glam::vec2(x,z)};
             let nearest=game.world.nearest(pos);
             game.world.wet=wet;
-            game.car=physics::Car::on_surface(&game.world,nearest.pos+road::right(nearest.dir)*1.3,road::heading(nearest.dir));
+            let mut spawn=nearest.pos+road::right(nearest.dir)*1.3;
+            if mode=="taiga-quarry-machine" {
+                let base=game.world.ground(pos);
+                let candidates=[glam::vec2(0.,11.),glam::vec2(-10.,0.),glam::vec2(10.,0.),glam::vec2(0.,-11.),glam::vec2(8.,8.),glam::vec2(-8.,8.),glam::vec2(12.,5.),glam::vec2(-12.,5.)];
+                if let Some(p)=candidates.into_iter().map(|d|pos+d).find(|p| (game.world.ground(*p)-base).abs()<1.6 && veyra::taiga::slope(&game.world,*p)<0.39 && veyra::taiga::lake_radius(*p)>1.15 && !game.world.nearby(*p).iter().any(|o|p.distance(o.center)<o.radius+1.75)) {spawn=p;}
+            }
+            let heading=if mode=="taiga-quarry-piles"||mode=="taiga-quarry-closehood" {road::heading(glam::Vec2::NEG_Y)}
+                else if mode=="taiga-quarry-machine" {road::heading((pos-spawn).normalize_or_zero())}
+                else{road::heading(nearest.dir)};
+            game.car=physics::Car::on_surface(&game.world,spawn,heading);
             for _ in 0..180 {game.advance(physics::DT);}
-            if mode=="taiga-earth-eco"||mode=="taiga-earth-ultra" {
+            if mode=="taiga-earth-eco"||mode=="taiga-earth-ultra"||mode=="taiga-quarry-eco"||mode=="taiga-quarry-ultra" {
                 game.frame(&mut renderer,w as u32,h as u32,0.);
                 game.pause();
                 let unit=(h as f32/720.).min(w as f32/1040.);
-                for i in 0..if mode=="taiga-earth-eco"{2}else{1}{
+                for i in 0..if mode.ends_with("-eco"){2}else{1}{
                     game.touch(65+i,w as f32*0.5, h as f32*0.5+61.*unit,true);
                     game.touch(65+i,w as f32*0.5, h as f32*0.5+61.*unit,false);
                 }

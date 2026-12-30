@@ -94,7 +94,7 @@ fn canonical_road_skin_does_not_duplicate_or_mix_materials(){
     let mut all=[HashSet::new(),HashSet::new()];
     let mut num=[0usize;2];
     for (tile,block) in map.tiles.iter().zip(&map.blocks){
-        if tile.lod==0 {continue;}
+        if ![1,2].contains(&tile.lod) {continue;}
         let index=(tile.lod-1)as usize;
         for tri in block.0.chunks_exact(3){
             assert!(tri.iter().all(|v|v.c[3]==40&&v.n[3]>=0),"road material IDs or unsigned distance vary incorrectly in a triangle");
@@ -114,7 +114,7 @@ fn quarry_fine_ground_and_material_selector_agree(){
     let mut w=World::new();let map=scenery::build(&mut w);
     let mut high=HashSet::new();
     for (tile,block) in map.tiles.iter().zip(&map.blocks){
-        if tile.lod!=0{continue;}
+        if ![0,3].contains(&tile.lod){continue;}
         for tri in block.0.chunks_exact(3){
             if ![90,91,2].contains(&tri[0].c[3]){continue}
             assert!(tri.iter().all(|v|v.c[3]==tri[0].c[3]),"mixed material ID on terrain at {:?}",tri[0].p);
@@ -138,4 +138,15 @@ fn actual_gravel_stones_are_bounded_and_on_soil(){
     }
     eprintln!("geometry: {} bounded stone triangles, max offset {:.3}m",n/3,top);
     assert!(n>900&&n<450000&&top<0.21);
+}
+#[test]
+fn quarry_lod_pairs_preserve_high_resolution_and_coarse_efficiency(){
+    let mut w=World::new();let map=scenery::build(&mut w);
+    let(mut hi,mut lo)=(0,0);
+    for t in &map.tiles {
+        if t.lod==3 {hi+=t.count;assert!(map.tiles.iter().any(|b|b.lod==4&&b.lod_center==t.lod_center));}
+        else if t.lod==4 {lo+=t.count;assert!(map.tiles.iter().any(|b|b.lod==3&&b.lod_center==t.lod_center));}
+    }
+    eprintln!("quarry terrain: high {} triangles, distant {} triangles",hi/3,lo/3);
+    assert!(hi>200000&&lo>0&&lo<hi/2);
 }

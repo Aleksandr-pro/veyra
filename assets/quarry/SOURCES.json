@@ -1,0 +1,62 @@
+[
+  {
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/stadium_limestone_gravel_floor/stadium_limestone_gravel_floor_diff_1k.jpg",
+    "sha256": "dfbedf3a7cfe6903a828b1ecf2ed2e1e894800fa2ee6ee50560cb6406516f545"
+  },
+  {
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/stadium_limestone_gravel_floor/stadium_limestone_gravel_floor_nor_gl_1k.jpg",
+    "sha256": "c8e56ef8ba512fc3d722dcc9606d0de0f42701511dbd1f3812001ac4b7c77f24"
+  },
+  {
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/stadium_limestone_gravel_floor/stadium_limestone_gravel_floor_rough_1k.jpg",
+    "sha256": "5e9f33d680a524b190708862dc2e46d0c9702f8d62649a72fc56b9ae9a5ea616"
+  },
+  {
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/stadium_limestone_gravel_floor/stadium_limestone_gravel_floor_disp_1k.jpg",
+    "sha256": "53ca766941b1738a6db630626558102cdaa4b076ea2377564780aa5f5634e517"
+  },
+  {
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/stadium_limestone_gravel_floor/stadium_limestone_gravel_floor_ao_1k.jpg",
+    "sha256": "3f7e69ba75792e8a4ad876a2f7ff9d289e6ffbf45d7529f1ab11180a1d97fdfa"
+  },
+  {
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rocks_ground_01/rocks_ground_01_diff_1k.jpg",
+    "sha256": "294214908cbb1785125954ac5e631cb12ad05f2c2960458cf5fc485799841294"
+  },
+  {
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rocks_ground_01/rocks_ground_01_nor_gl_1k.jpg",
+    "sha256": "3e4b405b57d3515169e585e005a0b8d6155a169350e6190124669ca6ed334c51"
+  },
+  {
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rocks_ground_01/rocks_ground_01_rough_1k.jpg",
+    "sha256": "cfdf41c4c78634f7fa11666ec39c190eb5f48880efe073fb20e9f243cb4e7398"
+  },
+  {
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rocks_ground_01/rocks_ground_01_disp_1k.jpg",
+    "sha256": "21ab4d8412edb33bb594a86bc8819b67b05e8397165372df3023059e9beabf7c"
+  },
+  {
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rocks_ground_01/rocks_ground_01_ao_1k.jpg",
+    "sha256": "6465eccf20cd99857973c59eef0f68b7df0932956c8283a454bf17e0bfd774fc"
+  },
+  {
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/quarry_wall_02/quarry_wall_02_diff_1k.jpg",
+    "sha256": "7dcaf9d3cb2246106c74e7388a8e4c21b9a44927634f1ad1708ba139af3fa906"
+  },
+  {
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/quarry_wall_02/quarry_wall_02_nor_gl_1k.jpg",
+    "sha256": "3bb933ac8ee37b8ace4256f43332c517113fb648edf470a7d47ea340d2241cba"
+  },
+  {
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/quarry_wall_02/quarry_wall_02_rough_1k.jpg",
+    "sha256": "8ea5d00548f390d4b7efad985739b170a02852be92a825a34a6bd4bcf8361048"
+  },
+  {
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/quarry_wall_02/quarry_wall_02_disp_1k.jpg",
+    "sha256": "7ea6802b6693cd47b7694f500e0f15728c666234e7d2225960d5641cb12621c7"
+  },
+  {
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/quarry_wall_02/quarry_wall_02_ao_1k.jpg",
+    "sha256": "6b0107232a101991f72b302ddbbb321f8b9054e18e97b02ec3b9c9db24f7c9a9"
+  }
+]

@@ -16,7 +16,7 @@ float frame(vec2 p,vec2 size,float aa) {
 }
 uniform sampler2D pavement,variation,ground,panorama;
 uniform highp sampler2DArray earthColor,earthNrm,earthRelief,ruralColor,ruralNrm;
-uniform vec4 vehicleDirt;
+uniform vec4 vehicleDirt,quarryInfo;
 uniform int terrainQuality;
 out vec4 pixel;
 uniform vec4 eye,sun,car,dynamics,cockpitLight,garageInfo;
@@ -36,6 +36,7 @@ float quarryMask(vec2 p){
 // road boundary, rather than painting an opaque brown strip over the terrain.
 struct GroundSample { vec3 color; vec2 slope; float roughness; float height; float ao; };
 vec2 soilDx,soilDy;
+vec3 geoDx,geoDy;
 GroundSample mixGround(GroundSample a,GroundSample b,float w) {
     w=clamp(w,0.,1.);
     // Height-aware mixing retains stones/vegetation above the soil instead of
@@ -63,7 +64,7 @@ GroundSample scanGround(vec2 p,float layer,float scale,float angle,vec3 V,vec3 N
     vec2 dx=rot*soilDx*scale,dy=rot*soilDy*scale;
     vec2 detail=vec2(.5,1.);
     if((layer>=5.9||abs(layer-1.)<.1) && dist<125.){
-        float relLayer=abs(layer-1.)<.1?2.:layer-6.;
+        float relLayer=abs(layer-1.)<.1?2.:layer>=8.?layer-5.:layer-6.;
         detail=mix(textureGrad(earthRelief,vec3(st,relLayer),dx,dy).rg,vec2(.5,1.),smoothstep(85.,125.,dist));
         // Bounded 2-sample micro-parallax from the *actual* height scan.
         // Fade gracefully at distance/grazing angles; collision geometry is
@@ -91,8 +92,114 @@ vec3 terrainField(vec2 p){
     vec3 b=texture(variation,p*.108).rgb;
     return mix(a,b,.15);
 }
+// Fictional limestone excavation: distinguish loose angular fragments,
+// fine crushed carbonate dust and the freshly cut stratified bedrock.
+float quarryRadius(vec2 p){
+    vec2 q=(p-vec2(1450.,210.))/vec2(167.,135.);
+    return length(q)+.021*sin(p.x*.082+p.y*.049)+.018*cos(p.y*.087-p.x*.037);
+}
+float quarryTalus(vec2 p){
+    float r=quarryRadius(p),a=atan(p.y-210.,p.x-1450.);
+    r+=.011*sin(a*11.+.8)+.006*sin(a*27.-.9)+.005*sin(p.x*.31-p.y*.16);
+    float t=max(max(1.-smoothstep(0.,.065,abs(r-.436)),1.-smoothstep(0.,.065,abs(r-.655))),1.-smoothstep(0.,.065,abs(r-.85)));
+    return t*(.49+.51*soilNoise(p*.098));
+}
+float quarryPile(vec2 p){
+    float g=0.;
+    g=max(g,1.-smoothstep(.22,1.05,length((p-vec2(1463.,174.))/vec2(8.8,6.2))));
+    g=max(g,1.-smoothstep(.22,1.05,length((p-vec2(1490.,173.))/vec2(10.4,7.1))));
+    g=max(g,1.-smoothstep(.22,1.05,length((p-vec2(1429.,237.))/vec2(6.5,4.8))));
+    g=max(g,1.-smoothstep(.22,1.05,length((p-vec2(1544.,215.))/vec2(7.5,6.))));
+    return g;
+}
+vec2 machineTracks(vec2 p){
+    if(quarryInfo.z<.5)return vec2(0.);
+    vec2 q=p-quarryInfo.xy;
+    // Both crawler belts align with the actual excavator. A tapered 21 m
+    // approach scar with irregular compressed ridges: no coplanar decals.
+    float z=q.y;float offset=.10*sin(z*.39)*(1.-smoothstep(1.,6.,abs(z)));
+    float side=abs(abs(q.x-offset)-1.17);
+    float width=(1.-smoothstep(.35,.52,side))*smoothstep(-5.,-1.2,z)*(1.-smoothstep(15.,22.,z));
+    float aa=max((abs(soilDx.y)+abs(soilDy.y))*2.8,.045);
+    float pads=1.-smoothstep(.12,.12+min(.23,aa),abs(fract(z/.356)-.5));
+    pads*=1.-smoothstep(.20,.31,aa);
+    return vec2(width,width*pads);
+}
+GroundSample quarryFloor(vec2 p,vec2 st,vec3 field,vec3 V,vec3 N,float dist,float roadWear,float roadEdge){
+    GroundSample dust=scanGround(st,8.,.50,.14,V,N,dist);
+    GroundSample chips=scanGround(st,9.,.43,-.71,V,N,dist);
+    // Coarse debris is concentrated at the foot of the benches and in
+    // stockpiles. Haul lanes expose fine stone dust, not organic brown mud.
+    float talus=quarryTalus(p),pile=quarryPile(p);
+    float naturalMix=clamp(.24+field.g*.44+talus*.50+pile*.64,.18,.96);
+    float laneMix=clamp(.13+.44*field.r+.44*roadEdge-.25*roadWear,.07,.87);
+    float coarse=roadWear>=0.?laneMix:naturalMix;
+    float seam=soilNoise(p*.37+vec2(71.,13.));
+    coarse=clamp(coarse+(seam-.5)*.30,0.,1.);
+    vec3 lime=vec3(1.035,1.015,.96);
+    dust.color=mix(dust.color,vec3(dot(dust.color,vec3(.299,.587,.114)))*lime,.18);
+    chips.color=mix(chips.color,vec3(dot(chips.color,vec3(.299,.587,.114)))*lime,.27);
+    GroundSample ground=mixGround(dust,chips,coarse);
+    float dusty=soilNoise(p*.052+vec2(8.,41.));
+    ground.color*=mix(.70,1.22,dusty)*mix(.90,1.13,field.b);
+    if(roadWear>=0.)ground.color*=1.-.22*roadWear;
+    vec2 marks=machineTracks(p);
+    ground.color*=1.-marks.x*.15-marks.y*.17;
+    ground.roughness=mix(ground.roughness,.72,marks.x*.45);
+    ground.ao=mix(ground.ao,.65,marks.y*.45);
+    return ground;
+}
+struct CliffSample {vec3 c;vec2 nr;float ao;float roughness;};
+CliffSample sampleCliff(vec2 st,vec2 dx,vec2 dy, vec2 view,float dist){
+    vec2 detail=textureGrad(earthRelief,vec3(st,5.),dx,dy).rg;
+    float clos=terrainQuality>0?(1.-smoothstep(8.,27.,dist)):0.;
+    if(clos>.005){st+=clamp(view,vec2(-2.),vec2(2.))*(detail.r-.50)*.042*clos;detail=textureGrad(earthRelief,vec3(st,5.),dx,dy).rg;}
+    vec3 color=textureGrad(earthColor,vec3(st,10.),dx,dy).rgb;
+    vec3 nr=textureGrad(earthNrm,vec3(st,10.),dx,dy).rgb;
+    // Neutral mineral cast, brighter freshly fractured stone rather than
+    // dark organic dirt. Retain the photographed crevices and layering.
+    float lum=dot(color,vec3(.299,.587,.114));
+    color=mix(color,vec3(lum)*vec3(1.03,1.01,.98),.57);
+    color=clamp((pow(max(color,vec3(.001)),vec3(.72))-.36)*1.45+.43,0.,1.);
+    return CliffSample(color,nr.rg*2.-1.,detail.g,nr.b);
+}
+void quarryCliff(inout vec3 N,inout vec3 albedo,inout float ao,inout float rough,vec3 V,float dist,float amount){
+    // The actual side scan has near-horizontal strata. Triplanar projection
+    // follows physical world metres; a slow phase variation breaks the grid.
+    vec3 wt=pow(abs(N)+.001,vec3(6.));wt/=dot(wt,vec3(1.));
+    vec2 stx=vec2(xyz.z+soilNoise(xyz.xz*.13)*.67,xyz.y)*.56;
+    vec2 stz=vec2(xyz.x+soilNoise(xyz.xz*.11+19.)*.67,xyz.y)*.56;
+    vec2 sty=terrainWarp(xyz.xz)*.56;
+    CliffSample a=sampleCliff(stx,geoDx.zy*.56,geoDy.zy*.56,V.zy/max(.28,abs(N.x)),dist);
+    CliffSample b=sampleCliff(sty,geoDx.xz*.56,geoDy.xz*.56,V.xz/max(.28,abs(N.y)),dist);
+    CliffSample c=sampleCliff(stz,geoDx.xy*.56,geoDy.xy*.56,V.xy/max(.28,abs(N.z)),dist);
+    vec3 rock=a.c*wt.x+b.c*wt.y+c.c*wt.z;
+    // A second actual fractured-rock scan is mapped at the several-metre
+    // scale, so distant walls retain visible breccia, joints and rock color
+    // variation instead of losing all contrast at a fine-texture mip level.
+    vec3 macX=textureGrad(earthColor,vec3(stx*.29+vec2(.32,.18),5.),geoDx.zy*.1624,geoDy.zy*.1624).rgb;
+    vec3 macY=textureGrad(earthColor,vec3(sty*.29+vec2(.74,.06),5.),geoDx.xz*.1624,geoDy.xz*.1624).rgb;
+    vec3 macZ=textureGrad(earthColor,vec3(stz*.31+vec2(.19,.56),5.),geoDx.xy*.1736,geoDy.xy*.1736).rgb;
+    float fracture=dot(macX*wt.x+macY*wt.y+macZ*wt.z,vec3(.299,.587,.114));
+    float joint=smoothstep(.16,.54,fracture);
+    rock*=mix(.59,1.29,joint);
+    // Uneven bedding and fracture channels vary in thickness and terminate
+    // across the quarry; remove the old perfectly concentric painted bands.
+    float bed=xyz.y+.82*soilNoise(xyz.xz*.039)+.017*xyz.x+.010*xyz.z;
+    float bedding=soilNoise(vec2(bed*.67,xyz.x*.042+xyz.z*.051));
+    float rib=soilNoise(vec2(xyz.x*.32-xyz.z*.27,xyz.y*.092));
+    float fractured=soilNoise(xyz.xz*.19+vec2(xyz.y*.12,-xyz.y*.16));
+    float seams=smoothstep(.56,.89,soilNoise(vec2(bed*1.13,xyz.x*.026-xyz.z*.037)))*smoothstep(.31,.75,rib);
+    rock*=mix(.66,1.32,bedding)*mix(.79,1.22,fractured)*(1.-.25*seams)*mix(.83,1.15,rib);
+    vec3 bump=(vec3(0.,a.nr.y,a.nr.x)*wt.x+vec3(b.nr.x,0.,b.nr.y)*wt.y+vec3(c.nr.x,c.nr.y,0.)*wt.z);
+    albedo=mix(albedo,rock,amount);
+    ao=mix(ao,mix(.43,1.,dot(vec3(a.ao,b.ao,c.ao),wt)),amount);
+    rough=mix(rough,dot(vec3(a.roughness,b.roughness,c.roughness),wt),amount);
+    N=normalize(N+bump*amount*.81);
+}
 GroundSample naturalGround(vec2 p,vec2 st,vec3 field,vec3 V,vec3 N,float dist){
     float pit=p.x>1060.?quarryMask(p):0.;
+    if(pit>.999)return quarryFloor(p,st,field,V,N,dist,-1.,0.);
     float forest=p.x>1060.?1.:0.;
     float exposed=1.-smoothstep(.48,.93,abs(N.y));
     float patchiness=smoothstep(.29,.76,field.g);
@@ -106,15 +213,11 @@ GroundSample naturalGround(vec2 p,vec2 st,vec3 field,vec3 V,vec3 N,float dist){
     vec3 leaf=veg.color*vec3(.87,1.15,.69);
     veg.color=mix(veg.color,leaf,greenness)*(.85+.30*field.r);
     GroundSample rocky=scanGround(st,6.,.54,.254,V,N,dist);
-    if(pit>.02){
-        GroundSample grit=scanGround(st,1.,.59,-.94,V,N,dist);
-        rocky=mixGround(grit,rocky,smoothstep(.32,.8,field.r)*.78);
-        rocky.color=mix(rocky.color,vec3(dot(rocky.color,vec3(.299,.587,.114)))*vec3(1.07,1.045,1.00),.29);
-    }
     float stones=max(pit*(.76+.24*patchiness),exposed*.68);
     GroundSample outp=mixGround(veg,rocky,stones);
     outp.color=mix(outp.color,outp.color*vec3(1.08,1.06,1.02),pit*.45);
     outp.color=pow(max(outp.color,vec3(.001)),vec3(.87)) * mix(.92,1.12,field.b);
+    if(pit>.001)outp=mixGround(outp,quarryFloor(p,st,field,V,N,dist,-1.,0.),pit);
     return outp;
 }
 vec3 groundNormal(vec3 N,vec2 slope,float strength){
@@ -164,7 +267,7 @@ void main(){
  vec2 uv=xyz.xz;
  // Capture gradients before any conditional material sampling. This avoids
  // undefined derivatives at height-dependent blends or parallax branches.
- soilDx=dFdx(uv);soilDy=dFdy(uv);
+ soilDx=dFdx(uv);soilDy=dFdy(uv);geoDx=dFdx(xyz);geoDy=dFdy(xyz);
  float shadeVal=1.;
  float stone=.35, rough=.76, film=0., track=0., soilAO=1.;
  vec2 bump=vec2(0.);
@@ -172,10 +275,10 @@ void main(){
  if(m==15){pixel=vec4(.027,.023,.026,base.r);return;}
  else if(m==42){float a=1.-smoothstep(.02,1.,length(n.xy));vec3 wetColor=mix(vec3(.66,.76,.80),vec3(.42,.30,.20),base.g);pixel=vec4(wetColor,a*base.r*.68);return;}
  else if(m==43){pixel=vec4(vec3(.44,.34,.24),base.r);return;}
- else if(m==44){pixel=vec4(mix(vec3(.30,.22,.14),vec3(.135,.091,.064),base.g),base.r);return;}
+ else if(m==44){vec3 dirt=mix(vec3(.30,.22,.14),vec3(.135,.091,.064),base.g);if(xyz.x>1060.)dirt=mix(dirt,mix(vec3(.55,.52,.44),vec3(.30,.29,.26),base.g),quarryMask(xyz.xz));pixel=vec4(dirt,base.r);return;}
  else if(m==16||m==41){
     float a=1.-smoothstep(.08,1.,length(n.xy));
-    if(m==41){float fluff=.62+.38*tex(n.xy*2.4+xyz.xz*.49);vec3 dustColor=mix(vec3(.71,.59,.45),vec3(.91,.78,.60),pow(sunward,2.));pixel=vec4(dustColor,a*base.r*.54*fluff);}
+    if(m==41){float fluff=.62+.38*tex(n.xy*2.4+xyz.xz*.49);vec3 dustColor=mix(vec3(.71,.59,.45),vec3(.91,.78,.60),pow(sunward,2.));if(xyz.x>1060.)dustColor=mix(dustColor,mix(vec3(.74,.72,.66),vec3(.94,.89,.78),pow(sunward,2.)),quarryMask(xyz.xz));pixel=vec4(dustColor,a*base.r*.54*fluff);}
     else pixel=vec4(.87,.81,.72,a*base.r*.24);
     return;
  }
@@ -203,8 +306,18 @@ void main(){
         float wearWidth=.064+.045*fld.g;
         float trackShift=.023*(fld.r-.5);
         float wheelTrack=(1.-smoothstep(wearWidth,wearWidth+.061,abs(d+trackShift-.204)))*(.58+.42*fld.b);
+        // Wider industrial haul tyre lanes appear intermittently inside the
+        // quarry only, alongside the ordinary car tracks.
+        float truckTrack=(1.-smoothstep(.039,.095,abs(d-.346)))*smoothstep(.30,.76,soilNoise(uv*.18+vec2(37.,17.)));
+        wheelTrack=max(wheelTrack,truckTrack*pit*.87);
         float centerGrowth=(1.-smoothstep(.015,.104,d))*smoothstep(.50,.82,fld.g)*smoothstep(.39,.76,soilNoise(uv*.47))*.81*(1.-pit);
         float loose=clamp(base.r+(fld.r-.5)*.66+.09*(1.-wheelTrack),0.,1.);
+        GroundSample dirt;
+        float muddy=wet?clamp((.23+.74*moisture)*(1.-loose*.50),0.,1.):.025*moisture;
+        if(pit>.999){
+            dirt=quarryFloor(uv,st,fld,V,N,dist,wheelTrack,edge);
+            if(wet)dirt.color*=mix(.98,.84,muddy);
+        }else{
         GroundSample pack=scanGround(st,0.,.50,.34,V,N,dist);
         GroundSample grit=scanGround(st,1.,.36,-.22,V,N,dist);
         grit.color=clamp((pow(max(grit.color,vec3(.001)),vec3(.86))-.32)*1.23+.36,0.,1.);
@@ -216,10 +329,9 @@ void main(){
         // Actual stones interrupt the packed tracks; soil between stones
         // remains lighter and drier. Macro changes have no repeating stripe.
         float aggregate=clamp(.62+.55*loose+.17*pit-.19*wheelTrack,.35,.99);
-        GroundSample dirt=mixGround(pack,grit,aggregate);
+        dirt=mixGround(pack,grit,aggregate);
         float fineMask=smoothstep(.31,.72,fld.b)*(.17+.37*(1.-wheelTrack))*(1.-.70*pit);
         if(fineMask>.01)dirt=mixGround(dirt,scanGround(st,7.,1.,.91,V,N,dist),fineMask);
-        float muddy=wet?clamp((.23+.74*moisture)*(1.-loose*.50),0.,1.):.025*moisture;
         if(wet){
             GroundSample mud=scanGround(st,2.,.6667,-.48,V,N,dist);
             mud.color=mix(mud.color,vec3(dot(mud.color,vec3(.299,.587,.114)))*vec3(1.10,1.02,.92),.48);
@@ -228,6 +340,8 @@ void main(){
         // Mineral dust and larger gravel banks create a mottled, not striped surface.
         dirt.color*=mix(.76,1.32,fld.r)*(1.-.105*wheelTrack);
         dirt.color=pow(max(dirt.color,vec3(.001)),vec3(.91));
+        if(pit>.001)dirt=mixGround(dirt,quarryFloor(uv,st,fld,V,N,dist,wheelTrack,edge),pit);
+        }
         GroundSample verge=dirt;
         if(max(edge,centerGrowth)>.001)verge=naturalGround(uv,st,fld,V,N,dist);
         GroundSample g=mixGround(dirt,verge,max(edge,centerGrowth));
@@ -453,7 +567,8 @@ void main(){
         float face=1.-smoothstep(.31,.89,abs(N.y));
         float cliff=face*mix(.45,1.55,pit);cliff=clamp(cliff,0.,1.);
         albedo=g.color;rough=g.roughness;soilAO=mix(.57,1.,g.ao);
-        if(cliff>.045){
+        if(pit>.001&&cliff>.045){quarryCliff(N,albedo,soilAO,rough,V,dist,cliff*pit);}
+        if(cliff>.045&&pit<.999){
             // Steep faces use actual side projections and gradual normal-
             // weighted blending to avoid vertically stretched soil.
             vec3 wt=pow(abs(N)+.001,vec3(5.));wt/=dot(wt,vec3(1.));
@@ -462,13 +577,18 @@ void main(){
             vec3 cy=texture(earthColor,vec3(ay,5.)).rgb;
             vec3 cz=texture(earthColor,vec3(az,5.)).rgb;
             vec3 crag=cx*wt.x+cy*wt.y+cz*wt.z;
-            albedo=mix(albedo,crag*1.12,cliff);
+            albedo=mix(albedo,crag*1.12,cliff*(1.-pit));
             vec3 nx=texture(earthNrm,vec3(ax,5.)).rgb,nz=texture(earthNrm,vec3(az,5.)).rgb;
-            N=normalize(N+vec3(0.,nx.g-.5,nx.r-.5)*wt.x*cliff+vec3(nz.r-.5,nz.g-.5,0.)*wt.z*cliff);
+            N=normalize(N+vec3(0.,nx.g-.5,nx.r-.5)*wt.x*cliff*(1.-pit)+vec3(nz.r-.5,nz.g-.5,0.)*wt.z*cliff*(1.-pit));
         }
         N=groundNormal(N,g.slope,1.0-cliff*.73);
         if(wet){albedo*=mix(.83,.72,pit);rough*=.85;}
         albedo*=.58+.42*smoothstep(.12,2.1,xyz.y);
+    }else if(m==95){
+        albedo=base.rgb;rough=.87;soilAO=.9;
+        quarryCliff(N,albedo,soilAO,rough,V,dist,.60);
+        albedo*=.92+.30*base.r;
+        if(wet)albedo*=.76;
     }else if(m==10){
         float mountain=smoothstep(520.,600.,length(xyz.xz));
         if(xyz.x>420.&&xyz.x<890.&&abs(xyz.z-175.)<200.)mountain=0.;
@@ -535,8 +655,10 @@ void main(){
     float nh=max(0.,dot(N,H));
     shadeVal=shadow(N,dist);
     vec3 skyLight=mix(vec3(.42,.375,.35),vec3(.62,.734,.86),N.y*.5+.5);
-    bool terrainMat=m==40||m==2||m==90||m==91;
-    float ambient=terrainMat?.98:.84;
+    bool terrainMat=m==40||m==2||m==90||m==91||m==95;
+    float quarryLight=terrainMat&&uv.x>1060.?quarryMask(uv):0.;
+    skyLight=mix(skyLight,vec3(.70,.70,.67),quarryLight*.82);
+    float ambient=terrainMat?.98+.10*quarryLight:.84;
     c=albedo*(skyLight*ambient*soilAO+vec3(1.095,.872,.621)*sqrt(nl)*shadeVal);
     if(m==4||m==5||m==6||m==14){
         vec3 R=reflect(-V,N);

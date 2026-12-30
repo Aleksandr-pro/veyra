@@ -45,7 +45,7 @@ fn rgb(map: &Map) -> Vec<u8> {
     assert_eq!(bytes.len(), map.w as usize * map.h as usize * 3);
     bytes
 }
-const EARTH:[Map;16]=[
+const EARTH:[Map;22]=[
     Map{data:include_bytes!("../assets/terrain/gravel_road_color.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/terrain/gravel_road_nrm.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/earth/gravel_color.jpg"),w:768,h:768},
@@ -63,6 +63,12 @@ const EARTH:[Map;16]=[
     Map{data:include_bytes!("../assets/earth/grass_path_3_color.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/earth/grass_path_3_nrm.jpg"),w:768,h:768},
 
+    Map{data:include_bytes!("../assets/quarry/stadium_limestone_gravel_floor_color.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/quarry/stadium_limestone_gravel_floor_nrm.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/quarry/rocks_ground_01_color.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/quarry/rocks_ground_01_nrm.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/quarry/quarry_wall_02_color.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/quarry/quarry_wall_02_nrm.jpg"),w:768,h:768},
 ];
 const RURAL:[Map;20]=[
     Map{data:include_bytes!("../assets/rural/weathered_planks_color.jpg"),w:640,h:640},
@@ -126,10 +132,13 @@ unsafe fn load_maps(maps:&[Map;6],panorama:bool)->[u32;6]{
     })
 }
 pub(super) unsafe fn upload()->[u32;6]{load_maps(&MAPS,true)}
-const SOIL_RELIEF:[Map;3]=[
+const SOIL_RELIEF:[Map;6]=[
     Map{data:include_bytes!("../assets/earth/rocks_ground_02_relief.jpg"),w:512,h:512},
     Map{data:include_bytes!("../assets/earth/grass_path_3_relief.jpg"),w:512,h:512},
     Map{data:include_bytes!("../assets/earth/gravel_relief.jpg"),w:512,h:512},
+    Map{data:include_bytes!("../assets/quarry/stadium_limestone_gravel_floor_relief.jpg"),w:512,h:512},
+    Map{data:include_bytes!("../assets/quarry/rocks_ground_01_relief.jpg"),w:512,h:512},
+    Map{data:include_bytes!("../assets/quarry/quarry_wall_02_relief.jpg"),w:512,h:512},
 ];
 pub(super) unsafe fn upload_earth()->[u32;3]{
     let [color,normal]=paired_array(&EARTH);

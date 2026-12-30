@@ -400,7 +400,7 @@ impl Renderer {
             if tile.lod!=0 {
                 let radius=[92.,128.,164.][self.quality.clamp(0,2)as usize];
                 let near=tile.lod_center.distance(glam::vec2(cam.pos.x,cam.pos.z))<radius;
-                if (tile.lod==1)!=near{continue;}
+                if (tile.lod==1||tile.lod==3)!=near{continue;}
             }
             let delta = tile.center - cam.pos;
             let dist = delta.length();
@@ -632,6 +632,8 @@ impl Renderer {
             vec(self.scene.p.loc(c"windowClip"),window_clip);
             glUniform4fv(self.scene.p.loc(c"lamps[0]"), 4, lamps.as_ptr().cast());
             vec(self.scene.sun, l);
+            let quarry=g.world.quarry_machine.map_or(Vec4::ZERO,|p|vec4(p.x,p.y,1.,0.));
+            vec(self.scene.p.loc(c"quarryInfo"),quarry);
             vec(self.scene.p.loc(c"garageInfo"),vec4(crate::garage::CENTER.x,crate::garage::floor(),crate::garage::CENTER.y,gate_open));
             let car = vec4(g.car.pos.x, g.car.pos.y, f.x, f.y);
             vec(self.scene.car, car);

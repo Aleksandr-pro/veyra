@@ -10,7 +10,7 @@ pub struct Tile {
     pub begin: i32,
     pub count: i32,
     pub range: f32,
-    pub lod:u8, // 0 ordinary; 1 dense earth; 2 coarse earth
+    pub lod:u8, // 0 ordinary; 1/2 road high/low; 3/4 quarry high/low
     pub lod_center:Vec2,
 }
 pub struct MapMesh {
@@ -25,6 +25,8 @@ struct Builder {
     trim: Vec<Mesh>,
     earth_high:Vec<Mesh>,
     earth_low:Vec<Mesh>,
+    quarry_high:Vec<Mesh>,
+    quarry_low:Vec<Mesh>,
 }
 const CELLS_X:usize=39;
 const CELLS_Z:usize=19;
@@ -49,6 +51,8 @@ impl Builder {
             .chain(self.trim)
             .chain(self.earth_high)
             .chain(self.earth_low)
+            .chain(self.quarry_high)
+            .chain(self.quarry_low)
             .enumerate()
         {
             if b.0.is_empty() {
@@ -60,7 +64,7 @@ impl Builder {
                 lo = lo.min(v.p.into());
                 hi = hi.max(v.p.into());
             }
-            let lod=if i<lod_base{0}else if i<lod_base+CELLS{1}else{2};
+            let lod=if i<lod_base{0}else{((i-lod_base)/CELLS+1)as u8};
             let key=i.saturating_sub(lod_base)%CELLS;
             let lod_center=vec2(((key%CELLS_X)as f32-6.5)*64.,((key/CELLS_X)as f32-6.5)*64.);
             tiles.push(Tile {
@@ -121,10 +125,25 @@ fn dirt_vertex(w:&World,p:Vec2,h:f32,n:Vec3)->Vertex{
     v
 }
 fn terrain_vertex(w:&World,p:Vec2,paint:u32)->Vertex{
-    let n=vec3(w.ground(p-Vec2::X*0.75)-w.ground(p+Vec2::X*0.75),1.5,
-        w.ground(p-Vec2::Y*0.75)-w.ground(p+Vec2::Y*0.75)).normalize_or_zero();
+    let n=vec3(w.ground(p-Vec2::X*0.5)-w.ground(p+Vec2::X*0.5),1.,
+        w.ground(p-Vec2::Y*0.5)-w.ground(p+Vec2::Y*0.5)).normalize_or_zero();
     let mut v=Vertex::new(lift(p,w.ground(p)),n,paint);
     v.n[3]=(flora::moisture(p)*127.)as i8;v
+}
+// Moderately hard fracture planes on steep exposed bedrock. The 1m grid
+// still shares exact collision vertices; only the normal changes. Flat lanes
+// and the forest retain smooth terrain normals.
+fn quarry_face(m:&mut Mesh,mut tri:[Vertex;3]){
+    let a=Vec3::from(tri[0].p);let b=Vec3::from(tri[1].p);let c=Vec3::from(tri[2].p);
+    let n=(b-a).cross(c-a).normalize_or_zero();
+    let q=crate::taiga::quarry_weight(((a+b+c)/3.).xz());
+    let strength=q*(1.-smooth((n.y-0.47)/0.40))*0.62;
+    if strength>0.001{for v in &mut tri{
+        let old=vec3(v.n[0]as f32,v.n[1]as f32,v.n[2]as f32).normalize_or_zero();
+        let normal=old.lerp(n,strength).normalize_or_zero();
+        v.n[0]=(normal.x*127.)as i8;v.n[1]=(normal.y*127.)as i8;v.n[2]=(normal.z*127.)as i8;
+    }}
+    m.0.extend(tri);
 }
 // A 3m macro cell sampled at the 0.5m shared edge lattice. Low-LOD
 // interior triangles meet all six boundary vertices of a high neighbour.
@@ -157,7 +176,7 @@ fn road_cell(b:&mut Builder,w:&World,origin:Vec2,d:f32){
                 // Inside one LOD tile the neighbour uses the same low edge.
                 let center=origin+1.5;
                 if cell_index(lift(center+side*3.,0.))!=key{1}
-                else if crate::road::quarry_fine(center)||crate::road::quarry_fine(center+side*3.){3}
+                else if crate::road::quarry_fine(center)||crate::road::quarry_fine(center+side*3.){2}
                 else{6}
             };
             let (sl,sb,sr,st)=(stride(bx==0,Vec2::NEG_X),stride(bz+1==n,Vec2::Y),stride(bx+1==n,Vec2::X),stride(bz==0,Vec2::NEG_Y));
@@ -258,6 +277,8 @@ pub fn build(w: &mut World) -> MapMesh {
         trim: Vec::new(),
         earth_high:(0..CELLS).map(|_|Mesh::default()).collect(),
         earth_low:(0..CELLS).map(|_|Mesh::default()).collect(),
+        quarry_high:(0..CELLS).map(|_|Mesh::default()).collect(),
+        quarry_low:(0..CELLS).map(|_|Mesh::default()).collect(),
         far: (0..72).map(|_| Mesh::default()).collect(),
     };
     let mut rng = Rng(46295);
@@ -332,12 +353,37 @@ pub fn build(w: &mut World) -> MapMesh {
         }
         let paint=terrain_paint(center);
         if crate::road::quarry_fine(center){
-            let m=b.here(lift(origin,w.ground(origin)),false);
-            for z in 0..2{for x in 0..2{
-                let p=origin+vec2(x as f32,z as f32)*1.5;
-                let v=[p,p+Vec2::Y*1.5,p+Vec2::splat(1.5),p+Vec2::X*1.5].map(|p|terrain_vertex(w,p,paint));
-                m.0.extend([v[0],v[1],v[2],v[0],v[2],v[3]]);
+            let key=cell_index(lift(center,0.));
+            let m=&mut b.quarry_high[key];
+            for z in 0..3{for x in 0..3{
+                let p=origin+vec2(x as f32,z as f32);
+                let v=[p,p+Vec2::Y,p+Vec2::ONE,p+Vec2::X].map(|p|terrain_vertex(w,p,paint));
+                quarry_face(m,[v[0],v[1],v[2]]);quarry_face(m,[v[0],v[2],v[3]]);
             }}
+            // Only the distant variant simplifies; preserve exact 1 m edge
+            // vertices along tile changes and boundaries with road meshes.
+            let fine_edge=|side:Vec2|{
+                let adj=center+side*3.;
+                if !crate::road::quarry_fine(adj){return false;}
+                let (_,dirt,_,_,_)=w.soil_location(adj);
+                cell_index(lift(adj,0.))!=key||dirt<10.5
+            };
+            let corners=[origin,origin+Vec2::Y*3.,origin+Vec2::splat(3.),origin+Vec2::X*3.];
+            let sides=[Vec2::NEG_X,Vec2::Y,Vec2::X,Vec2::NEG_Y];
+            let mut rim=Vec::with_capacity(12);
+            for j in 0..4{
+                rim.push(terrain_vertex(w,corners[j],paint));
+                if fine_edge(sides[j]){
+                    let d=(corners[(j+1)%4]-corners[j])/3.;
+                    for i in 1..3{rim.push(terrain_vertex(w,corners[j]+d*i as f32,paint));}
+                }
+            }
+            let low=&mut b.quarry_low[key];
+            if rim.len()==4{low.0.extend([rim[0],rim[1],rim[2],rim[0],rim[2],rim[3]]);}
+            else{
+                let mid=terrain_vertex(w,center,paint);
+                for j in 0..rim.len(){low.0.extend([mid,rim[j],rim[(j+1)%rim.len()]]);}
+            }
             continue;
         }
         if pts.iter().all(|p|p.y< -1.){continue;}

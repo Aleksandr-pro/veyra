@@ -1,10 +1,20 @@
 # VEYRA · Costa Luce
 
-**Игровая альфа 0.6.2 Preview · Terrain Engine** · Android ARM64, OpenGL ES 3.0
+**Игровая альфа 0.6.3 Preview · Quarry Geology** · Android ARM64, OpenGL ES 3.0
 
-[Скачать 0.6.2 Preview](https://raw.githubusercontent.com/Aleksandr-pro/veyra/world/terrain-engine/releases/0.6.2/VEYRA-0.6.2-preview-arm64.apk) · [Предыдущая 0.6.1](https://raw.githubusercontent.com/Aleksandr-pro/veyra/world/taiga-detail/releases/0.6.1/VEYRA-0.6.1-preview-arm64.apk) · [Стабильная 0.5.2](https://raw.githubusercontent.com/Aleksandr-pro/veyra/main/releases/0.5.2/VEYRA-0.5.2-preview-arm64.apk) · [Контрольные суммы](releases/0.6.2/SHA256SUMS) · [Методика проверки](docs/TERRAIN-ENGINE.md)
+Новый подписанный APK 0.6.3 доступен целиком во вложении чата. [Сохранённые части APK и контрольная сумма](releases/0.6.3/) · [Предыдущая 0.6.2](https://raw.githubusercontent.com/Aleksandr-pro/veyra/world/terrain-engine/releases/0.6.2/VEYRA-0.6.2-preview-arm64.apk) · [Стабильная 0.5.2](https://raw.githubusercontent.com/Aleksandr-pro/veyra/main/releases/0.5.2/VEYRA-0.5.2-preview-arm64.apk) · [Методика и восстановление файла](docs/QUARRY-GEOLOGY.md)
 
-**Отдельная версия для тестирования:** `world/terrain-engine`; 0.6.1, 0.6.0, стабильная 0.5.2 и отдельная ветка автопарка не изменены.
+**Отдельная версия для тестирования:** `world/quarry-geology`. Прежние релизы и ветка автопарка сохранены; остальные острова не переработаны.
+
+### 0.6.3 Preview · Карьер
+
+- Отдельные фотоматериалы минеральной пыли, дроблёной породы и стен карьера с картами высоты, нормалей, микрозатенения и шероховатости. Крупномасштабные трещины, рваные уступы, осыпи, следы карьерной техники.
+- Физический рельеф 1 м с локальной детализацией, четыре настоящие насыпи щебня, угловатые камни с посадкой в грунт и столкновениями крупных объектов. Дороги остаются проезжаемыми. Новые LOD для дальних уступов сокращают число треугольников.
+- 97 тестов, повторная проверка 16 тестов грунта и Тайги. Три контрольных кадра вне карьера совпали с 0.6.2 пиксель в пиксель. [Источники CC0](assets/quarry/ATTRIBUTION.md).
+
+![Карьер, реальный кадр игры](docs/quarry-geology-rim.jpg)
+
+[Дно](docs/quarry-geology-floor.jpg) · [Насыпи щебня](docs/quarry-geology-piles.jpg) · [Мокрый грунт](docs/quarry-geology-wet.jpg)
 
 ### 0.6.2 Preview · Terrain Engine
 
@@ -42,7 +52,7 @@
 
 [Стеллажи и коробки](docs/workshop-storage.jpg) · [Верстак](docs/workshop-bench.jpg) · [Четыре рабочих зоны](docs/workshop-overview.jpg) · [Прозрачное остекление](docs/garage-glass-inside.jpg) · [Карта](docs/my-garage-map.jpg)
 
-Для Android 8.0 и новее, ARM64 и OpenGL ES 3.0 скачай APK и открой его в «Загрузках». **VEYRA 0.6.2 Preview** — отдельный пакет, устанавливаемый рядом со старой версией. Обычный APK обновляется при совпадении подписи. Игра нативная, без браузера.
+Для Android 8.0 и новее, ARM64 и OpenGL ES 3.0 скачай APK и открой его в «Загрузках». **VEYRA 0.6.3 Preview** — отдельный пакет, устанавливаемый рядом со старой версией. Обычный APK обновляется при совпадении подписи. Игра нативная, без браузера.
 
 ### 0.5.2 · Workshop Detail
 

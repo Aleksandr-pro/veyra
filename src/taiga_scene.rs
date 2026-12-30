@@ -266,7 +266,8 @@ fn excavator(b:&mut Builder,w:&mut World){
    if score<dist{dist=score;at=Some(p);}
  }}
  let Some(p)=at else{return};
- let root=lift(p,w.ground(p)+0.27);let m=b.here(root,false);
+ w.quarry_machine=Some(p);
+ let root=lift(p,w.ground(p)-0.045);let m=b.here(root,false);
  let yellow=(48<<24)|0xc6a044;let dark=0x33393a;let track=0x3a4242;let glass=(52<<24)|0x79919a;
  // Independent steel caterpillars, sprockets, rollers and individual tread pads.
  for s in [-1.,1.]{
@@ -325,20 +326,82 @@ fn excavator(b:&mut Builder,w:&mut World){
  w.walls(p,Vec2::X*1.68,Vec2::Y*2.18);w.reserve(p,2.52);
  w.barrier(p+Vec2::NEG_Y*4.9,p+Vec2::NEG_Y*5.9,0.65,Material::Rock);
 }
+// Original angular limestone fragments. Each lower rim follows the local
+// collision/height mesh and is partly buried; there are no floating ovals.
+fn quarried_stone(m:&mut Mesh,w:&World,p:Vec2,r:f32,rng:&mut Rng){
+ let n=if r>0.55{7}else{5};
+ let angle=rng.range(0.,TAU);let ratio=rng.range(0.57,1.42);let h=r*rng.range(0.47,0.91);
+ let palette=[0xaaa59a,0x95958d,0xb9ad96,0x828681,0xc3bba8];
+ let col=(95<<24)|palette[(rng.next_f()*5.)as usize];
+ let mut foot=Vec::new();let mut ledge=Vec::new();let mut crown=Vec::new();
+ let center=w.ground(p);
+ for j in 0..n {
+  let angle=angle+j as f32*TAU/n as f32+rng.range(-0.16,0.16);
+  let v=forward(angle)*r*rng.range(0.74,1.14);let v=vec2(v.x,v.y*ratio);
+  foot.push(lift(p+v,w.ground(p+v)-h*0.22-0.015));
+  let d=v*rng.range(0.72,0.96);let q=p+d;
+  ledge.push(lift(q,w.ground(q)+h*rng.range(0.26,0.49)));
+  let d=v*rng.range(0.28,0.58);let q=p+d;
+  crown.push(lift(q,w.ground(q)+h*rng.range(0.72,0.97)));
+ }
+ let top=lift(p+forward(angle)*r*0.11,center+h);
+ for j in 0..n {let k=(j+1)%n;
+  // Independent fracture planes, several shades of the same mineral.
+  m.quad(foot[j],foot[k],ledge[k],ledge[j],tint(col,rng.range(0.76,0.95)));
+  m.tri(ledge[j],ledge[k],crown[k],tint(col,rng.range(0.86,1.14)));
+  m.tri(ledge[j],crown[k],crown[j],tint(col,rng.range(0.89,1.14)));
+  m.tri(crown[j],crown[k],top,tint(col,rng.range(0.95,1.12)));
+ }
+}
 fn quarry(b:&mut Builder,w:&mut World){
  let mut rng=Rng(0x19ac45);
- // Boulders and scree deliberately avoid the grade of every haul path.
- for _ in 0..4500{
+ // Fragments concentrate at the lower edge of the strata and at piles.
+ // The road, machine and previous processing structures retain clearance.
+ // No repeated scatter rows, no artificial balls hovering on cliffs.
+ let mut centres:Vec<(Vec2,f32)>=Vec::new();
+ for _ in 0..9800{
   let p=vec2(rng.range(1275.,1625.),rng.range(58.,361.));
   let q=t::pit_radius(p);let lake=t::lake_radius(p);
-  if q>1.12||lake<1.10||w.ground(p)<1.2||w.road_distance(p)<6.6{continue;}
-  let grade=t::slope(w,p);let r=rng.next_f();
-  if r>0.28+0.7*smooth((grade-0.18)/0.9){continue;}
-  let root=lift(p,w.ground(p)-0.17);let size=if r<0.065{rng.range(0.8,2.30)}else{rng.range(0.22,0.63)};
-  let col=ROCK|tint([0x897a68,0xb0a593,0x7d776e,0xb0a288][(rng.next_f()*4.) as usize],rng.range(0.72,1.16));
-  let m=b.here(root,size<0.8);
-  m.oval(root,vec3(1.3,0.83,0.92)*size,col,if size>0.8{8}else{5});
-  if size>0.85{w.post(p,size*0.91,Material::Rock);}
+  if q>1.10||lake<1.10||w.ground(p)<1.2||w.road_distance(p)<7.3{continue;}
+  if w.quarry_machine.is_some_and(|m|p.distance(m)<7.5){continue;}
+  if [vec2(1342.,217.),vec2(1550.,305.)].iter().any(|c|p.distance(*c)<8.0){continue;}
+  let geo=t::geology(p);let grade=t::slope(w,p);let r=rng.next_f();
+  if grade>2.1||r>0.17+0.57*geo.scree+0.20*smooth(t::stockpile(p)/1.5){continue;}
+  let size=if r<0.025&&grade<0.52{rng.range(0.68,1.38)}else if geo.scree>0.24{rng.range(0.16,0.60)}else{rng.range(0.09,0.28)};
+  if centres.iter().rev().take(36).any(|(c,s)|c.distance(p)<(size+*s)*0.68){continue;}
+  if size>0.56&&w.nearby(p).iter().any(|o|p.distance(o.center)<size+o.radius+0.3){continue;}
+  let root=lift(p,w.ground(p));let m=b.here(root,size<0.64);
+  quarried_stone(m,w,p,size,&mut rng);centres.push((p,size));
+  if size>0.56{w.post(p,size*0.86,Material::Rock);}
+ }
+ // Angular fragments in discontinuous heaps on the lower rock faces.
+ // Individual geometry is bounded to nearby rendering and left off the
+ // graded road; slope-aware color and shadows are supplied by the rock scan.
+ for rad in [0.43,0.65,0.85]{
+  for k in 0..175{
+   let a=(k as f32+rng.range(-0.35,0.35))*TAU/175.;
+   if rng.next_f()<0.29{continue;}
+   let center=t::QUARRY+vec2(a.cos()*167.,a.sin()*135.)*(rad+rng.range(-0.021,0.018));
+   if t::lake_radius(center)<1.2||w.road_distance(center)<8.5||t::slope(w,center)>1.9{continue;}
+   for _ in 0..(3+(rng.next_f()*5.)as usize){
+    let p=center+vec2(rng.range(-1.85,1.85),rng.range(-1.65,1.65));
+    if w.road_distance(p)<7.4||t::lake_radius(p)<1.15||t::slope(w,p)>2.1||w.quarry_machine.is_some_and(|m|p.distance(m)<6.0){continue;}
+    if [vec2(1342.,217.),vec2(1550.,305.)].iter().any(|c|p.distance(*c)<7.5){continue;}
+    let r=rng.range(0.10,0.40);if centres.iter().rev().take(60).any(|(c,s)|c.distance(p)<(r+*s)*0.71){continue;}
+    let root=lift(p,w.ground(p));quarried_stone(b.here(root,true),w,p,r,&mut rng);centres.push((p,r));
+   }
+  }
+ }
+ // Coarse talus around the feet of the benches and around the four stockpiles.
+ // Most fragments are small enough to drive over, the material physics
+ // already adds rolling resistance; larger stones have real collision.
+ for (center,span,_) in t::STOCKPILES{
+  for _ in 0..72 {
+   let a=rng.range(0.,TAU);let d=rng.range(0.69,1.28);let p=center+vec2(a.cos(),a.sin())*span*d;
+   if t::lake_radius(p)<1.15||w.road_distance(p)<7.3||w.quarry_machine.is_some_and(|m|p.distance(m)<6.){continue;}
+   let r=rng.range(0.06,0.24);let root=lift(p,w.ground(p));
+   quarried_stone(b.here(root,true),w,p,r,&mut rng);
+  }
  }
  // Abandoned processing area: corrugated shed + hopper, concrete footings,
  // load ramps, guard rails and reflective hazard markers.

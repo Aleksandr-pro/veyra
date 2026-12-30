@@ -30,7 +30,7 @@ fn taiga_roads_connected_shaped_and_drivable(){
 fn taiga_quarry_materials_real_mesh_and_dense_forest_clearance(){
  let mut w=World::new();let map=scenery::build(&mut w);
  let mut roots=0;let mut faces=0;let mut rock=0;
- for tri in map.blocks.iter().flat_map(|m|m.0.chunks_exact(3)){
+ for tri in map.tiles.iter().zip(&map.blocks).filter(|(tile,_)|tile.lod==0||tile.lod==3).flat_map(|(_,m)|m.0.chunks_exact(3)){
   let a=Vec3::from(tri[0].p);if a.x<1060.{continue}
   if [90,91].contains(&tri[0].c[3]) {
    let p=(a+Vec3::from(tri[1].p)+Vec3::from(tri[2].p))/3.;
@@ -118,4 +118,42 @@ fn quarry_has_offroad_grit_and_wet_traction(){
  let dry=w.surface_at(p,w.road_distance(p));
  w.wet=true;let wet=w.surface_at(p,w.road_distance(p));
  assert!(dry.soil>0.6&&dry.loose>0.4&&dry.dust>0.25&&wet.rolling>dry.rolling&&wet.rain>0.0);
+}
+#[test]
+fn quarry_cut_geology_is_local_and_routes_stay_protected(){
+ let mut steep=0;let mut maxdelta=0f32;
+ for z in (40..385).step_by(2){for x in (1254..1645).step_by(2){
+  let p=vec2(x as f32,z as f32);let g=t::geology(p);let q=t::pit_radius(p);
+  assert!(g.displacement.is_finite()&&(0. ..=1.).contains(&g.moisture));
+  if q>=1.17{assert_eq!(g.displacement,0.);}
+  maxdelta=maxdelta.max(g.displacement.abs());
+  if q<1.02&&q>0.40{
+   let dx=t::natural(p+Vec2::X*0.5)-t::natural(p-Vec2::X*0.5);
+   let dz=t::natural(p+Vec2::Y*0.5)-t::natural(p-Vec2::Y*0.5);
+   if vec2(dx,dz).length()>1.0{steep+=1;}
+  }
+ }}
+ let w=World::new();
+ for (p,span,h) in t::STOCKPILES{
+  assert!(t::stockpile(p)>h*0.88);
+  assert!(w.road_distance(p)>span.max_element()+8.0,"pile near road {p}");
+  let max_slope=(w.ground(p)-w.ground(p+Vec2::X*span.x)).abs();
+  assert!(max_slope>h*0.35,"stockpile not represented in ground {p}");
+ }
+ eprintln!("new quarry facets {steep}, max geological adjustment {maxdelta:.3}m");
+ assert!(steep>200&&maxdelta>2.&&maxdelta<7.0);
+}
+#[test]
+fn quarry_angular_fragments_are_grounded_and_excavator_stays_offroad(){
+ let mut w=World::new();let mesh=scenery::build(&mut w);
+ let machine=w.quarry_machine.expect("excavator should be placed on a valid bench");
+ assert!(w.road_distance(machine)>10.&&t::slope(&w,machine)<0.18);
+ let mut n=0;let mut min=0f32;let mut max=0f32;
+ for v in mesh.blocks.iter().flat_map(|m|m.0.iter()).filter(|v|v.c[3]==95){
+  let p=Vec3::from(v.p);let q=p.xz();let h=p.y-w.ground(q);min=min.min(h);max=max.max(h);
+  assert!(t::pit_radius(q)<1.14&&w.road_distance(q)>5.6&&h<1.7&&h> -0.5,"quarry fragment bounds {p} height offset {h}");
+  n+=1;
+ }
+ eprintln!("quarry fragments {} triangles, offset [{min:.3},{max:.3}], tracked machine {machine}",n/3);
+ assert!(n>35000&&n<500000&&min< -0.01&&max>0.50);
 }

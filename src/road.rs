@@ -208,9 +208,9 @@ pub(crate) fn grid_point(i: usize) -> Vec2 {
 // to the old 3m mesh, with a blended boundary to preserve shared edges.
 pub(crate) const QUARRY_FINE_ORIGIN:Vec2=Vec2::new(1254.,36.);
 pub(crate) const QUARRY_FINE_MAX:Vec2=Vec2::new(1644.,384.);
-const QUARRY_FINE_STEP:f32=1.5;
-const QUARRY_FINE_X:usize=261;
-const QUARRY_FINE_Z:usize=233;
+const QUARRY_FINE_STEP:f32=1.;
+const QUARRY_FINE_X:usize=391;
+const QUARRY_FINE_Z:usize=349;
 pub(crate) fn quarry_fine(p:Vec2)->bool{
  p.x>=QUARRY_FINE_ORIGIN.x&&p.x<=QUARRY_FINE_MAX.x&&p.y>=QUARRY_FINE_ORIGIN.y&&p.y<=QUARRY_FINE_MAX.y
 }
@@ -221,6 +221,7 @@ pub struct World {
     pub wet: bool,
     pub garage_open:f32,
     pub taiga_tree_count:usize,
+    pub quarry_machine:Option<Vec2>,
     flat_test: bool,
     pub lamps: Vec<Vec3>,
     pub paths: Vec<Vec<Vec3>>,
@@ -286,6 +287,7 @@ impl World {
             wet: false,
             garage_open:0.,
             taiga_tree_count:0,
+            quarry_machine:None,
             flat_test: false,
             lamps: Vec::new(),
             paths,
@@ -431,9 +433,14 @@ impl World {
         if p.x>1080. {
             let exposed=crate::taiga::lower_surface(p)*(1.-dirt_blend)*smooth((road-WIDTH)/2.);
             let soil=(dirt_blend+exposed).clamp(0.,1.);
-            let blend=Relief{loose:(relief.loose*dirt_blend+exposed*0.75)/soil.max(0.001),
-                moisture:(relief.moisture*dirt_blend+exposed*0.62)/soil.max(0.001),
-                pool:relief.pool.max(exposed*0.18),..relief};
+            let g=crate::taiga::geology(p);
+            // Compacted mineral dust differs from the loose talus at the cut.
+            // Road contact remains calibrated; only exposed quarry ground gets
+            // the geology-derived variation.
+            let loose=(0.64+0.20*g.scree+0.12*(g.mineral-0.5)).clamp(0.55,0.93);
+            let blend=Relief{loose:(relief.loose*dirt_blend+exposed*loose)/soil.max(0.001),
+                moisture:(relief.moisture*dirt_blend+exposed*g.moisture)/soil.max(0.001),
+                pool:relief.pool.max(exposed*(0.11+0.27*g.moisture)),..relief};
             return Surface::soil(soil,grass,blend,self.wet);
         }
         Surface::soil(dirt_blend,grass,relief,self.wet)
