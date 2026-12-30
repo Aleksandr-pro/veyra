@@ -1,8 +1,8 @@
 # VEYRA · Meridian
 
-**0.8.9 · Port Cranes + обновления внутри игры** · Android 8+, ARM64, OpenGL ES 3.0
+**0.9.0 · VEYRA Cockpit UI** · Android 8+, ARM64, OpenGL ES 3.0
 
-[Последний опубликованный APK 0.8.8](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.8.8-preview/VEYRA-0.8.8-preview-arm64.apk) · [Краны порта](docs/MERIDIAN-CRANES.md) · [Контейнеры порта](docs/MERIDIAN-CONTAINERS.md) · [Склады порта](docs/MERIDIAN-WAREHOUSES.md) · [0.8.6](https://github.com/Aleksandr-pro/veyra/releases/tag/veyra-v0.8.6-preview) · [Оптимизация движка](docs/ENGINE-086.md) · [0.8.5](https://github.com/Aleksandr-pro/veyra/releases/tag/veyra-v0.8.5-preview) · [Архитектура](docs/MERIDIAN-ARCHITECTURE.md) · [Модели трафика](docs/MERIDIAN-TRAFFIC-ART.md) · [Движок трафика](docs/MERIDIAN-TRAFFIC.md) · [Озеленение](docs/MERIDIAN-GREENERY.md) · [Детализация улиц](docs/MERIDIAN-STREET.md) · [Карта и маршруты](docs/MERIDIAN.md) · [Предыдущая 0.8.4](https://github.com/Aleksandr-pro/veyra/releases/tag/veyra-v0.8.4-preview)
+[Последний опубликованный APK 0.8.8](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.8.8-preview/VEYRA-0.8.8-preview-arm64.apk) · [Краны порта](docs/MERIDIAN-CRANES.md) · [Новый интерфейс](docs/COCKPIT-UI-090.md) · [Контейнеры порта](docs/MERIDIAN-CONTAINERS.md) · [Склады порта](docs/MERIDIAN-WAREHOUSES.md) · [0.8.6](https://github.com/Aleksandr-pro/veyra/releases/tag/veyra-v0.8.6-preview) · [Оптимизация движка](docs/ENGINE-086.md) · [0.8.5](https://github.com/Aleksandr-pro/veyra/releases/tag/veyra-v0.8.5-preview) · [Архитектура](docs/MERIDIAN-ARCHITECTURE.md) · [Модели трафика](docs/MERIDIAN-TRAFFIC-ART.md) · [Движок трафика](docs/MERIDIAN-TRAFFIC.md) · [Озеленение](docs/MERIDIAN-GREENERY.md) · [Детализация улиц](docs/MERIDIAN-STREET.md) · [Карта и маршруты](docs/MERIDIAN.md) · [Предыдущая 0.8.4](https://github.com/Aleksandr-pro/veyra/releases/tag/veyra-v0.8.4-preview)
 
 Открой карту и нажми **9 МЕРИДИАН** или поезжай по мосту на север от Costa Luce. В меню паузы кнопка **ГОРОД** переключает время и погоду. Версия устанавливается отдельно. Ветка разработки `world/meridian-warehouses`.
 

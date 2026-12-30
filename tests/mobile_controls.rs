@@ -93,10 +93,10 @@ fn analog_pedals_simultaneous_steering_and_cancellation() {
 fn settings_segments_and_legacy_arrows_work() {
     let mut g = Game::new();
     g.pause();
-    tap(&mut g, 90, 1320., 80.);
-    tap(&mut g, 91, 928., 235.); // second steering style
-    tap(&mut g, 92, 928., 305.); // second assistance mode
-    tap(&mut g, 93, 957., 375.); // sharp sensitivity
+    tap(&mut g, 90, 1250., 80.);
+    tap(&mut g, 91, 556., 270.); // second steering style
+    tap(&mut g, 92, 556., 386.); // second assistance mode
+    tap(&mut g, 93, 600., 502.); // sharp sensitivity
     assert_eq!(
         g.control_preferences(),
         ControlPreferences {
@@ -105,9 +105,9 @@ fn settings_segments_and_legacy_arrows_work() {
             sensitivity: 2
         }
     );
-    tap(&mut g, 94, 720., 595.);
+    tap(&mut g, 94, 1300., 668.);
     assert!(g.paused);
-    tap(&mut g, 95, 720., 223.);
+    tap(&mut g, 95, 260., 286.);
     assert!(!g.paused);
     g.touch(7, 249., 604., true);
     tick(&mut g);
@@ -154,7 +154,7 @@ fn update_button_is_one_shot_and_only_in_pause_menu() {
     if g.paused { g.pause(); }
     g.pause();
     assert!(g.paused);
-    tap(&mut g,72,120.,80.);
+    tap(&mut g,72,1078.,80.);
     assert!(g.take_update_request());
     assert!(!g.take_update_request());
     assert!(g.paused);

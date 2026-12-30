@@ -410,8 +410,8 @@ mod tests {
             assert_eq!(g.camera, expected);
         }
         g.pause();
-        g.touch(45, 720., 619., true);
-        g.touch(45, 720., 619., false);
+        g.touch(45, 1278., 459., true);
+        g.touch(45, 1278., 459., false);
         assert!(!g.vibration && g.paused);
         g.pause();
         g.key(0, true);

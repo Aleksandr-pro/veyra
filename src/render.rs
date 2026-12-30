@@ -296,6 +296,7 @@ impl Renderer {
                 include_str!("../shaders/hud.frag"),
             );
             ui.sampler(c"atlas", 0);
+            ui.sampler(c"scenePreview", 1);
             let depth = Program::new(
                 include_str!("../shaders/depth.vert"),
                 include_str!("../shaders/depth.frag"),
@@ -986,6 +987,8 @@ impl Renderer {
             glEnable(BLEND);
             glBlendFunc(0x0302, 0x0303);
             bind(0, self.atlas);
+            // Sample the already-rendered scene for the UI-only weather card.
+            bind(1, self.view.color);
             vec(
                 self.ui.loc(c"screen"),
                 Vec4::new(2. / g.layout.x, -2. / g.layout.y, 0., 0.),

@@ -163,7 +163,7 @@ fn touch_map_travel_and_return() {
     assert!(g.drift);
     tap(&mut g, 1366., 67.);
     assert!(g.paused);
-    tap(&mut g, 720., 223.);
+    tap(&mut g, 260., 286.);
     assert!(!g.paused);
 }
 
@@ -177,9 +177,9 @@ fn weather_switch_by_touch_and_keyboard() {
     assert!(!g.world.wet);
     tap(&mut g, 1366., 67.);
     assert!(g.paused);
-    tap(&mut g, 720., 355.);
+    tap(&mut g, 702., 286.);
     assert!(g.paused && g.world.wet);
-    tap(&mut g, 720., 223.);
+    tap(&mut g, 260., 286.);
     assert!(!g.paused && g.world.wet);
     g.key(13, true);
     g.key(13, false);

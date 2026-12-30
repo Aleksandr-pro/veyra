@@ -472,7 +472,7 @@ fn main() {
             if mode=="mygarage-evening"||mode=="mygarage-glass-night" {game.world.wet=true;}
             if mode=="mygarage-glass-eco" {
                 game.pause();
-                for i in 0..2{game.touch(80+i,720.,421.,true);game.touch(80+i,720.,421.,false);}
+                for i in 0..2{game.touch(80+i,1039.,309.,true);game.touch(80+i,1039.,309.,false);}
                 if game.paused{game.pause();}
             }
             game.car=physics::Car::on_surface(&game.world,glam::vec2(x,z),yaw);
@@ -585,8 +585,29 @@ fn main() {
         if mode == "map" {
             game.key(12, true);
         }
-        if mode == "pause" {
+        if mode == "pause" || mode=="ui-pause" || mode=="ui-controls" {
             game.pause();
+            if mode=="ui-controls"{
+                game.set_control_preferences(veyra::ControlPreferences{wheel:false,assisted:false,sensitivity:2});
+                game.frame(&mut renderer,w as u32,h as u32,0.);
+                let unit=(h as f32/720.).min(w as f32/1040.);
+                let lw=w as f32/unit;let s=(lw/1440.).clamp(0.70,1.15);
+                let x=(lw-224.5*s)*unit;let y=78.5*unit;
+                game.touch(71,x,y,true);game.touch(71,x,y,false);
+            }
+        }
+        if mode=="hud-wheel"||mode=="hud-arrows"{
+            // A reproducible presentation pose for the real game HUD:
+            // actual Car state, not an overlaid speed or RPM mockup.
+            game.set_control_preferences(veyra::ControlPreferences{wheel:mode=="hud-wheel",assisted:true,sensitivity:1});
+            game.frame(&mut renderer,w as u32,h as u32,0.);
+            let unit=(h as f32/720.).min(w as f32/1040.);
+            game.touch(98,w as f32-91.*unit,h as f32-143.*unit,true);
+            game.car.vel=road::forward(game.car.yaw)*(124./3.6);
+            game.car.gear=2;
+            game.car.rpm=6250.;
+            game.car.boost=0.77;
+            game.input.gas=1.;
         }
         if mode == "pad" {
             game.key(11, true);
@@ -689,8 +710,8 @@ fn main() {
         if mode == "profiles" {
             for _ in 0..3 {
                 game.pause();
-                game.touch(24, 720., 421., true);
-                game.touch(24, 720., 421., false);
+                game.touch(24, 1039., 309., true);
+                game.touch(24, 1039., 309., false);
                 game.pause();
                 for _ in 0..2 {
                     game.key(13, true);

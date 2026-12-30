@@ -8,6 +8,7 @@ pub mod garage;
 mod workshop;
 mod gl;
 mod hud;
+mod ui_layout;
 mod huracan;
 mod materials;
 pub mod mesh;
@@ -378,57 +379,30 @@ impl Game {
             }
             Action::Button
         } else if self.paused {
-            let d = p - self.layout * 0.5;
+            use ui_layout::{ControlAction,PauseAction,PauseLayout,SettingsLayout};
             if self.controls_open {
-                let row_width = min_menu(w);
-                let divider = -0.095 * row_width;
-                let area = 0.595 * row_width - 14.;
-                let choice = |count: usize| {
-                    if d.x >= divider && d.x <= divider + area {
-                        Some(
-                            (((d.x - divider) / area * count as f32).floor() as usize)
-                                .min(count - 1),
-                        )
-                    } else {
-                        None
-                    }
-                };
-                if d.x.abs() < row_width * 0.5 {
-                    if (d.y + 125.).abs() < 28. {
-                        self.wheel_controls = choice(2).map_or(!self.wheel_controls, |s| s == 0);
-                    } else if (d.y + 55.).abs() < 28. {
-                        self.assisted_steering =
-                            choice(2).map_or(!self.assisted_steering, |s| s == 0);
-                    } else if (d.y - 15.).abs() < 28. {
-                        self.steering_sensitivity =
-                            choice(3).unwrap_or((self.steering_sensitivity + 1) % 3);
-                    } else if d.x.abs() < 153. && (d.y - 235.).abs() < 31. {
-                        self.controls_open = false;
-                    }
+                match SettingsLayout::new(self.layout).hit(p) {
+                    Some(ControlAction::Select(0,i)) => self.wheel_controls=i==0,
+                    Some(ControlAction::Select(1,i)) => self.assisted_steering=i==0,
+                    Some(ControlAction::Select(2,i)) => self.steering_sensitivity=i.min(2),
+                    Some(ControlAction::Reset) => self.set_control_preferences(ControlPreferences::default()),
+                    Some(ControlAction::Back) => {self.controls_open=false;self.cancel_input();}
+                    _ => {}
                 }
-            } else if (p.x - 120.).abs() < 103. && (p.y - 80.).abs() < 24. {
-                self.update_requested = true;
-                self.cancel_input();
-            } else if (p.x - (w - 120.)).abs() < 103. && (p.y - 80.).abs() < 24. {
-                self.controls_open = true;
-                self.cancel_input();
-            } else if d.x.abs() < min_menu(w) * 0.5 {
-                let index = (d.y + 170.) / 66.;
-                if (0.0..7.0).contains(&index) {
-                    match index.floor() as i32 {
-                        0 => self.pause(),
-                        1 => self.reset(2),
-                        2 => self.weather(),
-                        3 => {
-                            self.quality = (self.quality + 1) % 3;
-                            self.scale = 1.;
-                            self.fast = 0;
-                            self.slow = 0;
-                        }
-                        4 => self.muted = !self.muted,
-                        5 => self.stats = !self.stats,
-                        _ => self.vibration = !self.vibration,
-                    }
+            } else {
+                match PauseLayout::new(self.layout).hit(p) {
+                    Some(PauseAction::Continue) => self.pause(),
+                    Some(PauseAction::Drift) => self.reset(2),
+                    Some(PauseAction::Map) => {self.suspend();self.map_open=true;}
+                    Some(PauseAction::Weather) => self.weather(),
+                    Some(PauseAction::Graphics) => {self.quality=(self.quality+1)%3;self.scale=1.;self.fast=0;self.slow=0;}
+                    Some(PauseAction::Sound) => self.muted=!self.muted,
+                    Some(PauseAction::Stats) => self.stats=!self.stats,
+                    Some(PauseAction::Vibration) => self.vibration=!self.vibration,
+                    Some(PauseAction::Controls) => {self.controls_open=true;self.cancel_input();}
+                    Some(PauseAction::Updates) => {self.update_requested=true;self.cancel_input();}
+                    Some(PauseAction::Camera) => self.cycle_camera(),
+                    None => {}
                 }
             }
             Action::Button
@@ -444,7 +418,7 @@ impl Game {
         } else if p.x < w * 0.5 + 81. && p.x > w * 0.5 - 81. && p.y > h - 59. {
             self.drift = !self.drift;
             Action::Button
-        } else if hit(117., 114., 92.) {
+        } else if hit(117., 114., 92.) || ((p.x-117.).abs()<75. && (p.y-222.).abs()<18.) {
             self.suspend();
             self.map_open = true;
             Action::Button
@@ -655,7 +629,4 @@ impl Game {
         );
         gpu.render(self, w as i32, h as i32);
     }
-}
-fn min_menu(w: f32) -> f32 {
-    (w * 0.66).min(612.)
 }
