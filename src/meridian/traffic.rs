@@ -10,6 +10,7 @@ struct Circuit {
 struct Driver {
     distance: f32,
     speed: f32,
+    travel:f32,
 }
 impl Circuit {
     fn new(west: i32, east: i32, phase: f32) -> Self {
@@ -52,6 +53,7 @@ impl Circuit {
             .map(|n| Driver {
                 distance: (phase + n as f32 * path.len() as f32 / 27.) % path.len() as f32,
                 speed: 6.,
+                travel:0.,
             })
             .collect();
         Self { path, stops, cars }
@@ -63,11 +65,13 @@ impl Circuit {
         (a.lerp(b, d.fract()), (b - a).normalize())
     }
 }
+#[derive(Clone,Copy)]
+pub(crate) struct Visible{pub pos:Vec2,pub yaw:f32,pub id:usize,pub angle:f32,pub brake:f32}
 #[derive(Default)]
 pub(crate) struct Traffic {
     circuits: Vec<Circuit>,
     pub local: Vec<Barrier>,
-    pub visible: Vec<(Vec2, f32, usize)>,
+    pub visible: Vec<Visible>,
 }
 impl Traffic {
     pub(crate) fn tick(&mut self, p: Vec2, h: f32, clock: f32, dt: f32) {
@@ -104,14 +108,20 @@ impl Traffic {
                 }
                 let target = (gap.max(0.) * 5.6).sqrt().min(10.4 + (i % 4) as f32);
                 let driver = &mut c.cars[i];
+                let previous=driver.speed;
                 driver.speed += (target - driver.speed).clamp(-5.8 * dt, 2.2 * dt);
                 driver.speed = driver.speed.min(gap.max(0.) / dt);
                 driver.distance = (d + driver.speed * dt) % len;
+                let id=(i+route*4)%automobiles::MODELS;
+                let circumference=TAU*automobiles::body(id).radius;
+                driver.travel=(driver.travel+driver.speed*dt).rem_euclid(circumference);
+                let angle=driver.travel/automobiles::body(id).radius;
+                let brake=((previous-driver.speed)/dt/4.).clamp(0.,1.).max(if driver.speed<0.12{0.85}else{0.});
                 if delta.length_squared() > 330. * 330. {
                     continue;
                 }
                 let (pos, f) = c.pose(c.cars[i].distance);
-                self.visible.push((pos, heading(f), (i + route * 3) % 6));
+                self.visible.push(Visible{pos,yaw:heading(f),id,angle,brake});
                 if delta.length_squared() < 12. * 12. {
                     self.local.push(Barrier {
                         a: pos - f * 1.34,
@@ -134,6 +144,7 @@ mod tests {
         let mut stopped = false;
         for n in 0..3900 {
             traffic.tick(PIN, 6., n as f32 / 30., 1. / 30.);
+            for v in &traffic.visible {assert!(v.angle.is_finite()&&(0.0..=TAU).contains(&v.angle)&&(0.0..=1.0).contains(&v.brake));}
             for c in &traffic.circuits {
                 for (j, d) in c.cars.iter().enumerate() {
                     let next = &c.cars[(j + 1) % c.cars.len()];

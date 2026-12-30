@@ -6,3 +6,6 @@
 - [Tree Small 02](https://polyhaven.com/a/tree_small_02) — Rico Cilliers / Poly Haven, CC0. Original leaf diffuse, alpha, AO, bark diffuse, normal and roughness. Leaf blades extracted from the source UV map, repacked into four original branching sprays; original tree model not shipped. Bark resampled to the existing 640² array.
 - [Leafy Grass](https://polyhaven.com/a/leafy_grass) — Charlotte Baglioni / Poly Haven, CC0. Original diffuse, normal, roughness and AO; resampled and gently color graded into the 640² array.
 - All vegetation meshes, branch topology, positions, steel grates and ornamental planting layouts generated in native Rust. Repacking script: `tools/make_meridian_greenery.py`. See [Poly Haven license](https://polyhaven.com/license).
+
+## Traffic Detail (0.8.3)
+Original unbranded sedan, estate and crossover geometry, lights, wheel and plate designs, procedural materials and meshes from `src/meridian/automobiles.rs`. No external car model assets or logos used.

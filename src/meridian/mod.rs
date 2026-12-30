@@ -1,6 +1,7 @@
 //! Meridian. Distances are metres. The approach is anchored at MAIN[8].
 //! Addresses are shared by streaming, collision generation and the road atlas.
 mod architecture;
+mod automobiles;
 mod bridge;
 mod coast;
 mod greenery;
@@ -17,6 +18,12 @@ const X: Vec3 = Vec3::X;
 const Y: Vec3 = Vec3::Y;
 const Z: Vec3 = Vec3::Z;
 pub const PIN: Vec2 = Vec2::new(106., -1894.);
+// Viewer uses actual marked parking placements, not a fabricated demo image.
+pub fn parked_preview(index:usize)->(Vec2,f32){
+    let cars=street::parking(&site(1,2));
+    let car=*cars.iter().find(|c|c.id%3==index%3).unwrap_or(&cars[index%cars.len()]);
+    (car.pos,car.yaw)
+}
 const ORIGIN: Vec2 = Vec2::new(100., -2304.);
 const BLOCK: Vec2 = Vec2::new(144., 128.);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -22,7 +22,9 @@ pub(crate) struct Metro {
     sign_atlas:u32,
     canopy_atlas:u32,
     studs: Buffer,
-    vehicles: [Buffer; 6],
+    vehicles: [[Buffer;3];automobiles::MODELS],
+    parked:Vec<street::Parked>,
+    contact:Buffer,
     pub shadow_sun: Vec3,
     pub bytes: usize,
     last: Vec2,
@@ -92,15 +94,16 @@ impl Metro {
             (119 << 24) | 0xffbb4c,
         );
         studs.set(&detail.0, false);
-        let vehicles = [0, 1, 11, 22, 15, 4].map(|id| {
-            let mut v = Buffer::new(false);
-            let mut m = Mesh::default();
-            street::vehicle(&mut m, Vec3::ZERO, 1., id, true);
-            v.set(&m.0, false);
-            v
-        });
+        let vehicles=std::array::from_fn(|id|std::array::from_fn(|lod|{
+            let mut v=Buffer::new(false);let m=automobiles::mesh(id,lod as u8);
+            v.set(&m.0,false);v
+        }));
+        let mut contact=Buffer::new(false);
+        contact.set(&automobiles::contact_mesh().0,false);
+        let parked=(0..196).flat_map(|i|street::parking(&address(i))).collect();
+        let car_bytes=vehicles.iter().flatten().map(|v:&Buffer|v.count as usize*20).sum::<usize>()+contact.count as usize*20;
         Self {
-            vehicles,sign_atlas,canopy_atlas,
+            vehicles,parked,contact,sign_atlas,canopy_atlas,
             cells: (0..SECTORS)
                 .map(|_| Cell {
                     mesh: None,
@@ -115,7 +118,7 @@ impl Metro {
             shader,
             studs,
             shadow_sun: Vec3::ZERO,
-            bytes: 0,
+            bytes: car_bytes,
             last: Vec2::ZERO,
             active: false,
         }
@@ -293,17 +296,65 @@ impl Metro {
         vec(p.loc(c"instance"), Vec4::ZERO);
         glUniform4fv(p.loc(c"lamps[0]"), 4, lamps.as_ptr().cast());
         let (mut calls, mut tris) = self.draw(vp, eye, pass);
-        let frustum = Frustum::from_matrix(vp);
-        for &(pos, yaw, id) in &traffic.visible {
-            if !frustum.sphere(lift(pos, 6.9), 2.9) {
-                continue;
-            }
-            vec(p.loc(c"instance"), vec4(2., pos.x, pos.y, yaw));
-            self.vehicles[id].all();
-            calls += 1;
-            tris += self.vehicles[id].count as usize / 3;
+        let frustum=Frustum::from_matrix(vp);
+        let mut groups:[[Vec<(Vec4,Vec4)>;3];automobiles::MODELS]=std::array::from_fn(|_|std::array::from_fn(|_|Vec::new()));
+        let mut contacts=Vec::new();
+        let mut submit=|pos:Vec2,yaw:f32,id:usize,motion:Vec4|{
+            let d=pos.distance(eye.xz());
+            if d>if pass==0{335.}else{210.} || !frustum.sphere(lift(pos,6.95),2.83){return}
+            let lod=if pass==0&&d<45.{2}else if d<128.{1}else{0};
+            let pose=vec4(pos.x,pos.y,yaw,0.);
+            let mut motion=motion;if lod==0{motion.x=0.;}
+            groups[id][lod].push((pose,motion));
+            if pass==0&&d<76.{contacts.push((pose,Vec4::ZERO));}
+        };
+        for a in &self.parked{submit(a.pos,a.yaw,a.id,Vec4::ZERO);}
+        for a in &traffic.visible{submit(a.pos,a.yaw,a.id,vec4(a.angle,a.brake,1.,0.));}
+        vec(p.loc(c"instance"),vec4(2.,0.,0.,0.));
+        // Contact shadows are blended only over the road, before the body.
+        // Moving vehicles never leave a stale shadow in the cached sun map.
+        if !contacts.is_empty(){
+            glEnable(BLEND);glBlendFunc(0x0302,0x0303);glDepthMask(0);
+            let (a,b)=draw_batch(p,&self.contact,&contacts);
+            calls+=a;tris+=b;
+            glDepthMask(1);glDisable(BLEND);
         }
+        for (id,family) in groups.iter().enumerate(){
+            let b=automobiles::body(id);
+            vec(p.loc(c"wheelGeom"),vec4(b.axle,b.radius,0.,0.));
+            for (lod,instances) in family.iter().enumerate(){
+                let(a,b)=draw_batch(p,&self.vehicles[id][lod],instances);
+                calls+=a;tris+=b;
+            }
+        }
+        vec(p.loc(c"instance"),Vec4::ZERO);
         (calls, tris)
+    }
+    // Static parked cars cast real cached sun shadows. One instanced draw
+    // per model family, only within the orthographic shadow frustum.
+    pub unsafe fn parked_shadows(&self,p:&Program,vp:Mat4,eye:Vec3)->(usize,usize){
+        if !self.active{return (0,0)}
+        let f=Frustum::from_matrix(vp);
+        let mut groups:[Vec<Vec4>;automobiles::MODELS]=std::array::from_fn(|_|Vec::new());
+        for a in &self.parked{
+            if a.pos.distance_squared(eye.xz())<108.*108.&&f.sphere(lift(a.pos,6.95),2.83){
+                groups[a.id].push(vec4(a.pos.x,a.pos.y,a.yaw,0.));
+            }
+        }
+        glUniform1i(p.loc(c"trafficBatch"),1);
+        let(mut calls,mut tris)=(0,0);
+        for (id,group) in groups.iter().enumerate(){
+            let b=&self.vehicles[id][0];
+            if group.is_empty(){continue}
+            b.bind();
+            for batch in group.chunks(24){
+                glUniform4fv(p.loc(c"trafficPose[0]"),batch.len() as i32,batch.as_ptr().cast());
+                glDrawArraysInstanced(4,0,b.count,batch.len() as i32);
+                calls+=1;tris+=b.count as usize/3*batch.len();
+            }
+        }
+        glUniform1i(p.loc(c"trafficBatch"),0);
+        (calls,tris)
     }
     pub unsafe fn glazing(&self,vp:Mat4)->(usize,usize){
         if !self.active{return (0,0)}
@@ -319,4 +370,17 @@ impl Metro {
         glDepthMask(1);glDisable(BLEND);
         (calls,tris)
     }
+}
+
+unsafe fn draw_batch(p:&Program,b:&Buffer,instances:&[(Vec4,Vec4)])->(usize,usize){
+    if instances.is_empty(){return (0,0)}
+    b.bind();let mut calls=0;
+    for batch in instances.chunks(24){
+        let mut poses=[Vec4::ZERO;24];let mut motions=[Vec4::ZERO;24];
+        for (i,(pose,motion)) in batch.iter().enumerate(){poses[i]=*pose;motions[i]=*motion;}
+        glUniform4fv(p.loc(c"trafficPose[0]"),batch.len() as i32,poses.as_ptr().cast());
+        glUniform4fv(p.loc(c"trafficMotion[0]"),batch.len() as i32,motions.as_ptr().cast());
+        glDrawArraysInstanced(4,0,b.count,batch.len() as i32);calls+=1;
+    }
+    (calls,b.count as usize/3*instances.len())
 }

@@ -666,6 +666,8 @@ impl Renderer {
                 self.depth.bind();
                 let (calls,tris)=self.metro.draw(self.light,cam.pos.extend(0.),4);
                 self.draws+=calls;self.triangles+=tris;
+                let(calls,tris)=self.metro.parked_shadows(&self.depth,self.light,cam.pos);
+                self.draws+=calls;self.triangles+=tris;
                 self.garage_door_shadow=gate_open;
             }
             let storm=if g.world.wet {0.85+0.15*(g.clock*0.18).sin()}else{0.10+0.07*(g.clock*0.12).sin()};

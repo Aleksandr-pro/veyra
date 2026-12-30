@@ -4,6 +4,7 @@ precision highp sampler2DShadow;
 precision highp sampler2DArray;
 in vec3 xyz,n,base;
 flat in highp int matID;
+flat in vec4 vehicleSignal;
 out vec4 pixel;
 uniform vec4 eye,sun,car,clipPlane,lamps[4],dyn,weather;
 uniform mat4 light,mirroredVP;
@@ -78,6 +79,18 @@ void main(){
  float day=weather.x,gold=weather.y,over=weather.z;
  float dusk=clamp((1.-day)*1.6+gold*.42+over*.15,0.,1.);
  vec3 haze=horizon(day,gold,over),albedo=base,emission=vec3(0.);
+ if(m==150){
+    vec2 q=abs(base.rg-.5)*2.;
+    float fall=(1.-smoothstep(.58,1.,q.x))*(1.-smoothstep(.82,1.,q.y));
+    float fade=1.-smoothstep(40.,76.,dist);
+    pixel=vec4(vec3(.018,.021,.026),fall*fade*(.58+.10*over));return;
+ }
+ // Alpha clip leaf fragments before lighting/shadow work (same cutout).
+ vec4 leafSample=vec4(0.);
+ if(m==138){
+    leafSample=texture(canopyAtlas,base.rg,-.32);
+    if(leafSample.a<mix(.46,.22,smoothstep(22.,180.,dist)))discard;
+ }
  if(m==130){
     float fres=pow(1.-clamp(abs(dot(N,V)),0.,1.),4.);
     vec3 refl=env(reflect(-V,N),day,gold,over);
@@ -88,7 +101,8 @@ void main(){
     float opacity=clamp(.145+fres*.52+dust+weathered,.14,.76);
     pixel=vec4(color,opacity);return;
  }
- float rough=.72,metal=.025,ao=1.,pane=0.,film=0.;
+ float rough=.72,metal=.025,ao=1.,pane=0.,film=0.,coatWeight=0.;
+ vec3 coatColor=vec3(0.);
  float tunnel=step(abs(xyz.x-100.),15.)*step(xyz.y,12.33)*(1.-smoothstep(42.,51.,abs(xyz.z+2496.)));
  float wet=dyn.y*(1.-tunnel);
  vec2 uv=xyz.xz;
@@ -134,9 +148,7 @@ void main(){
  }else if(m==138){
     // True alpha-tested leaf sprays; smooth radial normals light the crown
     // as a volume, with softer transmitted light from leaf undersides.
-    vec4 leaf=texture(canopyAtlas,base.rg,-.32);
-    float cutoff=mix(.46,.22,smoothstep(22.,180.,dist));
-    if(leaf.a<cutoff)discard;
+    vec4 leaf=leafSample;
     float tone=base.b;
     vec3 leafTint=mix(vec3(.88,.93,.87),vec3(1.15,.83,.55),smoothstep(.68,.82,tone)*.74);
     albedo=mix(leaf.rgb,vec3(dot(leaf.rgb,vec3(.22,.68,.10))),.12)*leafTint*mix(.84,1.19,tone);
@@ -159,6 +171,55 @@ void main(){
  }else if(m==140){
     albedo*=.75+.25*texture(variation,uv*.44).g;
     N=normalize(N+vec3(0.,1.4,0.));rough=.9;metal=0.;
+ }else if(m==141){
+    // Pigmented base plus smooth, view-dependent clearcoat. Mottled
+    // road grime is restrained to rocker panels and lower bumpers.
+    float dirt=(1.-smoothstep(6.22,6.68,xyz.y))*.13;
+    albedo=base*(.90-.27*dirt)+vec3(.11,.09,.064)*dirt;
+    float fres=pow(1.-max(0.,dot(N,V)),4.);
+    vec3 coating=env(reflect(-V,N),day,gold,over);
+    vec3 R=reflect(-V,N);
+    float reflectedGround=(1.-smoothstep(-.62,-.17,R.y));
+    coating=mix(coating,vec3(.12,.133,.15)*(.28+.72*day),reflectedGround*.82);
+    // Clearcoat reflects the skyline at grazing incidence as a continuous
+    // environment response, rather than baking reflections into body colours.
+    vec2 envq=vec2(atan(R.z,R.x)*6.2,xyz.y+max(-1.,R.y)*26.);
+    float silhouette=7.+hash(vec2(floor(envq.x),13.))*15.;
+    float tower=(1.-smoothstep(silhouette-1.8,silhouette+1.8,envq.y))*smoothstep(-.35,.02,R.y);
+    coating=mix(coating,coating*vec3(.46,.51,.59),tower*.53);
+    coatColor=coating;coatWeight=(.13+.46*fres)*(1.-dirt);
+    rough=mix(.16,.10,wet);metal=.10;
+ }else if(m==142){
+    vec3 r=reflect(-V,N);
+    float fres=pow(1.-abs(dot(N,V)),3.);
+    vec3 glass=env(r,day,gold,over);
+    glass=mix(glass,vec3(.095,.11,.13)*(.2+.8*day),smoothstep(.0,.55,-r.y));
+    // Dark cabin remains behind smoked glazing; no building window grid.
+    albedo=base*.17;
+    emission=glass*(.32+.48*fres)+base*.075*day;
+    rough=.12;metal=.035;
+ }else if(m==143){
+    albedo*=.78+.21*texture(grain,wall*4.1).r;rough=.78;metal=.01;
+ }else if(m==144||m==146||m==147){
+    float brushed=texture(grain,wall*5.7).r;
+    albedo*=.83+.21*brushed;
+    rough=m==147?.52:(m==146?.30:.20);metal=m==147?.47:.70;
+ }else if(m==145){
+    float grainValue=texture(grain,wall*7.7).r;
+    albedo*=.73+.32*grainValue;rough=mix(.92,.66,wet);metal=0.;
+ }else if(m==148){
+    bool live=vehicleSignal.z>.5;
+    float on=live?(.31+2.25*dusk):.0;
+    albedo=base*.29;
+    emission=base*(on+.21*day)+env(reflect(-V,N),day,gold,over)*.15;
+    rough=.17;metal=.22;
+ }else if(m==149){
+    float on=vehicleSignal.z>.5?(.13+.9*dusk+2.1*vehicleSignal.y):.0;
+    albedo=base*.59;emission=base*on;rough=.19;metal=.025;
+ }else if(m==151){
+    emission=base*(.10+.22*vehicleSignal.z*dusk);rough=.25;metal=.02;
+ }else if(m==152){
+    rough=.74;metal=.0;albedo*=.95;
  }else if(m==132){
     float id=floor(base.b*255.+.5);
     vec2 tile=vec2(mod(id,4.),floor(id/4.));
@@ -353,6 +414,7 @@ void main(){
     }
     c=mix(c,refl,film*(.22+.56*pow(1.-min(nv,1.),2.)));
  }
+ c=mix(c,coatColor,coatWeight);
  c+=emission;
  if(dusk>.035 && xyz.y<21. && xyz.z< -1399. && dist<270. && abs(xyz.z+2496.)>54.){
     // Two short lamp arms per block. Evaluate only the nearest of each

@@ -3,7 +3,6 @@
 use super::*;
 const IRON: u32 = (113 << 24) | 0x444e55;
 const SILVER: u32 = (113 << 24) | 0xbec2bf;
-const GLASS: u32 = (129 << 24) | 0x48616a;
 const STONE: u32 = (112 << 24) | 0xbdbbb3;
 const LINE: u32 = (128 << 24) | 0xe4e1cb;
 const BULB: u32 = (119 << 24) | 0xffeac4;
@@ -17,12 +16,14 @@ struct Street<'a> {
     mesh: Option<&'a mut Mesh>,
     world: Option<&'a mut World>,
     close: bool,
+    parked: Option<&'a mut Vec<Parked>>,
 }
 pub(super) fn solids(s: &Site, w: &mut World) {
     Street {
         mesh: None,
         world: Some(w),
         close: true,
+        parked:None,
     }
     .build(s);
 }
@@ -32,9 +33,18 @@ pub(super) fn dress(s: &Site, lod: u8, m: &mut Mesh) {
             mesh: Some(m),
             world: None,
             close: lod == 2,
+            parked:None,
         }
         .build(s);
     }
+}
+
+#[derive(Clone,Copy,Debug)]
+pub(super) struct Parked{pub pos:Vec2,pub yaw:f32,pub id:usize}
+pub(super) fn parking(s:&Site)->Vec<Parked>{
+    let mut list=Vec::new();
+    Street{mesh:None,world:None,close:true,parked:Some(&mut list)}.build(s);
+    list
 }
 
 // Half vectors, used for markings, mullions and grilles.
@@ -43,6 +53,12 @@ fn panel(m: &mut Mesh, p: Vec3, a: Vec3, b: Vec3, c: u32) {
 }
 
 impl Street<'_> {
+    fn parked_car(&mut self,p:Vec3,dir:f32,id:usize){
+        if let Some(list)=&mut self.parked{
+            list.push(Parked{pos:p.xz(),yaw:if dir<0.{0.}else{TAU/2.},id:id%automobiles::MODELS});
+        }
+    }
+
     fn post(&mut self, p: Vec3, r: f32, kind: Material) {
         if let Some(w) = &mut self.world {
             w.post(p.xz(), r, kind);
@@ -117,8 +133,8 @@ impl Street<'_> {
                     }
                     let at = curb + Z * (13.2 * slot as f32 + 2.);
                     self.walls(at, X * 0.93, Z * 2.23);
+                    self.parked_car(at,n.x,seed as usize);
                     if let Some(m) = &mut self.mesh {
-                        vehicle(m, at, n.x, seed as usize, self.close);
                         if self.close {
                             for side in [-1., 1.] {
                                 panel(
@@ -222,9 +238,7 @@ impl Street<'_> {
                         let p = base + X * ((i as f32 + 0.5) * 3.12);
                         let dir = if id % 4 == 1 { -dir } else { dir };
                         self.walls(p, X * 0.9, Z * 2.23);
-                        if let Some(m) = &mut self.mesh {
-                            vehicle(m, p, dir, id, self.close);
-                        }
+                        self.parked_car(p,dir,id);
                         parked += 1;
                     }
                 }
@@ -496,136 +510,23 @@ impl Street<'_> {
     }
 }
 
-// Parked saloons, wagons and crossovers share a swept body construction.
-// Low tier omits glazing joints, wheels and the lamps.
-pub(super) fn vehicle(m: &mut Mesh, p: Vec3, dir: f32, id: usize, close: bool) {
-    let paint = (4 << 24)
-        | [
-            0x294458, 0x802817, 0xc0bbb1, 0xd3cfbf, 0x34363a, 0x527486, 0x202932, 0xac6715,
-        ][id % 8];
-    let (height, tail, front) = match (id / 8) % 3 {
-        0 => (1.42, -1.04, 0.61),
-        1 => (1.59, -1.65, 0.67),
-        _ => (1.81, -1.58, 0.72),
-    };
-    let f = Z * dir;
-    let belt = height * 0.595;
-    if !close {
-        panel(
-            m,
-            p + Y * (0.56 * height),
-            X * 0.945,
-            Y * (0.44 * height),
-            paint,
-        );
-        panel(
-            m,
-            p + Y * (0.56 * height),
-            Z * 2.23,
-            Y * (0.44 * height),
-            paint,
-        );
-        panel(m, p + Y * (0.91 * height), X * 0.84, Z * 1.24, paint);
-        return;
-    }
-    let body = |x: f32, y: f32, z: f32| p + X * x + Y * y + f * z;
-    let slices = [
-        (-2.23, 0.886, belt - 0.10),
-        (-1.86, 0.94, belt),
-        (1.4, 0.93, belt),
-        (2.23, 0.853, belt - 0.21),
-    ];
-    for pair in slices.windows(2) {
-        let (a, w, h) = pair[0];
-        let (b, v, k) = pair[1];
-        m.quad(
-            body(-w, h, a),
-            body(w, h, a),
-            body(v, k, b),
-            body(-v, k, b),
-            paint,
-        );
-        for s in [-1., 1.] {
-            m.quad(
-                body(s * w, h, a),
-                body(s * v, k, b),
-                body(s * v, 0.205, b),
-                body(s * w, 0.205, a),
-                paint,
-            );
-        }
-    }
-    panel(m, body(0., 0.015, 0.), X * 0.987, Z * 2.309, 0x24262a);
-    panel(
-        m,
-        body(0., height, 0.5 * (tail + front)),
-        X * 0.727,
-        f * (0.5 * (front - tail)),
-        paint,
-    );
-    for s in [-1., 1.] {
-        let (zr, zb) = if s < 0. { (tail, -1.84) } else { (front, 1.32) };
-        m.quad(
-            body(-0.881, belt, zb),
-            body(0.881, belt, zb),
-            body(0.727, height, zr),
-            body(-0.727, height, zr),
-            GLASS,
-        );
-        let q = body(0., 0.206, 2.23 * s);
-        let h = belt - if s < 0. { 0.306 } else { 0.416 };
-        panel(
-            m,
-            q + Y * h * 0.5,
-            X * if s < 0. { 0.886 } else { 0.853 },
-            Y * (h * 0.5),
-            paint,
-        );
-        let trim = q + f * s * 0.018;
-        panel(m, trim + Y * 0.161, X * 0.482, Y * 0.125, INK);
-        panel(
-            m,
-            trim + f * s * 0.012 + Y * 0.185,
-            X * 0.248,
-            Y * 0.066,
-            LINE,
-        );
-        for side in [-1., 1.] {
-            panel(
-                m,
-                trim + X * (0.62 * side) + Y * (h - 0.092),
-                X * 0.195,
-                Y * 0.072,
-                if s < 0. {
-                    (119 << 24) | 0xff2010
-                } else {
-                    (119 << 24) | 0xe7f0ff
-                },
-            );
-        }
-        m.quad(
-            body(0.881 * s, belt, -1.84),
-            body(0.881 * s, belt, 1.32),
-            body(0.727 * s, height, front),
-            body(0.727 * s, height, tail),
-            GLASS,
-        );
-        for (zb, zr) in [(-1.84, tail), (-0.29, -0.29), (1.32, front)] {
-            let a = body(0.89 * s, belt, zb);
-            let b = body(0.736 * s, height, zr);
-            panel(m, (a + b) * 0.5, (a - b) * 0.5, f * 0.067, paint);
-        }
-        for z in [-1.38, 1.40] {
-            let center = body(s * 0.951, 0.35, z);
-            for j in 0..10 {
-                let wheel = |i: i32| {
-                    let (a, b) = (TAU * i as f32 / 10.).sin_cos();
-                    Y * b + Z * a
-                };
-                for (p, r, col) in [(center, 0.35, INK), (center + X * s * 0.009, 0.226, SILVER)] {
-                    m.tri(p, p + wheel(j) * r, p + wheel(j + 1) * r, col);
-                }
+
+#[cfg(test)]
+mod parking_tests{
+    use super::*;
+    #[test]
+    fn parked_transforms_are_stable_and_inside_city(){
+        let mut families=[false;3];let mut total=0;
+        for id in 0..196{
+            let s=address(id);let a=parking(&s);let b=parking(&s);
+            assert_eq!(a.len(),b.len());
+            for (a,b) in a.iter().zip(&b){
+                assert_eq!(a.pos,b.pos);assert_eq!(a.yaw,b.yaw);assert_eq!(a.id,b.id);
+                assert!(a.pos.is_finite()&&island(a.pos)&&ground(a.pos)==Some(6.));
+                families[a.id%3]=true;total+=1;
             }
         }
+        assert!(families.into_iter().all(|a|a)&&total>60);
+        eprintln!("Shared parked instances: {total}");
     }
 }
