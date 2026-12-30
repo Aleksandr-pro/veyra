@@ -18,7 +18,12 @@ struct WorldProgram {
 impl WorldProgram {
     unsafe fn new() -> Self {Self::new_material(None)}
     unsafe fn new_material(material:Option<i32>)->Self {
-        let original=include_str!("../shaders/world.frag");
+        Self::from_source(material,include_str!("../shaders/world_summer.frag"))
+    }
+    unsafe fn new_winter_material(material:Option<i32>)->Self {
+        Self::from_source(material,include_str!("../shaders/world.frag"))
+    }
+    unsafe fn from_source(material:Option<i32>,original:&str)->Self {
         // Compile the exact same shader math with a constant material ID.
         // These are main-view-only opaque terrain variants. Constant-folding
         // removes the unrelated vehicle/foliage/architecture shader paths and
@@ -60,6 +65,9 @@ pub struct Renderer {
     road_scene:WorldProgram,
     ground_scene:WorldProgram,
     winter_scene:WorldProgram,
+    seasonal:[WorldProgram;3],
+    winter_active:bool,
+    other_sky:Program,
     sky: Program,
     post: Program,
     ui: Program,
@@ -257,7 +265,8 @@ impl Renderer {
             let road_scene=WorldProgram::new_material(Some(40));
             // IDs 2, 90 and 91 share the exact same natural-ground path.
             let ground_scene=WorldProgram::new_material(Some(90));
-            let winter_scene=WorldProgram::new_material(Some(100));
+            let winter_scene=WorldProgram::new_winter_material(Some(100));
+            let seasonal=[WorldProgram::new_winter_material(None),WorldProgram::new_winter_material(Some(40)),WorldProgram::new_winter_material(Some(90))];
             let glass_shader=Program::new(include_str!("../shaders/world.vert"),include_str!("../shaders/garage_glass.frag"));
             glass_shader.sampler(c"grain",0);
             glass_shader.sampler(c"panorama",6);
@@ -265,8 +274,9 @@ impl Renderer {
             let garage_glass=std::array::from_fn(|side|{
                 let mut b=Buffer::new(false);b.set(&crate::garage::glass(side).0,false);b
             });
-            let sky = Program::new(TRI, include_str!("../shaders/sky.frag"));
+            let sky = Program::new(TRI, include_str!("../shaders/sky_summer.frag"));
             sky.sampler(c"panorama", 6);
+            let other_sky=Program::new(TRI,include_str!("../shaders/sky.frag"));other_sky.sampler(c"panorama",6);
             let post = Program::new(TRI, include_str!("../shaders/present.frag"));
             post.sampler(c"scene", 0);
             let ui = Program::new(
@@ -310,7 +320,7 @@ impl Renderer {
             let tire=IndexedBuffer::from_vertices(&huracan::wheel().0);
             let caliper=IndexedBuffer::from_vertices(&huracan::caliper().0);
             Self {
-                scene,road_scene,ground_scene,winter_scene,
+                scene,road_scene,ground_scene,winter_scene,seasonal,winter_active:false,other_sky,
                 sky,
                 post,
                 ui,
@@ -575,6 +585,16 @@ impl Renderer {
             self.view.resize(w, h);
             self.res = (w, h);
             let cam = Camera::from(g, aspect);
+            // Compile both regions at startup, swap precompiled programs
+            // before the bridge, never compile shaders during a drive.
+            let winter=if self.winter_active {g.car.pos.x>1620.}else{g.car.pos.x>1690.};
+            if winter!=self.winter_active {
+                std::mem::swap(&mut self.scene,&mut self.seasonal[0]);
+                std::mem::swap(&mut self.road_scene,&mut self.seasonal[1]);
+                std::mem::swap(&mut self.ground_scene,&mut self.seasonal[2]);
+                std::mem::swap(&mut self.sky,&mut self.other_sky);
+                self.winter_active=winter;
+            }
             let sun = SUN.normalize();
             let gate_open=g.world.garage_open;
             if (self.garage_door_draw-gate_open).abs()>0.006||gate_open==0.&&self.garage_door_draw!=0.||gate_open==1.&&self.garage_door_draw!=1. {
@@ -632,6 +652,8 @@ impl Renderer {
                 // the coast, bridge and elevated views where water is visible.
                 && !(cam.pos.x>470. && crate::road::island_radius(glam::vec2(cam.pos.x,cam.pos.z))<0.64 && cam.pos.y<22.)
                 && !(cam.pos.x>1080. && crate::taiga::radius(cam.pos.xz())<0.68 && cam.pos.xz().distance(crate::taiga::LAKE)>110.)
+                && !(cold>0.99&&crate::winter::radius(cam.pos.xz())<0.54
+                    && cam.pos.y-g.world.ground(cam.pos.xz())<7.)
                 && self.sea.reflection_visible(cam.vp,cam.pos);
             if coast_view {
                 let div = if quality == 1 { 4 } else { 3 };

@@ -21,7 +21,7 @@ fn pack(map:&mut MapMesh,t:Tiles){
   for v in &m.0 {let p=Vec3::from(v.p);lo=lo.min(p);hi=hi.max(p);}
   let n=m.0.len();
   map.tiles.push(Tile{center:(lo+hi)*0.5,radius:lo.distance(hi)*0.5,begin:map.count as i32,count:n as i32,
-   range:match k{1=>152.,2=>920.,3=>920.,_=>520.},lod:0,lod_center:vec2((x as f32+0.5)*64.,(z as f32+0.5)*64.)});
+   range:match k{1=>152.,2|3|4=>920.,_=>520.},lod:0,lod_center:vec2((x as f32+0.5)*64.,(z as f32+0.5)*64.)});
   map.count+=n;map.blocks.push(m);
  }
 }
@@ -92,7 +92,7 @@ fn bridge(t:&mut Tiles,w:&mut World){
   let p=path[i];let q=path[i+1];if p.x>=2950.{break}
   let a=side(i);let b=side(i+1);
   let wp=ice::half_width(ice::BRIDGE_ROUTE,p.x);let wq=ice::half_width(ice::BRIDGE_ROUTE,q.x);
-  let m=at(t,p,2);
+  let m=at(t,p,if p.x>=2450.{4}else{2});
   // Cross section: sloped shoulders and four wide traffic lanes.
   for k in 0..8{
    let s0=-1.+k as f32*0.25;let s1=s0+0.25;
@@ -106,6 +106,7 @@ fn bridge(t:&mut Tiles,w:&mut World){
     m.0.extend([v[0],v[1],v[2],v[0],v[2],v[3]]);
    }
   }
+  let m=at(t,p,2);
   for s in [-1.,1.]{
    let v=p+a*(wp+0.36)*s;let u=q+b*(wq+0.36)*s;
    let inner=p+a*wp*s;let inner_q=q+b*wq*s;

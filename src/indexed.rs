@@ -91,7 +91,11 @@ pub(crate) fn prepare(map:MapMesh)->PreparedWorld{
     let mut geometry=Geometry::default();geometry.indices.reserve(count);
     let mut out=Vec::with_capacity(tiles.len());
     for (legacy,block) in tiles.into_iter().zip(blocks){
-        let chunks=geometry.append(&block.0,16.,1700,0.30);
+        // Winter terrain is already spatially confined by 48m LOD
+        // sectors. Use slightly wider batches there to cap Android draw
+        // calls; the original 16m grouping remains unchanged everywhere else.
+        let cell=if legacy.lod>=7 {32.}else{16.};
+        let chunks=geometry.append(&block.0,cell,1700,0.30);
         let mut bounds=Bounds::empty();for c in &chunks{bounds.union(c.bounds);}
         // Specialize only homogeneous parent tiles so tiny mixed batches do
         // not pay repeated program switches. Preserve all subchunk culling.

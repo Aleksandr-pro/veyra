@@ -1,0 +1,943 @@
+#version 300 es
+precision highp float;
+precision highp sampler2DShadow;
+in vec3 xyz,n,localPos;
+in vec4 base;
+flat in highp int materialId;
+in float lateral;
+in vec2 panelUV;
+uniform sampler2D masonry,biome,foliage;
+// Window frame in local panel coordinates, independent of facade orientation.
+float band(float x,float halfWidth,float aa){
+ return 1.-smoothstep(halfWidth-aa,halfWidth+aa,abs(x));
+}
+float frame(vec2 p,vec2 size,float aa) {
+ return 1.-smoothstep(-aa,aa,max(abs(p.x)-size.x,abs(p.y)-size.y));
+}
+uniform sampler2D pavement,variation,ground,panorama;
+uniform highp sampler2DArray earthColor,earthNrm,earthRelief,ruralColor,ruralNrm;
+uniform vec4 vehicleDirt,quarryInfo;
+uniform int terrainQuality;
+out vec4 pixel;
+uniform vec4 eye,sun,car,dynamics,cockpitLight,garageInfo;
+uniform mat4 light,mirroredVP;
+uniform vec4 clipPlane, lamps[4],windowClip;
+uniform sampler2D mirror;
+uniform sampler2D grain;
+uniform sampler2DShadow shade;
+float tex(vec2 p){return texture(grain,p).r;}
+float quarryMask(vec2 p){
+ vec2 q=(p-vec2(1450.,210.))/vec2(167.,135.);
+ float r=length(q)+.021*sin(p.x*.082+p.y*.049)+.018*cos(p.y*.087-p.x*.037);
+ return 1.-smoothstep(.98,1.20,r);
+}
+// VEYRA terrain material engine: photo-scanned materials are combined at metre,
+// patch and grain scale. Shared natural ground is used on both sides of the
+// road boundary, rather than painting an opaque brown strip over the terrain.
+struct GroundSample { vec3 color; vec2 slope; float roughness; float height; float ao; };
+vec2 soilDx,soilDy;
+vec3 geoDx,geoDy;
+GroundSample mixGround(GroundSample a,GroundSample b,float w) {
+    w=clamp(w,0.,1.);
+    // Height-aware mixing retains stones/vegetation above the soil instead of
+    // averaging two contrasting photographs into a blurry flat color.
+    float t=clamp(w+(b.height-a.height)*min(w,1.-w)*1.75,0.,1.);
+    return GroundSample(mix(a.color,b.color,t),mix(a.slope,b.slope,t),mix(a.roughness,b.roughness,t),mix(a.height,b.height,t),mix(a.ao,b.ao,t));
+}
+float soilHash(vec2 p){vec3 p3=fract(vec3(p.xyx)*.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
+float soilNoise(vec2 p){
+    vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.-2.*f);
+    return mix(mix(soilHash(i),soilHash(i+vec2(1.,0.)),u.x),mix(soilHash(i+vec2(0.,1.)),soilHash(i+1.),u.x),u.y);
+}
+vec2 terrainWarp(vec2 p){
+    // Continuous world-scale noise, not a high-frequency image: bounded
+    // derivatives retain correct mipmaps instead of blurring the scans.
+    vec2 a=vec2(soilNoise(p*.21+vec2(17.,3.)),soilNoise(p*.21+vec2(91.,42.)))-.5;
+    vec2 b=vec2(soilNoise(p*.071+vec2(73.,4.)),soilNoise(p*.071+vec2(9.,65.)))-.5;
+    return p+a*.64+b*1.60;
+}
+GroundSample scanGround(vec2 p,float layer,float scale,float angle,vec3 V,vec3 N,float dist) {
+    float cs=cos(angle),sn=sin(angle);mat2 rot=mat2(cs,sn,-sn,cs);
+    // Changing the local phase over many metres prevents a visible tile grid.
+    // Small warp at a second scale breaks straight diagonal repeat lines.
+    vec2 st=rot*p*scale+vec2(.17,.43)*layer;
+    vec2 dx=rot*soilDx*scale,dy=rot*soilDy*scale;
+    vec2 detail=vec2(.5,1.);
+    if((layer>=5.9||abs(layer-1.)<.1) && dist<125.){
+        float relLayer=abs(layer-1.)<.1?2.:layer>=8.?layer-5.:layer-6.;
+        detail=mix(textureGrad(earthRelief,vec3(st,relLayer),dx,dy).rg,vec2(.5,1.),smoothstep(85.,125.,dist));
+        // Bounded 2-sample micro-parallax from the *actual* height scan.
+        // Fade gracefully at distance/grazing angles; collision geometry is
+        // kept independent of sub-centimetre shading.
+        float near=terrainQuality>0?(1.-smoothstep(terrainQuality==2?9.:5.,terrainQuality==2?25.:13.,dist))*smoothstep(.43,.86,N.y):0.;
+        if(near>.005){
+            vec2 view=rot*V.xz/max(.34,abs(dot(V,N)));
+            vec2 shift=view*scale*.027*near;
+            st+=shift*(detail.r-.5);
+            vec2 second=textureGrad(earthRelief,vec3(st,relLayer),dx,dy).rg;
+            st+=shift*(second.r-detail.r)*.6;
+            detail=second;
+        }
+    }
+    vec3 color=textureGrad(earthColor,vec3(st,layer),dx,dy).rgb;
+    vec3 nr=textureGrad(earthNrm,vec3(st,layer),dx,dy).rgb;
+    vec2 slope=transpose(rot)*(nr.rg*2.-1.);
+    // Neutral daylight material colors, not baked illumination; retain the
+    // scan's pebble highlights and dark pores, with bounded mineral contrast.
+    color*=mix(.91,1.14,detail.r);
+    return GroundSample(color,slope,nr.b,detail.r,detail.g);
+}
+vec3 terrainField(vec2 p){
+    vec3 a=vec3(soilNoise(p*.063+vec2(11.,-8.)),soilNoise(p*.109+vec2(26.,57.)),soilNoise(p*.19+vec2(91.,19.)));
+    vec3 b=texture(variation,p*.108).rgb;
+    return mix(a,b,.15);
+}
+// Fictional limestone excavation: distinguish loose angular fragments,
+// fine crushed carbonate dust and the freshly cut stratified bedrock.
+float quarryRadius(vec2 p){
+    vec2 q=(p-vec2(1450.,210.))/vec2(167.,135.);
+    return length(q)+.021*sin(p.x*.082+p.y*.049)+.018*cos(p.y*.087-p.x*.037);
+}
+float quarryTalus(vec2 p){
+    float r=quarryRadius(p),a=atan(p.y-210.,p.x-1450.);
+    r+=.011*sin(a*11.+.8)+.006*sin(a*27.-.9)+.005*sin(p.x*.31-p.y*.16);
+    float t=max(max(1.-smoothstep(0.,.065,abs(r-.436)),1.-smoothstep(0.,.065,abs(r-.655))),1.-smoothstep(0.,.065,abs(r-.85)));
+    return t*(.49+.51*soilNoise(p*.098));
+}
+float quarryPile(vec2 p){
+    float g=0.;
+    g=max(g,1.-smoothstep(.22,1.05,length((p-vec2(1463.,174.))/vec2(8.8,6.2))));
+    g=max(g,1.-smoothstep(.22,1.05,length((p-vec2(1490.,173.))/vec2(10.4,7.1))));
+    g=max(g,1.-smoothstep(.22,1.05,length((p-vec2(1429.,237.))/vec2(6.5,4.8))));
+    g=max(g,1.-smoothstep(.22,1.05,length((p-vec2(1544.,215.))/vec2(7.5,6.))));
+    return g;
+}
+vec2 machineTracks(vec2 p){
+    if(quarryInfo.z<.5)return vec2(0.);
+    vec2 q=p-quarryInfo.xy;
+    // Both crawler belts align with the actual excavator. A tapered 21 m
+    // approach scar with irregular compressed ridges: no coplanar decals.
+    float z=q.y;float offset=.10*sin(z*.39)*(1.-smoothstep(1.,6.,abs(z)));
+    float side=abs(abs(q.x-offset)-1.17);
+    float width=(1.-smoothstep(.35,.52,side))*smoothstep(-5.,-1.2,z)*(1.-smoothstep(15.,22.,z));
+    float aa=max((abs(soilDx.y)+abs(soilDy.y))*2.8,.045);
+    float pads=1.-smoothstep(.12,.12+min(.23,aa),abs(fract(z/.356)-.5));
+    pads*=1.-smoothstep(.20,.31,aa);
+    return vec2(width,width*pads);
+}
+GroundSample quarryFloor(vec2 p,vec2 st,vec3 field,vec3 V,vec3 N,float dist,float roadWear,float roadEdge){
+    GroundSample dust=scanGround(st,8.,.50,.14,V,N,dist);
+    GroundSample chips=scanGround(st,9.,.43,-.71,V,N,dist);
+    // Coarse debris is concentrated at the foot of the benches and in
+    // stockpiles. Haul lanes expose fine stone dust, not organic brown mud.
+    float talus=quarryTalus(p),pile=quarryPile(p);
+    float naturalMix=clamp(.24+field.g*.44+talus*.50+pile*.64,.18,.96);
+    float laneMix=clamp(.13+.44*field.r+.44*roadEdge-.25*roadWear,.07,.87);
+    float coarse=roadWear>=0.?laneMix:naturalMix;
+    float seam=soilNoise(p*.37+vec2(71.,13.));
+    coarse=clamp(coarse+(seam-.5)*.30,0.,1.);
+    vec3 lime=vec3(1.035,1.015,.96);
+    dust.color=mix(dust.color,vec3(dot(dust.color,vec3(.299,.587,.114)))*lime,.18);
+    chips.color=mix(chips.color,vec3(dot(chips.color,vec3(.299,.587,.114)))*lime,.27);
+    GroundSample ground=mixGround(dust,chips,coarse);
+    float dusty=soilNoise(p*.052+vec2(8.,41.));
+    ground.color*=mix(.70,1.22,dusty)*mix(.90,1.13,field.b);
+    if(roadWear>=0.)ground.color*=1.-.22*roadWear;
+    vec2 marks=machineTracks(p);
+    ground.color*=1.-marks.x*.15-marks.y*.17;
+    ground.roughness=mix(ground.roughness,.72,marks.x*.45);
+    ground.ao=mix(ground.ao,.65,marks.y*.45);
+    return ground;
+}
+struct CliffSample {vec3 c;vec2 nr;float ao;float roughness;};
+CliffSample sampleCliff(vec2 st,vec2 dx,vec2 dy, vec2 view,float dist){
+    vec2 detail=textureGrad(earthRelief,vec3(st,5.),dx,dy).rg;
+    float clos=terrainQuality>0?(1.-smoothstep(8.,27.,dist)):0.;
+    if(clos>.005){st+=clamp(view,vec2(-2.),vec2(2.))*(detail.r-.50)*.042*clos;detail=textureGrad(earthRelief,vec3(st,5.),dx,dy).rg;}
+    vec3 color=textureGrad(earthColor,vec3(st,10.),dx,dy).rgb;
+    vec3 nr=textureGrad(earthNrm,vec3(st,10.),dx,dy).rgb;
+    // Neutral mineral cast, brighter freshly fractured stone rather than
+    // dark organic dirt. Retain the photographed crevices and layering.
+    float lum=dot(color,vec3(.299,.587,.114));
+    color=mix(color,vec3(lum)*vec3(1.03,1.01,.98),.57);
+    color=clamp((pow(max(color,vec3(.001)),vec3(.72))-.36)*1.45+.43,0.,1.);
+    return CliffSample(color,nr.rg*2.-1.,detail.g,nr.b);
+}
+void quarryCliff(inout vec3 N,inout vec3 albedo,inout float ao,inout float rough,vec3 V,float dist,float amount){
+    // The actual side scan has near-horizontal strata. Triplanar projection
+    // follows physical world metres; a slow phase variation breaks the grid.
+    vec3 wt=pow(abs(N)+.001,vec3(6.));wt/=dot(wt,vec3(1.));
+    vec2 stx=vec2(xyz.z+soilNoise(xyz.xz*.13)*.67,xyz.y)*.56;
+    vec2 stz=vec2(xyz.x+soilNoise(xyz.xz*.11+19.)*.67,xyz.y)*.56;
+    vec2 sty=terrainWarp(xyz.xz)*.56;
+    CliffSample a=sampleCliff(stx,geoDx.zy*.56,geoDy.zy*.56,V.zy/max(.28,abs(N.x)),dist);
+    CliffSample b=sampleCliff(sty,geoDx.xz*.56,geoDy.xz*.56,V.xz/max(.28,abs(N.y)),dist);
+    CliffSample c=sampleCliff(stz,geoDx.xy*.56,geoDy.xy*.56,V.xy/max(.28,abs(N.z)),dist);
+    vec3 rock=a.c*wt.x+b.c*wt.y+c.c*wt.z;
+    // A second actual fractured-rock scan is mapped at the several-metre
+    // scale, so distant walls retain visible breccia, joints and rock color
+    // variation instead of losing all contrast at a fine-texture mip level.
+    vec3 macX=textureGrad(earthColor,vec3(stx*.29+vec2(.32,.18),5.),geoDx.zy*.1624,geoDy.zy*.1624).rgb;
+    vec3 macY=textureGrad(earthColor,vec3(sty*.29+vec2(.74,.06),5.),geoDx.xz*.1624,geoDy.xz*.1624).rgb;
+    vec3 macZ=textureGrad(earthColor,vec3(stz*.31+vec2(.19,.56),5.),geoDx.xy*.1736,geoDy.xy*.1736).rgb;
+    float fracture=dot(macX*wt.x+macY*wt.y+macZ*wt.z,vec3(.299,.587,.114));
+    float joint=smoothstep(.16,.54,fracture);
+    rock*=mix(.59,1.29,joint);
+    // Uneven bedding and fracture channels vary in thickness and terminate
+    // across the quarry; remove the old perfectly concentric painted bands.
+    float bed=xyz.y+.82*soilNoise(xyz.xz*.039)+.017*xyz.x+.010*xyz.z;
+    float bedding=soilNoise(vec2(bed*.67,xyz.x*.042+xyz.z*.051));
+    float rib=soilNoise(vec2(xyz.x*.32-xyz.z*.27,xyz.y*.092));
+    float fractured=soilNoise(xyz.xz*.19+vec2(xyz.y*.12,-xyz.y*.16));
+    float seams=smoothstep(.56,.89,soilNoise(vec2(bed*1.13,xyz.x*.026-xyz.z*.037)))*smoothstep(.31,.75,rib);
+    rock*=mix(.66,1.32,bedding)*mix(.79,1.22,fractured)*(1.-.25*seams)*mix(.83,1.15,rib);
+    vec3 bump=(vec3(0.,a.nr.y,a.nr.x)*wt.x+vec3(b.nr.x,0.,b.nr.y)*wt.y+vec3(c.nr.x,c.nr.y,0.)*wt.z);
+    albedo=mix(albedo,rock,amount);
+    ao=mix(ao,mix(.43,1.,dot(vec3(a.ao,b.ao,c.ao),wt)),amount);
+    rough=mix(rough,dot(vec3(a.roughness,b.roughness,c.roughness),wt),amount);
+    N=normalize(N+bump*amount*.81);
+}
+GroundSample naturalGround(vec2 p,vec2 st,vec3 field,vec3 V,vec3 N,float dist){
+    float pit=p.x>1060.?quarryMask(p):0.;
+    if(pit>.999)return quarryFloor(p,st,field,V,N,dist,-1.,0.);
+    float forest=p.x>1060.?1.:0.;
+    float exposed=1.-smoothstep(.48,.93,abs(N.y));
+    float patchiness=smoothstep(.29,.76,field.g);
+    GroundSample litter=scanGround(st,3.,.56,.38,V,N,dist);
+    GroundSample turf=scanGround(st,7.,1.,-.63,V,N,dist);
+    if(forest>0.&&pit<.4&&field.r<.36)litter=mixGround(litter,scanGround(st,4.,.51,-.77,V,N,dist),1.-smoothstep(.12,.36,field.r));
+    // The forest floor has needle/leaf litter; greener soil gathers under
+    // vegetation. The real photographed earth remains visible between blades.
+    GroundSample veg=mixGround(litter,turf,forest>0.?patchiness*.61:.18+.38*patchiness);
+    float greenness=(1.-pit)*smoothstep(.25,.81,field.b)*(forest>0.? .53:.86);
+    vec3 leaf=veg.color*vec3(.87,1.15,.69);
+    veg.color=mix(veg.color,leaf,greenness)*(.85+.30*field.r);
+    GroundSample rocky=scanGround(st,6.,.54,.254,V,N,dist);
+    float stones=max(pit*(.76+.24*patchiness),exposed*.68);
+    GroundSample outp=mixGround(veg,rocky,stones);
+    outp.color=mix(outp.color,outp.color*vec3(1.08,1.06,1.02),pit*.45);
+    outp.color=pow(max(outp.color,vec3(.001)),vec3(.87)) * mix(.92,1.12,field.b);
+    if(pit>.001)outp=mixGround(outp,quarryFloor(p,st,field,V,N,dist,-1.,0.),pit);
+    return outp;
+}
+vec3 groundNormal(vec3 N,vec2 slope,float strength){
+    vec3 T=normalize(vec3(1.,0.,0.)-N*N.x+vec3(0.,.0001,0.));
+    vec3 B=normalize(cross(T,N));
+    vec2 s=slope*strength;
+    return normalize(N*sqrt(max(.13,1.-dot(s,s)))+T*s.x+B*s.y);
+}
+float shadow(vec3 N,float dist){
+ if(dist>86.||sun.w<.5) return 1.;
+ vec3 p=(light*vec4(xyz+N*.063,1.)).xyz*.5+.5;
+ float f=max(abs(p.x-.5),abs(p.y-.5));
+ if(f>.499) return 1.;
+ p.z-=.00142;
+ float s=texture(shade,p);
+ if(sun.w>1.5){
+  vec2 d=vec2(.00067,.0003);
+  s=(s+texture(shade,p+vec3(d,0))+texture(shade,p-vec3(d,0))+texture(shade,p+vec3(d.y,-d.x,0))+texture(shade,p+vec3(-d.y,d.x,0)))*.2;
+ }
+ return mix(s,1.,smoothstep(.39,.498,f));
+}
+vec3 reflection(vec3 r){
+ vec2 st=vec2(.522+atan(r.x,-r.z)*.159155,.5-asin(clamp(r.y,-1.,1.))*.31831);
+ // Use explicit LOD to keep the panorama seam out of the lacquer.
+ vec3 c=textureLod(panorama,st,1.65).rgb;
+ c*=mix(vec3(.5,.48,.48),vec3(1.,.99,1.),smoothstep(-.28,.13,r.y));
+ c+=vec3(1.,.76,.49)*pow(max(dot(r,sun.xyz),0.),128.)*1.24;
+ return c;
+}
+void main(){
+ int m=materialId;
+ bool wet=dynamics.y>.5;
+ bool mirrored=dynamics.w>.5;
+ if(dynamics.w>2.5){
+    if(dot(windowClip,vec4(xyz,1.))<.012) discard;
+ }else if(dynamics.w>1.5){
+    if(xyz.y<0.)discard;
+ }else if(mirrored&&(m==1||m==13||m==2||m==40||m==90||m==91||dot(clipPlane,vec4(xyz,1.))<.003))discard;
+ bool panel=m==18||m==22||m==23||m==25||(m>=27&&m<=29);
+ vec3 N=normalize(panel?vec3(n.x,0.,n.z):n),V=eye.xyz-xyz;
+ float dist=length(V);V/=max(dist,.01);
+ if(dot(N,V)<0.) N=-N;
+ vec3 L=sun.xyz;
+ vec3 H=normalize(V+L);
+ float sunward=max(0.,dot(-V,L));
+ vec3 albedo=base.rgb;
+ vec2 uv=xyz.xz;
+ // Capture gradients before any conditional material sampling. This avoids
+ // undefined derivatives at height-dependent blends or parallax branches.
+ soilDx=dFdx(uv);soilDy=dFdy(uv);geoDx=dFdx(xyz);geoDy=dFdy(xyz);
+ float shadeVal=1.;
+ float stone=.35, rough=.76, film=0., track=0., soilAO=1.;
+ vec2 bump=vec2(0.);
+ vec3 c=albedo;
+ if(m==15){pixel=vec4(.027,.023,.026,base.r);return;}
+ else if(m==42){float a=1.-smoothstep(.02,1.,length(n.xy));vec3 wetColor=mix(vec3(.66,.76,.80),vec3(.42,.30,.20),base.g);pixel=vec4(wetColor,a*base.r*.68);return;}
+ else if(m==43){pixel=vec4(vec3(.44,.34,.24),base.r);return;}
+ else if(m==44){vec3 dirt=mix(vec3(.30,.22,.14),vec3(.135,.091,.064),base.g);if(xyz.x>1060.)dirt=mix(dirt,mix(vec3(.55,.52,.44),vec3(.30,.29,.26),base.g),quarryMask(xyz.xz));pixel=vec4(dirt,base.r);return;}
+ else if(m==16||m==41){
+    float a=1.-smoothstep(.08,1.,length(n.xy));
+    if(m==41){float fluff=.62+.38*tex(n.xy*2.4+xyz.xz*.49);vec3 dustColor=mix(vec3(.71,.59,.45),vec3(.91,.78,.60),pow(sunward,2.));if(xyz.x>1060.)dustColor=mix(dustColor,mix(vec3(.74,.72,.66),vec3(.94,.89,.78),pow(sunward,2.)),quarryMask(xyz.xz));pixel=vec4(dustColor,a*base.r*.54*fluff);}
+    else pixel=vec4(.87,.81,.72,a*base.r*.24);
+    return;
+ }
+ else if(m==7||m==8){
+    c=(m==7?vec3(1.,.125,.05)+vec3(.31,.45,.31)*dynamics.x:albedo);
+ }else{
+    if(m>=32&&m<=35){
+        vec2 st=(vec2(float(m-32)+.5,1.5)+n.xy*.49)*vec2(.25,.5);
+        // Bound the LOD so neighbouring atlas cells cannot bleed into the silhouette.
+        vec2 dx=dFdx(st),dy=dFdy(st);
+        float mip=clamp(log2(max(length(dx*vec2(1024.,512.)),length(dy*vec2(1024.,512.))))-.42,0.,4.4);
+        vec3 mask=textureLod(foliage,st,mip).rgb;
+        if(mask.r<.46-.18*smoothstep(26.,142.,dist))discard;
+        float lit=mask.g/mask.r;
+        albedo=mix(albedo,vec3(.31,.21,.118),mask.b/mask.r)*(.16+lit*1.55)*(.96+.27*n.y);
+        N=normalize(vec3(n.x,.53+n.y,.32)+vec3(.81,.65,-1.13)*(lit-.53));
+    }else if(m==40){
+        vec3 fld=terrainField(uv);
+        vec2 st=terrainWarp(uv);
+        float pit=uv.x>1060.?quarryMask(uv):0.;
+        float moisture=base.b;
+        float edgeNoise=texture(variation,uv*.61).r;
+        float d=abs(lateral);
+        float edge=smoothstep(.59,.98,d+(fld.r-.5)*.19+(edgeNoise-.5)*.15);
+        float wearWidth=.064+.045*fld.g;
+        float trackShift=.023*(fld.r-.5);
+        float wheelTrack=(1.-smoothstep(wearWidth,wearWidth+.061,abs(d+trackShift-.204)))*(.58+.42*fld.b);
+        // Wider industrial haul tyre lanes appear intermittently inside the
+        // quarry only, alongside the ordinary car tracks.
+        float truckTrack=(1.-smoothstep(.039,.095,abs(d-.346)))*smoothstep(.30,.76,soilNoise(uv*.18+vec2(37.,17.)));
+        wheelTrack=max(wheelTrack,truckTrack*pit*.87);
+        float centerGrowth=(1.-smoothstep(.015,.104,d))*smoothstep(.50,.82,fld.g)*smoothstep(.39,.76,soilNoise(uv*.47))*.81*(1.-pit);
+        float loose=clamp(base.r+(fld.r-.5)*.66+.09*(1.-wheelTrack),0.,1.);
+        GroundSample dirt;
+        float muddy=wet?clamp((.23+.74*moisture)*(1.-loose*.50),0.,1.):.025*moisture;
+        if(pit>.999){
+            dirt=quarryFloor(uv,st,fld,V,N,dist,wheelTrack,edge);
+            if(wet)dirt.color*=mix(.98,.84,muddy);
+        }else{
+        GroundSample pack=scanGround(st,0.,.50,.34,V,N,dist);
+        GroundSample grit=scanGround(st,1.,.36,-.22,V,N,dist);
+        grit.color=clamp((pow(max(grit.color,vec3(.001)),vec3(.86))-.32)*1.23+.36,0.,1.);
+        float rockBank=smoothstep(.32,.77,fld.r)*smoothstep(.26,.73,fld.b)*(.70+.24*pit);
+        if(rockBank>.018){
+            GroundSample shards=scanGround(st,6.,.72,.82,V,N,dist);
+            grit=mixGround(grit,shards,rockBank);
+        }
+        // Actual stones interrupt the packed tracks; soil between stones
+        // remains lighter and drier. Macro changes have no repeating stripe.
+        float aggregate=clamp(.62+.55*loose+.17*pit-.19*wheelTrack,.35,.99);
+        dirt=mixGround(pack,grit,aggregate);
+        float fineMask=smoothstep(.31,.72,fld.b)*(.17+.37*(1.-wheelTrack))*(1.-.70*pit);
+        if(fineMask>.01)dirt=mixGround(dirt,scanGround(st,7.,1.,.91,V,N,dist),fineMask);
+        if(wet){
+            GroundSample mud=scanGround(st,2.,.6667,-.48,V,N,dist);
+            mud.color=mix(mud.color,vec3(dot(mud.color,vec3(.299,.587,.114)))*vec3(1.10,1.02,.92),.48);
+            dirt=mixGround(dirt,mud,muddy*.78);
+        }
+        // Mineral dust and larger gravel banks create a mottled, not striped surface.
+        dirt.color*=mix(.76,1.32,fld.r)*(1.-.105*wheelTrack);
+        dirt.color=pow(max(dirt.color,vec3(.001)),vec3(.91));
+        if(pit>.001)dirt=mixGround(dirt,quarryFloor(uv,st,fld,V,N,dist,wheelTrack,edge),pit);
+        }
+        GroundSample verge=dirt;
+        if(max(edge,centerGrowth)>.001)verge=naturalGround(uv,st,fld,V,N,dist);
+        GroundSample g=mixGround(dirt,verge,max(edge,centerGrowth));
+        albedo=g.color;rough=clamp(g.roughness,.24,.98);soilAO=mix(.57,1.,g.ao);
+        // Puddles fill depressions irregularly, not the whole double track.
+        film=wet?smoothstep(.38,.76,base.g+(fld.b-.5)*.19)*(1.-edge)*(1.-centerGrowth):0.;
+        bump=g.slope;N=groundNormal(N,bump,mix(1.30,.15,film));
+        if(wet){albedo*=mix(.94,.65,muddy);rough=mix(rough,.085,film);}
+    }else if(m>=61&&m<=63){
+        // Distinct workshop PBR scans: paper fibres, brushed steel, plywood.
+        // World-space dominant-axis mapping gives consistent physical scale
+        // on thin boards, box sides and rounded/chamfered solid edges.
+        bool top=abs(N.y)>.65;
+        vec3 U=top?vec3(1.,0.,0.):(abs(N.x)>abs(N.z)?vec3(0.,0.,1.):vec3(1.,0.,0.));
+        vec3 T=normalize(U-N*dot(U,N));vec3 B=normalize(cross(N,T));
+        vec2 st=top?xyz.xz:vec2(dot(xyz,U),xyz.y);
+        float layer=m==61?7.:m==62?9.:8.;
+        float scale=m==62?2.:m==61?1.8:2.7;
+        vec3 scan=texture(ruralColor,vec3(st*scale,layer)).rgb;
+        vec3 detail=texture(ruralNrm,vec3(st*scale,layer)).rgb;
+        float g=dot(scan,vec3(.299,.587,.114));
+        if(m==61){
+            // Neutral kraft paper, soft folds and surface fibers; avoid
+            // repeating bright coloured albedo on individual labeled boxes.
+            albedo=mix(albedo*clamp(g/.48,.66,1.32),scan*.68,.32);
+            rough=clamp(detail.b,.69,.98);
+        }else if(m==62){
+            albedo=mix(albedo*clamp(g/.59,.66,1.31),scan*.80,.50);
+            rough=clamp(detail.b,.52,.95);
+        }else{
+            albedo=mix(albedo*clamp(g/.57,.57,1.33),scan*.68,.31);
+            rough=clamp(detail.b*.79+.12,.21,.74);
+        }
+        vec2 xy=detail.rg*2.-1.;
+        N=normalize(N+(T*xy.x+B*xy.y)*(m==61?.17:m==62?.24:.32));
+    }else if(m==64){
+        // Powder-coated tool cabinetry: fine orange-peel and soft clearcoat.
+        float speck=tex(xyz.xz*3.7+xyz.y*vec2(1.8,2.2));
+        albedo*=.91+.15*speck;rough=.47+.14*speck;
+    }else if(m==65){
+        float grain=tex(xyz.xz*5.4+xyz.y*vec2(1.2,2.8));
+        albedo*=.93+.11*grain;rough=.36+.18*grain;
+    }else if(m==66){
+        float grain=tex(xyz.xz*8.9+xyz.y*vec2(4.,3.));
+        albedo*=.83+.23*grain;rough=.89;
+    }else if(m==67){
+        albedo*=.93+.09*tex(xyz.xz*6.1+xyz.y*1.7);rough=.77;
+    }else if(m==68){
+        // Accurate repeating circular pegboard apertures, as micro detail
+        // on the real 45-mm panel; anti-aliased at a grazing angle.
+        vec2 grid=vec2(xyz.z,xyz.y)*25.;
+        vec2 f=fract(grid)-.5;
+        float aa=clamp(max(fwidth(grid.x),fwidth(grid.y))*.48,.014,.28);
+        float bore=1.-smoothstep(.128-aa,.128+aa,length(f));
+        float rim=1.-smoothstep(.178-aa,.178+aa,length(f));
+        albedo=mix(albedo*.92,albedo*1.24,rim*.18);
+        albedo=mix(albedo,vec3(.018,.024,.027),bore*.88);rough=.90;
+    }else if(m==56){
+        // Real garage concrete photograph: surface scuffs, stains and normal
+        // detail. The same material is used on the graded outdoor apron.
+        vec2 st=(abs(N.y)>.6?xyz.xz:vec2(abs(N.x)>abs(N.z)?xyz.z:xyz.x,xyz.y))*.5301;
+        vec3 scan=texture(ruralColor,vec3(st,6.)).rgb;
+        vec3 norm=texture(ruralNrm,vec3(st,6.)).rgb;
+        albedo=mix(albedo,scan*.96,.69)*(.87+.22*texture(variation,xyz.xz*.08).r);
+        vec3 T=normalize(abs(N.x)<.65?vec3(1.,0.,0.)-N*N.x:vec3(0.,0.,1.)-N*N.z);
+        N=normalize(N+(T*(norm.r*2.-1.)+cross(N,T)*(norm.g*2.-1.))*.28);
+        rough=clamp(norm.b,.48,.96);
+    }else if(m==57){
+        albedo*=.89+.11*tex(xyz.xz*2.8);rough=.84;
+    }else if((m>=45&&m<=50)||m==54||m==60){
+        float layer=m==54?1.:m==60?4.:float(m-45);
+        // For walls use tangent along the wall and vertical physical scale.
+        // Roof sheets run from ridge to eave, and soil is mapped from X/Z.
+        bool horizontal=abs(N.y)>.66||m==50;
+        bool alongX=abs(N.z)>abs(N.x);
+        vec3 U=horizontal?vec3(1.,0.,0.):(alongX?vec3(1.,0.,0.):vec3(0.,0.,1.));
+        vec3 tangent=U-N*dot(U,N);
+        if(dot(tangent,tangent)<.0001)tangent=vec3(0.,0.,1.)-N*N.z;
+        vec3 T=normalize(tangent);
+        vec3 B=normalize(cross(N,T));
+        vec2 st=horizontal?xyz.xz:vec2(dot(xyz,U),xyz.y);
+        if(m==45||m==54){st=vec2(st.y,st.x);}
+        if(m==47&&horizontal)st=abs(N.x)>abs(N.z)?xyz.zx:xyz.xz;
+        if(m==50&&lateral>0.)st=st.yx;
+        if(m==46 && horizontal)st=st.yx;
+        float scale=m==45?.5:(m==46||m==54)?.625:m==47?.91:m==48?.6667:(m==49||m==60)?.5:.476;
+        vec3 photo=texture(ruralColor,vec3(st*scale,layer)).rgb;
+        vec3 detail=texture(ruralNrm,vec3(st*scale,layer)).rgb;
+        float luminance=dot(photo,vec3(.299,.587,.114));
+        float grain=clamp(luminance/(m==45?.34:(m==46||m==54)?.54:m==47?.48:m==48?.34:(m==49||m==60)?.43:.31),.27,1.55);
+        // Keep the individually painted facade colors, with actual worn timber,
+        // rust, brick mortar and dirt rather than a flat procedural fill.
+        if(m==45)albedo=mix(albedo*grain,photo*.94,.28);
+        else if(m==46||m==54)albedo=mix(albedo*grain,photo*.82,.22);
+        else if(m==47)albedo=mix(albedo*grain,photo*.77,.38);
+        else if(m==48)albedo=mix(albedo*grain,photo*.88,.42);
+        else if(m==49)albedo=mix(albedo*grain,photo,.55);
+        else if(m==60){
+            // Garage-specific muted masonry, with dark damp-proof base
+            // and faint run-off below the real window sills. Retain scan.
+            albedo=mix(albedo*grain,photo,.58)*.78;
+            albedo=mix(albedo,vec3(dot(albedo,vec3(.299,.587,.114))),.075);
+            float height=xyz.y-garageInfo.y;
+            float wick=smoothstep(.35,1.17,height);
+            float streak=0.;
+            if(abs(N.z)>.6&&height<2.08){
+                float a=min(abs(abs(xyz.x-533.8)-.78),min(abs(abs(xyz.x-538.5)-.78),abs(abs(xyz.x-542.0)-.78)));
+                streak=.10*exp(-a*a*40.)*smoothstep(.60,2.02,height);
+            }
+            albedo*=mix(.76,1.,wick)*(1.-streak);
+        }
+        else albedo=photo*mix(.65,1.20,dot(base.rgb,vec3(.299,.587,.114))*2.4);
+        vec2 perturb=detail.rg*2.-1.;
+        if(m==45||m==54)perturb=perturb.yx;
+        N=normalize(N+(T*perturb.x+B*perturb.y)*(m==45?.31:(m==46||m==54)?.43:m==47?.65:(m==49||m==60)?.60:.48));
+        rough=clamp(detail.b,.16,.98);
+    }else if(m==51){
+        // Diffuse weathered, slightly transparent-looking greenhouse film.
+        float ripples=.5+.5*sin(xyz.y*32.+uv.x*3.9+uv.y*.9);
+        albedo=mix(albedo,vec3(.66,.76,.67),.39)*(.83+.17*ripples);
+        rough=.38;
+    }else if(m==53){
+        // End-grain rings on the sawn log ends, UV encoded in spare vertex
+        // normal.w and base blue? Use world-position grain on rounded end.
+        float rings=tex(vec2(xyz.y*.8,dot(uv,vec2(.52,.77))*.6));
+        albedo*=.81+.34*rings;
+    }else if(m==37){
+        float band=fract(xyz.y*6.0);
+        float joint=smoothstep(.0,.06,band)*smoothstep(.0,.06,1.-band);
+        float fiber=tex(vec2(dot(uv,vec2(.67,.81))*2.9,xyz.y*.19));
+        albedo*=(.73+.35*joint)*(.75+.45*fiber);
+        N=normalize(N+vec3(0.,(band-.5)*.22,0.));
+    }else if(m==38){
+        vec2 st=vec2(dot(uv,vec2(.73,.58))*3.1,xyz.y*.91);
+        float mark=tex(st*.58)*.46+tex(st*vec2(2.,.27))*.54;
+        float scar=smoothstep(.54,.75,mark+sin(xyz.y*8.+uv.x*3.)*.12);
+        albedo=mix(albedo*.92,vec3(.13,.12,.105),scar*.91);
+    }else if(m==39){
+        vec2 axis=abs(N.x)>abs(N.z)?vec2(0.,1.):vec2(1.,0.);
+        float seam=abs(fract(dot(uv,axis)*3.2)-.5);
+        albedo*=.74+.26*smoothstep(.04,.19,seam)+.12*tex(uv*.72);
+        rough=.61;
+    }else if(m==36){
+        vec2 st=vec2(dot(uv,vec2(.81,.73))*.68,-xyz.y*.255);
+        float bark=texture(biome,st,-.35).r;
+        albedo*=.32+1.29*bark;
+        N=normalize(N+vec3(bark-.5,.05,.5-bark)*.57);
+    }else if(m==17){
+        vec2 s=(xyz.xz+vec2(.59,1.31)*xyz.y)*.028;
+        float patchy=tex(s), fine=tex(s*5.42),fine2=tex(s*11.5);
+        float leaf=patchy*.5+fine*.34+fine2*.16;
+        float border=dot(n.xy,n.xy);
+        if(border>(.25+leaf*.97))discard;
+        N=normalize(vec3(n.x*.82,n.y+.48,.51)+vec3(patchy-.5,fine-.5,fine2-.5)*1.85);
+        albedo*=vec3(1.,1.08,.91)*(.18+1.43*leaf)*(.97+.44*n.y);
+    }else if(m==1||m==13){
+        // Tiled microrelief plus a much larger scan carrying repairs and tyre marks.
+        vec2 t=mat2(.964,.266,-.266,.964)*uv;
+        vec2 scan=t*.152+texture(variation,uv*.018).rb*.056;
+        vec3 micro=texture(pavement,scan,-.52).rgb;
+        vec3 field=texture(variation,uv*.049,-.42).rgb;
+        float dust=field.r-.389;
+        micro.b=mix(micro.b,.35,.48*smoothstep(.37,.66,field.b));
+        float edge=smoothstep(.838,.998,abs(lateral));
+        float lane=abs(abs(lateral)-.446);
+        track=(1.-smoothstep(.023,.09,abs(lane-.129)))*smoothstep(.01,.04,abs(lateral));
+        stone=micro.b;
+        rough=clamp(.75+1.65*(texture(variation,scan).g-.77)+dust-.113*track,.27,.99);
+        float pool=field.b+.33*dust-.055*track;
+        film=wet?smoothstep(.345,.67,pool):0.;
+        float grainLight=clamp(.98+1.65*(stone-.35)+1.19*dust,.31,1.67);
+        vec3 tar=mix(vec3(.285,.291,.299),vec3(.429,.383,.318),edge*.81);
+        tar*=grainLight*(1.-.125*track)*(.93+.145*field.b);
+        if(m==13){
+            float paint=smoothstep(.15,.36,stone+.51*dust);
+            albedo=mix(tar,albedo*(.68+.36*stone),.915*paint);
+        }else albedo=tar;
+        // Recessed expansion seals and steel edges on the Taiga bridge.
+        // Analytic anti-aliased texture inside the asphalt/paint draw avoids
+        // depth fighting from separate narrow coplanar strips.
+        if(uv.x>855.&&uv.x<1055.&&abs(uv.y-175.)<6.40){
+            float dx=min(min(abs(uv.x-856.2),abs(uv.x-871.)),min(abs(uv.x-1039.),abs(uv.x-1053.8)));
+            float aa=clamp(fwidth(uv.x)*.65,.004,.16);
+            float groove=1.-smoothstep(max(.02,.083-aa),.083+aa,dx);
+            float metalBand=1.-smoothstep(max(.006,.022-aa),.022+aa,abs(dx-.114));
+            albedo=mix(albedo,vec3(.075,.086,.087),groove);
+            albedo=mix(albedo,vec3(.45,.48,.47),metalBand*.76);
+            rough=mix(rough,.5,metalBand*.72);
+        }
+        bump=mat2(.964,-.266,.266,.964)*((micro.rg-vec2(.497))*vec2(1.,-1.));
+        N=normalize(N+vec3(bump.x,0.,bump.y)*(.76-.64*film));
+    }else if(m==92){
+        // Outdoor concrete: world-scale photo grain with cast form seams,
+        // elevation-dependent seepage and waterline deposit.
+        vec2 faceUV=abs(N.y)>.62?uv:vec2(abs(N.x)>abs(N.z)?xyz.z:xyz.x,xyz.y);
+        vec3 photo=texture(ruralColor,vec3(faceUV*.53,6.)).rgb;
+        vec3 details=texture(ruralNrm,vec3(faceUV*.53,6.)).rgb;
+        float runoff=texture(variation,faceUV*vec2(.17,.046)).g;
+        float grain=clamp(dot(photo,vec3(.299,.587,.114))/.40,.4,1.35);
+        float seam=(1.-smoothstep(.015,.036,abs(fract(faceUV.y/1.65)-.5)))*(.45+.55*runoff);
+        float tide=1.-smoothstep(.05,1.4,abs(xyz.y));
+        albedo=mix(albedo*grain,photo*.88,.52)*(.84+.27*runoff)*(1.-.20*seam-.19*tide);
+        if(wet)albedo*=.75;
+        vec3 T=normalize(abs(N.x)<.65?vec3(1.,0.,0.)-N*N.x:vec3(0.,0.,1.)-N*N.z);
+        N=normalize(N+(T*(details.r*2.-1.)+cross(N,T)*(details.g*2.-1.))*.31);
+        rough=.82;
+    }else if(m==93){
+        // Coated structural steel: brushed photographic normal map under a
+        // pigmented weather-resistant finish, slightly matte weld collars.
+        vec2 st=(abs(N.y)>.65?uv:vec2(abs(N.x)>abs(N.z)?xyz.z:xyz.x,xyz.y));
+        vec3 metal=texture(ruralColor,vec3(st*vec2(2.0,.88),8.)).rgb;
+        vec3 micro=texture(ruralNrm,vec3(st*vec2(2.0,.88),8.)).rgb;
+        float grain=clamp(dot(metal,vec3(.299,.587,.114))/.42,.68,1.31);
+        float wear=texture(variation,st*.11).r;
+        albedo*=grain*(.89+.21*wear);rough=wet?.39:.57;
+        vec3 T=normalize(abs(N.x)<.65?vec3(1.,0.,0.)-N*N.x:vec3(0.,0.,1.)-N*N.z);
+        N=normalize(N+(T*(micro.r*2.-1.)+cross(N,T)*(micro.g*2.-1.))*.16);
+    }else if(m==90||m==91||m==2){
+        vec3 fld=terrainField(uv);
+        vec2 st=terrainWarp(uv);
+        GroundSample g=naturalGround(uv,st,fld,V,N,dist);
+        float pit=uv.x>1060.?quarryMask(uv):0.;
+        float face=1.-smoothstep(.31,.89,abs(N.y));
+        float cliff=face*mix(.45,1.55,pit);cliff=clamp(cliff,0.,1.);
+        albedo=g.color;rough=g.roughness;soilAO=mix(.57,1.,g.ao);
+        if(pit>.001&&cliff>.045){quarryCliff(N,albedo,soilAO,rough,V,dist,cliff*pit);}
+        if(cliff>.045&&pit<.999){
+            // Steep faces use actual side projections and gradual normal-
+            // weighted blending to avoid vertically stretched soil.
+            vec3 wt=pow(abs(N)+.001,vec3(5.));wt/=dot(wt,vec3(1.));
+            vec2 ax=xyz.zy*.49+vec2(.18,.62),az=xyz.xy*.49+vec2(.76,.21),ay=uv*.48;
+            vec3 cx=texture(earthColor,vec3(ax,5.)).rgb;
+            vec3 cy=texture(earthColor,vec3(ay,5.)).rgb;
+            vec3 cz=texture(earthColor,vec3(az,5.)).rgb;
+            vec3 crag=cx*wt.x+cy*wt.y+cz*wt.z;
+            albedo=mix(albedo,crag*1.12,cliff*(1.-pit));
+            vec3 nx=texture(earthNrm,vec3(ax,5.)).rgb,nz=texture(earthNrm,vec3(az,5.)).rgb;
+            N=normalize(N+vec3(0.,nx.g-.5,nx.r-.5)*wt.x*cliff*(1.-pit)+vec3(nz.r-.5,nz.g-.5,0.)*wt.z*cliff*(1.-pit));
+        }
+        N=groundNormal(N,g.slope,1.0-cliff*.73);
+        if(wet){albedo*=mix(.83,.72,pit);rough*=.85;}
+        albedo*=.58+.42*smoothstep(.12,2.1,xyz.y);
+    }else if(m==95){
+        albedo=base.rgb;rough=.87;soilAO=.9;
+        quarryCliff(N,albedo,soilAO,rough,V,dist,.60);
+        albedo*=.92+.30*base.r;
+        if(wet)albedo*=.76;
+    }else if(m==10){
+        float mountain=smoothstep(520.,600.,length(xyz.xz));
+        if(xyz.x>420.&&xyz.x<890.&&abs(xyz.z-175.)<200.)mountain=0.;
+        vec2 t=uv+xyz.y*vec2(.37,.91);
+        vec2 side=vec2(dot(uv,vec2(.72,.68)),-xyz.y);
+        float rock=texture(variation,side*mix(.115,.0065,mountain)).b;
+        vec3 soil=texture(ground,t*mix(.207,.014,mountain)).rgb;
+        float veg=texture(variation,uv*mix(.026,.005,mountain)).b;
+        albedo*=mix(.48,1.48,rock)*(.53+.75*soil.g+.2*veg);
+        albedo*=.47+.53*smoothstep(.16,1.3,xyz.y+.32*rock);
+        N=normalize(N+vec3(rock-.45,soil.r-.48,veg-.44)*.34);
+    }else if(m==94){
+        // Small partially buried real geometry; variation between stone faces
+        // comes from vertex mineral tint and the fine photographed aggregate.
+        vec3 scan=texture(earthColor,vec3(uv*1.9,1.)).rgb;
+        albedo*=.75+.49*dot(scan,vec3(.299,.587,.114));rough=.87;
+        if(wet)albedo*=.74;
+    }else if(m==9||m==55){
+        albedo*=.64+.67*tex((uv+xyz.y*vec2(.32,.81))*.16);
+        if(m==55){albedo*=.89+.18*tex(uv*5.1+xyz.y*4.0);rough=.58;}
+    }else if(m==19){
+        vec2 roof=vec2(abs(N.z)>abs(N.x)?xyz.x:xyz.z,-xyz.y*2.1);
+        float tile=texture(masonry,roof*vec2(.235,.405),-.45).b;
+        albedo*=.38+.95*tile;
+    }else if(m==21||m==24||(m>=27&&m<=29)){
+        vec2 wall=vec2(abs(N.z)>abs(N.x)?xyz.x:xyz.z,-xyz.y);
+        if(abs(N.y)>.5)wall=xyz.xz;
+        vec3 detail=texture(masonry,wall*vec2(.209,.248),-.33).rgb;
+        float weather=texture(masonry,wall*.071).r;
+        albedo*=m==24?.43+.855*detail.g:.74+.29*detail.r+.135*weather;
+        if(panel){
+            float edge=abs(panelUV.y);
+            albedo*=.74+.26*smoothstep(.0,.125,1.-edge);
+            albedo*=.96+.04*detail.r;
+        }
+    }else if(m==23){
+        vec2 p=abs(panelUV);
+        float slat=sin(panelUV.y*68.);
+        float mask=frame(p,vec2(.79,.91),.048)*(1.-band(p.y,.038,.02));
+        albedo*=mix(1.09,.84+.21*slat*(1.-smoothstep(.02,.061,fwidth(panelUV.y))),mask);
+        albedo*=.59+.41*frame(p,vec2(.94,.98),.028);
+    }else if(m==22){
+        vec2 p=panelUV;
+        vec2 door=vec2(abs(p.x)-.465,abs(p.y+.11)-.388);
+        float inset=frame(door,vec2(.348,.325),.021);
+        albedo*=.58+.26*inset+.21*frame(door,vec2(.3,.286),.028)+.064*sin(93.*p.x);
+        albedo=mix(albedo,vec3(.09,.077,.059),max(band(p.x,.018,.013),1.-frame(p,vec2(.93,.95),.01)));
+        if(length((p-vec2(.126,-.122))*vec2(.59,1.))<.035)albedo=vec3(.98,.72,.34);
+        if(p.y>.724)albedo=vec3(.21,.25,.253);
+    }else if(m==25){
+        vec2 p=vec2(dot(xyz.xz,vec2(1.)),xyz.y);
+        float bar=abs(fract(p.x*6.5)-.5);
+        if(bar>.103 && abs(panelUV.y)<.82)discard;
+    }else if(m==26){
+        float stripe=abs(fract((xyz.x+xyz.z)*2.46)-.5);
+        albedo=mix(albedo,vec3(.94,.855,.722),smoothstep(.265,.285,stripe));
+    }else if(m==12){
+        vec2 wall=vec2(dot(uv,vec2(.89,.66)),xyz.y);
+        vec3 age=texture(variation,wall*.113).rgb;
+        albedo*=.79+.27*age.b+.19*age.r;
+    }
+    float nl=max(0.,dot(N,L));
+    float nv=clamp(dot(N,V),.001,1.);
+    float nh=max(0.,dot(N,H));
+    shadeVal=shadow(N,dist);
+    vec3 skyLight=mix(vec3(.42,.375,.35),vec3(.62,.734,.86),N.y*.5+.5);
+    bool terrainMat=m==40||m==2||m==90||m==91||m==95;
+    float quarryLight=terrainMat&&uv.x>1060.?quarryMask(uv):0.;
+    skyLight=mix(skyLight,vec3(.70,.70,.67),quarryLight*.82);
+    float ambient=terrainMat?.98+.10*quarryLight:.84;
+    c=albedo*(skyLight*ambient*soilAO+vec3(1.095,.872,.621)*sqrt(nl)*shadeVal);
+    if(m==4||m==5||m==6||m==14){
+        vec3 R=reflect(-V,N);
+        vec3 env=reflection(R);
+        float fres=pow(1.-nv,4.);
+        float metalTone=max(max(albedo.r,albedo.g),albedo.b);
+        float F=(m==4?.105:m==5?.43:m==6?(.28+.42*metalTone):.68);
+        F+=(1.-F)*fres;
+        float spec=pow(nh,m==5?210.:m==6?140.:420.)*shadeVal;
+        if(m==6) env*=mix(vec3(.72),vec3(1.),metalTone);
+        if(m==4){
+            // Pigmented base coat, broad metallic lobe and a narrower clear coat.
+            float up=smoothstep(-.48,.89,N.y);
+            // Neutral metallic base lets the imported material retain its actual hue.
+            // Highlights are warm sunlight, not a fixed red pigment tint.
+            c=albedo*(skyLight*.52+vec3(1.0,.89,.77)*(.16+.38*nl*shadeVal));
+            c+=mix(albedo,vec3(.44),.18)*vec3(.64,.59,.53)*pow(nh,28.)*shadeVal;
+            F+=.09*up;
+        }
+        c=mix(c,env,min(F,1.))+vec3(1.,.91,.79)*spec*1.63;
+        if(m==5){
+            c=c*vec3(.43,.59,.72)+vec3(.009,.015,.023);
+            c*=.77+.23*smoothstep(-.1,.62,R.y);
+        }
+        if(m==14)c*=vec3(.8,.065,.062);
+    }else if(m==63){
+        vec3 R=reflect(-V,N);
+        c=mix(c,reflection(R)*albedo,.34+.25*pow(1.-nv,3.))+vec3(.92,.98,1.)*pow(nh,mix(86.,16.,rough))*.43*shadeVal;
+    }else if(m==64||m==65){
+        c+=vec3(.94,.98,1.)*pow(nh,mix(100.,18.,rough))*.19*shadeVal;
+    }else if(m==56){
+        vec2 dr=xyz.xz-car.xy;
+        vec2 ab=abs(vec2(dot(dr,car.zw),dot(dr,vec2(-car.w,car.z))));
+        if(N.y>.65)c*=.43+.57*smoothstep(.55,1.52,length(ab*vec2(.48,.91)));
+        c+=vec3(.7,.74,.77)*pow(nh,19.)*(1.-rough)*.10*shadeVal;
+    }else if(m==47||m==48||m==51){
+        c+=vec3(.98,.90,.79)*pow(nh,mix(115.,19.,rough))*(.08+.20*(1.-rough))*shadeVal;
+        if(m==51)c+=reflection(reflect(-V,N))*.19*pow(1.-nv,2.);
+    }else if(m==40){
+        // Dielectric GGX highlight, not the metallic lobe used on paint.
+        float a=max(.08,rough*rough),a2=a*a;
+        float D=a2/(3.14159*pow(max(.025,nh*nh*(a2-1.)+1.),2.));
+        float k=pow(rough+1.,2.)*.125;
+        float G=(nl/(nl*(1.-k)+k))*(nv/(nv*(1.-k)+k));
+        float F=.04+.96*pow(1.-max(dot(V,H),0.),5.);
+        c+=vec3(1.,.91,.78)*min(.48,D*G*F/max(.025,4.*nv*nl))*nl*shadeVal*.65;
+        vec2 dr=xyz.xz-car.xy;vec2 ab=abs(vec2(dot(dr,car.zw),dot(dr,vec2(-car.w,car.z))));
+        c*=.42+.58*smoothstep(.55,1.65,length(ab*vec2(.45,.89)));
+    }else if(m==1||m==13){
+        c+=vec3(1.,.802,.63)*pow(nh,mix(120.,24.,rough))*(.05+.16*(1.-rough)+.052*track)*shadeVal;
+        vec2 d=xyz.xz-car.xy;
+        vec2 ab=abs(vec2(dot(d,car.zw),dot(d,vec2(-car.w,car.z))));
+        c*=.42+.58*smoothstep(.55,1.65,length(ab*vec2(.45,.89)));
+    }else if(m==52){
+        vec3 R=reflect(-V,N);
+        float fresnel=pow(1.-nv,3.1);
+        float curtain=.54+.46*sin((abs(N.z)>abs(N.x)?xyz.x:xyz.z)*37.);
+        c=vec3(.075,.099,.109)+reflection(R)*(.24+.45*fresnel);
+        c=mix(c,vec3(.40,.35,.25)*(0.63+curtain*.38),.19+base.r*.17);
+        if(wet){float glow=smoothstep(.56,.76,base.r);c=mix(c*vec3(.46,.54,.70),vec3(.83,.48,.18)*(.75+.25*curtain),glow);}
+    }else if(m==18){
+        vec2 p=panelUV;
+        float aa=clamp(max(fwidth(p.x),fwidth(p.y))*.52,.01,.15);
+        vec3 R=reflect(-V,N);
+        float bars=max(band(p.x,.039,aa),band(p.y-.412,.028,aa));
+        float pane=frame(p,vec2(.914,.933),aa);
+        float edge=frame(p,vec2(.857,.876),aa);
+        vec2 parallax=vec2(dot(V,cross(vec3(0.,1.,0.),N)),V.y)*.31/max(.43,nv);
+        vec2 room=p-parallax;
+        float pleat=sin(41.*room.x+base.g*12.);
+        float curtain=smoothstep(.21+.48*base.g,.48+.39*base.g,abs(room.x))*(.73+.16*pleat);
+        float blind=smoothstep(.985-base.g*.49,1.-base.g*.49,room.y);
+        vec3 glass=vec3(.041,.07,.085)+reflection(R)*(.142+.34*pow(1.-nv,3.));
+        glass=mix(glass,vec3(.408,.398,.337),.59*curtain);
+        glass=mix(glass,vec3(.24,.266,.24),blind);
+        vec3 trim=vec3(.665,.613,.518)*(.66+.34*nl);
+        if(wet){
+            float lit=step(.67,base.r);
+            vec3 inside=mix(vec3(.98,.472,.167),vec3(1.,.818,.49),base.g);
+            inside*=.93-.42*curtain-.27*blind-.23*abs(room.y-.12);
+            inside+=vec3(.33,.195,.097)*max(0.,1.-length(room-vec2(.0,.54)));
+            glass=mix(glass*vec3(.31,.42,.73),inside,lit);
+            trim*=vec3(.33,.36,.45);
+        }
+        glass*=.56+.44*edge;
+        c=mix(vec3(.074,.066,.056),mix(glass,trim,bars),pane);
+    }else if(m==93){c+=reflection(reflect(-V,N))*.13*pow(1.-nv,2.0);}
+    else if(m==11) c*=.71;
+    else if(m==9||m==55||m==17||(m>=32&&m<=35))c+=albedo*vec3(.65,.54,.27)*pow(sunward,5.)*shadeVal;
+ }
+ vec3 haze=mix(vec3(.694,.772,.836),vec3(1.,.794,.58),pow(sunward,6.));
+ float air=1.-exp(-dist*(.00097+.00063*sunward*sunward));
+ if(wet){
+    haze=mix(vec3(.221,.273,.453),vec3(.796,.354,.37),pow(sunward,5.));
+    float fog=1.-exp(-dist*.0023);
+    air=mix(air,fog,.46);
+    vec2 rel=xyz.xz-car.xy;
+    float along=dot(rel,car.zw);
+    float across=dot(rel,vec2(-car.w,car.z));
+    if(m==7||m==8){
+        c=m==7?vec3(1.,.11,.027)+vec3(0.,.48,.29)*dynamics.x:albedo;
+    }else if(m==27||m==28){
+        vec2 v=vec2(abs(panelUV.x)*5.6-.93,(panelUV.y+1.)*(m==27?3.18:4.77)-1.89);
+        float beam=exp(-abs(v.x)*3./(1.+abs(v.y))-.97*abs(v.y));
+        c=c*vec3(.32,.37,.55)+albedo*vec3(1.19,.695,.263)*beam;
+    }else if(m==30){
+        c=vec3(1.,.844,.57);
+    }else if(m==31){
+        c=c*vec3(.33,.38,.53)+vec3(.24,.119,.042)*lateral;
+    }else if(m==22){
+        c=c*vec3(.91,.68,.41)+vec3(.71,.39,.13)*step(.73,panelUV.y);
+    }else if(m==18){
+        // Glazing already includes the room exposure and reflection above.
+        c+=vec3(.022,.011,.005)*base.r;
+    }else if(m==1||m==13){
+        float grit=clamp(stone+.13,.12,.86);
+        float wetness=.22+.62*film+.14*(1.-rough);
+        vec3 r=reflect(-V,N);
+        vec3 env=vec3(.145,.161,.29)+vec3(.871,.326,.19)*pow(max(0.,dot(r,L)),21.);
+        if(dynamics.z>.5){
+            vec4 q=mirroredVP*vec4(xyz,1.);
+            vec2 coord=q.xy/max(q.w,.001)*.5+.5;
+            vec2 sampleAt=coord+bump*(.111-.096*film);
+            vec3 refl=texture(mirror,clamp(sampleAt,0.,1.)).rgb;
+            float edge=max(abs(coord.x-.5),abs(coord.y-.5));
+            float falloff=(1.-smoothstep(17.,49.,dist))*(1.-smoothstep(.46,.53,edge));
+            env=mix(env,refl,falloff);
+        }
+        float fresnel=pow(1.-max(dot(N,V),.0),3.);
+        float k=wetness*(.49+.45*fresnel);
+        if(m==13) k*=.55;
+        c=c*vec3(.33,.37,.48)+env*k*(.86+.24*grit);
+        float under=smoothstep(.68,1.37,length(vec2(along*.435,across*.85)));
+        c*=.39+.61*under;
+        float red=1.-smoothstep(.04,.61+abs(along+2.)*.12,abs(abs(across)-.57));
+        red*=smoothstep(1.91,2.44,-along)*(1.-smoothstep(2.5,5.6,-along));
+        c+=vec3(1.,.035,.012)*red*(.14+.57*dynamics.x)*(.21+grit);
+    }else if(m==40&&film>.001){
+        // Water collects in sampled low ruts and potholes. A flat watery
+        // micro-normal, local planar reflection when available, sky fallback.
+        vec3 flatN=normalize(mix(N,vec3(bump.x*.023,1.,bump.y*.023),film*.93));
+        vec3 refl=reflection(reflect(-V,flatN));
+        if(dynamics.z>.5){
+            vec4 q=mirroredVP*vec4(xyz,1.);
+            vec2 st=q.xy/max(q.w,.001)*.5+.5;
+            float falloff=(1.-smoothstep(16.,44.,dist))*(1.-smoothstep(.44,.51,max(abs(st.x-.5),abs(st.y-.5))));
+            refl=mix(refl,texture(mirror,clamp(st+bump*.006,0.,1.)).rgb,falloff*.78);
+        }
+        float fresnel=pow(1.-max(dot(flatN,V),0.),3.4);
+        c=mix(c*vec3(.53,.49,.56),refl*(.37+.63*fresnel),film*.94);
+    }else if(m==40){
+        c*=vec3(.80,.82,.91);
+    }else if(m==4||m==6||m==14){
+        c=c*vec3(.94,.65,.76)+vec3(.08,.065,.15)*pow(1.-abs(dot(N,V)),3.);
+    }else if(m==5){
+        c=c*vec3(.46,.41,.78)+vec3(.318,.125,.09)*pow(max(dot(reflect(-V,N),L),0.),3.);
+    }else{
+        c*=vec3(.331,.376,.592);
+    }
+    if(!mirrored && m!=8 && m!=7 && m!=5 && dist<76.){
+        float road=(m==1||m==13)?1.:0.;
+        if(along>2.05 && along<46. && abs(dot(clipPlane,vec4(xyz,1.)))<3.7){
+            float spread=1.9+.27*along;
+            float beam=1.-smoothstep(.17,1.,abs(abs(across)-.73)/spread);
+            beam*=smoothstep(2.05,4.65,along)*(1.-smoothstep(6.,44.,along));
+            c+=vec3(.36,.401,.43)*beam*mix(.34,clamp(dot(albedo,vec3(.9,1.66,.52)),.2,1.2),road);
+        }
+        for(int i=0;i<4;i++){
+            vec3 v=lamps[i].xyz-xyz;
+            float ds=dot(v,v);
+            if(ds>485.||lamps[i].w<.5)continue;
+            vec3 ld=v*inversesqrt(max(.001,ds));
+            float light=max(dot(ld,N),0.);
+            float spec=pow(max(0.,dot(normalize(ld+V),N)),mix(104.,35.,road));
+            vec3 warm=vec3(1.,.536,.207);
+            c+=warm*(.195*light+spec*1.27)*(1.-smoothstep(38.,485.,ds));
+        }
+    }
+ }
+ // Interior light is spatially localized: no sun panorama reflection
+ // under the roof. Two linear fixtures per bay, diffuse/bounce and elongated
+ // specular highlights on polished car paint and tools.
+ vec3 gp=xyz-garageInfo.xyz;
+ bool garageRoom=abs(gp.x)<6.87&&abs(gp.z)<8.65&&gp.y>-.02&&gp.y<5.63;
+ if(garageRoom){
+    float bay=clamp(floor((gp.z+8.8)/4.4),0.,3.);
+    float rowZ=-6.6+bay*4.4;
+    vec3 fill=vec3(.16,.178,.195);
+    vec3 highlight=vec3(0.);
+    for(int k=0;k<2;k++){
+        float fx=k==0?-3.:3.6;
+        vec3 offset=vec3(clamp(gp.x,fx-1.78,fx+1.78),3.84,rowZ)-gp;
+        float ds=dot(offset,offset);
+        vec3 ld=offset*inversesqrt(max(ds,.015));
+        float spread=1./(1.+.145*ds);
+        float lambert=max(dot(N,ld),.09);
+        fill+=vec3(.91,.96,1.)*spread*(.28+.93*lambert);
+        highlight+=vec3(.91,.95,1.)*pow(max(dot(normalize(ld+V),N),0.),m==4?42.:m==6?74.:m==56?12.:27.)*spread;
+    }
+    // Actual localized under-cabinet task bars at the four workstations.
+    // Downward-oriented soft flux brightens the board/bench without making
+    // the parking hall uniformly overexposed.
+    vec3 task=vec3(garageInfo.x-6.53,garageInfo.y+2.415,rowZ+garageInfo.z)-xyz;
+    task.z=clamp(rowZ+garageInfo.z-xyz.z,-1.22,1.22);
+    task.z=(rowZ+garageInfo.z-xyz.z)-task.z;
+    float tds=dot(task,task);
+    if(gp.x< -3.6&&tds<12.0&&task.y>-.12){
+        vec3 tl=task*inversesqrt(max(tds,.025));
+        float down=smoothstep(-.08,.22,task.y);
+        float power=down/(1.+.58*tds);
+        fill+=vec3(1.,.93,.80)*(.20+1.18*max(dot(N,tl),.08))*power;
+        highlight+=vec3(1.,.90,.76)*pow(max(dot(normalize(tl+V),N),0.),m==63?48.:23.)*power*.72;
+    }
+    float spill=garageInfo.w*exp(-(6.93-gp.x)*.23);
+    fill+=vec3(1.,.85,.68)*spill*.53;
+    // Light transmitted through the six true openings. Shadow map now
+    // sees the holes rather than an opaque brick slab behind blue panels.
+    float winX=min(abs(xyz.x-533.8),min(abs(xyz.x-538.5),abs(xyz.x-542.0)));
+    float win=exp(-winX*winX*.38- max(0.,8.8-abs(gp.z))*.30);
+    fill+=vec3(.56,.70,.85)*win*(wet?.24:.44);
+    if(!wet)fill+=vec3(1.,.86,.65)*shadeVal*max(dot(N,L),0.)*.32;
+    // Concrete remains tactile; chrome and car clearcoat reflect the strips.
+    vec3 interior=albedo*fill;
+    if(m==4||m==5||m==6||m==14){
+        float fres=pow(1.-abs(dot(N,V)),3.);
+        interior=albedo*(fill*.67+vec3(.14,.17,.19))+highlight*(m==6?.9:.57)+vec3(.09,.11,.13)*fres;
+        if(m==5)interior=interior*.58+highlight*.35;
+        if(m==14)interior*=vec3(.8,.065,.062);
+    }else if(m==63){
+        // Brushed metal tools and extrusions catch linear ceiling fixtures,
+        // unlike the diffuse paper or rubber sitting beside them.
+        float fres=pow(1.-abs(dot(N,V)),3.);
+        interior=albedo*(fill*.58+vec3(.15,.18,.20))+highlight*.62+vec3(.095,.12,.13)*fres;
+    }else if(m==64)interior+=highlight*.21;
+    else if(m==65)interior+=highlight*.15;
+    else if(m==61||m==62||m==67||m==68||m==66)interior+=highlight*.018;
+    else if(m==56) interior+=highlight*.065*(1.-rough*.5);
+    else if(m==7||m==8)interior=c;
+    else interior+=highlight*.055;
+    // Contact shadows under the parked car and beside the wall. This replaces
+    // the broad outdoor fake shadow with a tighter low-altitude floor term.
+    if(m==56&&N.y>.65){
+        vec2 rel=xyz.xz-car.xy;
+        vec2 ab=abs(vec2(dot(rel,car.zw),dot(rel,vec2(-car.w,car.z))));
+        float under=length(ab*vec2(.47,.97));
+        interior*=.39+.61*smoothstep(.56,1.48,under);
+        float wall=min(7.-abs(gp.x),8.8-abs(gp.z));
+        interior*=.73+.27*smoothstep(.02,1.10,wall);
+        float rowZ=198.4+4.4*clamp(floor((xyz.z-196.2)/4.4),0.,3.);
+        float furniture=1.-smoothstep(.03,.70,length(vec2((xyz.x-531.15)*.95,(xyz.z-rowZ)*.44)));
+        float scuff=exp(-pow((xyz.x-532.22)*1.8,2.)-pow((xyz.z-rowZ-.28)*1.4,2.));
+        interior*=1.-.18*furniture-.12*scuff*texture(variation,xyz.xz*.77).r;
+    }
+    c=mix(interior,c,clamp(spill*.13,0.,.13));
+    air*=.16;
+ }
+ if(m==58)c=albedo*1.75;
+ // Each axle / side accumulates its own dirt from wheel contacts.
+ if((m==4||m==6||m==11)&&dot(vehicleDirt,vec4(1.))>.001){
+    float axle=smoothstep(-.6,.6,localPos.z);
+    float side=smoothstep(-.22,.22,localPos.x);
+    float amount=mix(mix(vehicleDirt.x,vehicleDirt.y,side),mix(vehicleDirt.z,vehicleDirt.w,side),axle);
+    vec2 local=vec2(localPos.x*.71+localPos.z*.84,localPos.y);
+    float blot=texture(variation,local*vec2(3.3,2.8)).b*.56+tex(local*12.2)*.44;
+    float droplets=smoothstep(.51-amount*.17,.71-amount*.16,blot);
+    float low=1.-smoothstep(.32,.90,localPos.y);
+    float stain=clamp(amount*(.22+.78*droplets)*low*1.52,0.,.91);
+    vec3 brown=wet?vec3(.24,.17,.115):vec3(.53,.416,.28);
+    brown*=.55+.45*max(.15,dot(N,L));
+    c=mix(c,brown,stain);
+ }
+ // Bounced daylight through the actual windshield lifts nearby black
+ // upholstery without replacing the author's graphite material colors.
+ if(cockpitLight.x>.5 && (m==0||m==11)) {
+    float fill=1.-smoothstep(.45,1.65,dist);
+    vec3 bounce=wet?vec3(.33,.37,.48):vec3(.64,.67,.72);
+    c+=fill*(albedo*bounce+vec3(.012,.013,.017)*(wet?.5:1.));
+ }
+ c=mix(c,haze,air);
+ c+=vec3(1.,.636,.268)*pow(sunward,15.)*min(.112,dist*.00118)*shadeVal*(wet?.27:1.);
+ pixel=vec4(c,0.);
+}

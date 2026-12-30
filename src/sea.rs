@@ -9,34 +9,57 @@ use std::f32::consts::TAU;
 // The animated surface has its own grid, independent of the road and shadow map.
 fn surface() -> Mesh {
     let mut mesh = Mesh::default();
-    // Concentrate vertices beside the driveable coast and widen cells offshore.
+    // Keep the old water tessellation byte-for-byte. The new sea is a
+    // separate patch, not a cross-product of winter rows through old islands.
     let xs: Vec<_> = [-1900., -480.]
-        .into_iter()
-        .chain((-20..10).map(|i| i as f32 * 18.))
+        .into_iter().chain((-20..10).map(|i| i as f32 * 18.))
         .chain((30..=62).map(|i| i as f32 * 6.))
         .chain((66..=150).map(|i| i as f32 * 6.))
         .chain((151..=327).map(|i| i as f32 * 6.))
-        .chain([2020., 2400., 2800.])
-        .chain((235..=340).map(|i| i as f32 * 12.))
-        .chain([4300., 5000., 5700.])
-        .collect();
+        .chain([2020., 2800.]).collect();
     let zs: Vec<_> = [-1900., -480., -432.]
-        .into_iter()
-        .chain((-68..=68).map(|i| i as f32 * 6.))
+        .into_iter().chain((-68..=68).map(|i| i as f32 * 6.))
         .chain((69..=115).map(|i| i as f32 * 6.))
-        .chain([720.])
-        .chain((61..=133).map(|i| i as f32*12.))
-        .chain([1720.,1900.,2700.])
-        .collect();
+        .chain([720., 1900.]).collect();
     for zz in zs.windows(2) {
         for xx in xs.windows(2) {
-            if xx[1] <= 180. && xx[0] >= -360. && zz[0] >= -318. && zz[1] <= 318. {
-                continue;
-            }
+            if xx[1] <= 180. && xx[0] >= -360. && zz[0] >= -318. && zz[1] <= 318. { continue; }
             let v = |i, j| vec3(xx[i], 0., zz[j]);
-            mesh.quad(v(0, 0), v(0, 1), v(1, 1), v(1, 0), WATER);
+            mesh.quad(v(0,0),v(0,1),v(1,1),v(1,0),WATER);
         }
     }
+    let mut zz=zs.clone();
+    // 12m cells only alongside the remote snowy coast. Match old seam at
+    // 2800m by fanning from its exact edge vertices to the new interior row.
+    zz.extend((61..=133).map(|i|i as f32*12.));
+    zz.sort_by(|a,b|a.total_cmp(b));zz.dedup();
+    for span in zs.windows(2){
+        let left=vec3(2800.,0.,span[0]);let right=vec3(2800.,0.,span[1]);
+        let a=vec3(2820.,0.,span[0]);let b=vec3(2820.,0.,span[1]);
+        let mut prev=a;
+        for &z in zz.iter().filter(|&&z|z>span[0]&&z<span[1]){
+            let next=vec3(2820.,0.,z);mesh.tri(left,next,prev,WATER);prev=next;
+        }
+        mesh.tri(left,b,prev,WATER);
+        mesh.tri(left,right,b,WATER);
+    }
+    zz.extend([2300.,3000.]);
+    let xx:Vec<_>=[2820.].into_iter().chain((236..=340).map(|i|i as f32*12.)).chain([4300.,5000.,5700.]).collect();
+    for rows in zz.windows(2){for cols in xx.windows(2){
+        // The central part of Nordvik is solid land, even the ice arena
+        // is above the sea. Never draw hidden ocean under that sector.
+        if cols[1]-cols[0]<=12.1&&rows[1]-rows[0]<=12.1
+            &&[vec2(cols[0],rows[0]),vec2(cols[0],rows[1]),vec2(cols[1],rows[0]),vec2(cols[1],rows[1])]
+            .iter().all(|p|crate::winter::radius(*p)<0.74){continue;}
+        let v=|i,j|vec3(cols[i],0.,rows[j]);
+        mesh.quad(v(0,0),v(0,1),v(1,1),v(1,0),WATER);
+    }}
+    // Beyond the original southern horizon use inexpensive offshore cells.
+    for span in xs.windows(2){
+       mesh.quad(vec3(span[0],0.,1900.),vec3(span[0],0.,3000.),
+         vec3(span[1],0.,3000.),vec3(span[1],0.,1900.),WATER);
+    }
+    mesh.quad(vec3(2800.,0.,1900.),vec3(2800.,0.,3000.),vec3(2820.,0.,3000.),vec3(2820.,0.,1900.),WATER);
     mesh
 }
 // Sum integer wave vectors for a seamless periodic wind field. Store two
@@ -63,6 +86,7 @@ fn spectrum() -> Vec<u8> {
 }
 pub struct Sea {
     program: Program,
+    summer_program:Program,
     mesh: IndexedBuffer,
     chunks:Vec<crate::indexed::Chunk>,
     bvh:crate::visibility::Bvh, candidates:Vec<usize>,
@@ -88,6 +112,9 @@ impl Sea {
         program.sampler(c"surfaceView", 2);
         program.sampler(c"skyMap", 6);
         program.sampler(c"winterBed", 3);
+        let summer_program=Program::new(include_str!("../shaders/sea.vert"),include_str!("../shaders/sea_summer.frag"));
+        summer_program.sampler(c"waves",0);summer_program.sampler(c"depthMap",1);
+        summer_program.sampler(c"surfaceView",2);summer_program.sampler(c"skyMap",6);
         let waves = texture();
         for axis in [0x2802, 0x2803] {
             glTexParameteri(TEX, axis, 0x2901);
@@ -112,7 +139,7 @@ impl Sea {
         let bvh=crate::visibility::Bvh::new(&chunks.iter().map(|c|c.bounds).collect::<Vec<_>>());
         let mut mesh=IndexedBuffer::new();mesh.set(&g);
         Self {
-            program,
+            program,summer_program,
             mesh,chunks,bvh,candidates:Vec::new(),
             waves,
             bed: 0, winter_bed:0,
@@ -141,12 +168,13 @@ impl Sea {
         bind(0, self.waves);
         bind(1, self.bed);
         bind(2, reflection.unwrap_or(self.waves));
-        self.program.bind();
-        mat(self.program.loc(c"vp"), cam);
-        vec(self.program.loc(c"eye"), eye);
-        vec(self.program.loc(c"sun"), sun);
+        let program=if eye.x<1690. {&self.summer_program}else{&self.program};
+        program.bind();
+        mat(program.loc(c"vp"), cam);
+        vec(program.loc(c"eye"), eye);
+        vec(program.loc(c"sun"), sun);
         vec(
-            self.program.loc(c"params"),
+            program.loc(c"params"),
             glam::vec4(
                 (world.wet&&crate::winter::climate(vec2(eye.x,eye.z))<0.25) as u8 as f32,
                 reflection.is_some() as u8 as f32,
@@ -154,9 +182,9 @@ impl Sea {
                 1. / (STEP * GRID_Z as f32),
             ),
         );
-        vec(self.program.loc(c"winterBedInfo"),glam::vec4(-crate::winter::ORIGIN.x+1.5,-crate::winter::ORIGIN.y+1.5,1./(3.*crate::winter::NX as f32),1./(3.*crate::winter::NZ as f32)));
-        vec(self.program.loc(c"winterWeather"),glam::vec4(crate::winter::climate(vec2(eye.x,eye.z)),if world.wet{0.9}else{0.12},0.,0.));
-        vec(self.program.loc(c"bedOffset"), glam::vec4(HALF+STEP*0.5,HALF+STEP*0.5,0.,0.));
+        vec(program.loc(c"winterBedInfo"),glam::vec4(-crate::winter::ORIGIN.x+1.5,-crate::winter::ORIGIN.y+1.5,1./(3.*crate::winter::NX as f32),1./(3.*crate::winter::NZ as f32)));
+        vec(program.loc(c"winterWeather"),glam::vec4(crate::winter::climate(vec2(eye.x,eye.z)),if world.wet{0.9}else{0.12},0.,0.));
+        vec(program.loc(c"bedOffset"), glam::vec4(HALF+STEP*0.5,HALF+STEP*0.5,0.,0.));
         self.mesh.bind();let mut run:Option<(usize,usize)>=None;let mut draws=0;let mut tris=0;
         for &id in &self.candidates {
             let chunk=&self.chunks[id];
