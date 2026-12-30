@@ -714,8 +714,8 @@ fn main() {
         if mode.starts_with("meridian-") {
             game.key(14,true);
             let preset=match mode{
-                "meridian-morning"=>1,"meridian-sunset"|"meridian-park-sunset"=>3,"meridian-night"|"meridian-street-night"|"meridian-park-night"|"meridian-car-night"=>4,
-                "meridian-rain"|"meridian-street-rain"|"meridian-park-rain"|"meridian-car-rain"=>5,"meridian-cloud"=>6,_=>2,
+                "meridian-morning"=>1,"meridian-sunset"|"meridian-park-sunset"=>3,"meridian-night"|"meridian-street-night"|"meridian-park-night"|"meridian-car-night"|"meridian-architecture-night"|"meridian-residential-night"=>4,
+                "meridian-rain"|"meridian-street-rain"|"meridian-park-rain"|"meridian-car-rain"|"meridian-architecture-rain"=>5,"meridian-cloud"=>6,_=>2,
             };
             game.climate.preset(preset);
             game.world.city_wet=game.climate.film;
@@ -728,6 +728,10 @@ fn main() {
                     let look=road::heading((p-at).normalize());
                     (at.x,at.y,look)
                 },
+                "meridian-architecture"|"meridian-architecture-night"|"meridian-architecture-rain"=>(107.,-2192.,0.42),
+                "meridian-residential"|"meridian-residential-night"=>(828.,-1741.,0.72),
+                "meridian-residential-balcony"=>(326.,-1659.,0.15),
+                "meridian-facade-close"=>(188.,-1925.,std::f32::consts::PI),
                 "meridian-bridge"=>(103.5,-732.,0.),
                 "meridian-street-detail"|"meridian-street-night"|"meridian-street-rain"=>(107.,-1899.,0.68),
                 "meridian-shelter"=>(172.,-1924.,std::f32::consts::PI),
@@ -744,7 +748,7 @@ fn main() {
             game.car=physics::Car::on_surface(&game.world,glam::vec2(x,z),yaw);
             if mode=="meridian-ramp"{game.car.ride.initialize([14.;4]);}
             for _ in 0..170{game.advance(physics::DT);}
-            if mode=="meridian-shelter-close" || mode=="meridian-park" || mode.starts_with("meridian-park-") || mode.starts_with("meridian-car-"){for _ in 0..3{game.key(6,true);game.key(6,false);}}
+            if mode=="meridian-shelter-close" || mode=="meridian-park" || mode.starts_with("meridian-park-") || mode.starts_with("meridian-car-") || (mode=="meridian-facade-close" || mode=="meridian-residential-balcony"){for _ in 0..3{game.key(6,true);game.key(6,false);}}
             if mode=="meridian-series" {
                 // A single fixed camera, pose, traffic phase and clock. Only
                 // the same climate selector used by the pause menu changes.

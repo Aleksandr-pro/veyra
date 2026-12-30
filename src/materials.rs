@@ -78,7 +78,7 @@ const EARTH:[Map;30]=[
     Map{data:include_bytes!("../assets/winter/snow_03_color.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/winter/snow_03_nrm.jpg"),w:768,h:768},
 ];
-const RURAL:[Map;26]=[
+const RURAL:[Map;32]=[
     Map{data:include_bytes!("../assets/rural/weathered_planks_color.jpg"),w:640,h:640},
     Map{data:include_bytes!("../assets/rural/weathered_planks_nrm.jpg"),w:640,h:640},
     Map{data:include_bytes!("../assets/rural/distressed_painted_planks_color.jpg"),w:640,h:640},
@@ -105,6 +105,12 @@ const RURAL:[Map;26]=[
     Map{data:include_bytes!("../assets/meridian/park_grass_normal_rough.jpg"),w:640,h:640},
     Map{data:include_bytes!("../assets/meridian/tree_bark_color.jpg"),w:640,h:640},
     Map{data:include_bytes!("../assets/meridian/tree_bark_normal_rough.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/meridian/facade_cast_color.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/meridian/facade_cast_normal_rough.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/meridian/facade_cladding_color.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/meridian/facade_cladding_normal_rough.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/meridian/facade_dark_tile_color.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/meridian/facade_dark_tile_normal_rough.jpg"),w:640,h:640},
 ];
 // Layered color and normal/roughness arrays preserve exact texel sampling
 // without an atlas seam or adding texture units beyond GLES3's minimum.

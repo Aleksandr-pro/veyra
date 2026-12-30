@@ -3,7 +3,6 @@
 use super::*;
 
 const OFFICE: u32 = 110 << 24;
-const FLATS: u32 = 111 << 24;
 const STONE: u32 = 112 << 24;
 const METAL: u32 = 113 << 24;
 const SHOP: u32 = 114 << 24;
@@ -98,12 +97,7 @@ pub(super) fn buildings(site: &Site, lod: u8, m: &mut Mesh) {
             _ => return,
         };
         let housing = matches!(site.district, District::Residential);
-        let retail = matches!(site.district, District::Retail);
-        let base_material = if housing || retail && k % 3 != 0 {
-            FLATS | cladding
-        } else {
-            glass
-        };
+        let facade_style=facades::style(site.district,k);
         let lobby = if housing { 3.2 } else { 3.6 };
         let p = lot.p;
         let x = lot.x * lot.w;
@@ -111,8 +105,10 @@ pub(super) fn buildings(site: &Site, lod: u8, m: &mut Mesh) {
         let roof = p + Y * podium;
         let walls = if k & 8 == 0 {
             BRICK_WALL | 0x965c47
+        } else if !housing&&k%4==1{
+            facades::DARK_TILE|0x47535b
         } else {
-            STONE | cladding
+            facades::CLADDING | cladding
         };
         // Frontage modules face the street even when the block is rotated.
         for (f, right, toward_street) in
@@ -122,28 +118,32 @@ pub(super) fn buildings(site: &Site, lod: u8, m: &mut Mesh) {
             let n = f.normalize();
             let u = right.normalize();
             let width = right.length();
-            let face = if toward_street || housing {
-                base_material
-            } else {
-                walls
-            };
-            if lod == 0 {
-                panel(m, o + Y * (podium * 0.5), right, Y * (podium * 0.5), face);
-                continue;
+            let front=f==z;
+            let long_side=width>25.;
+            let facade=facades::Face{o,u,n,width:width*2.,base:lobby,kind:facade_style,seed:lot.seed.rotate_left(if front{0}else{11})};
+            let upper=podium-lobby;
+            if toward_street||housing{
+                // Real jambs and physically recessed glazing in the floors
+                // seen from the road. Higher floors use the same local grid
+                // and relief shader, so LOD changes retain the exact pattern.
+                let rows=if lod==2&&toward_street{
+                    if front{if housing&&width<23.{3}else{2}}else if long_side{1}else{0}
+                }else{0};
+                facade.upper(m,upper,rows);
+                if toward_street{facade.ribs(m,upper,lod);}
+            }else{
+                panel(m,o+Y*((podium+lobby)*0.5),right,Y*upper*0.5,walls);
             }
-            panel(
-                m,
-                o + Y * ((podium + lobby) * 0.5),
-                right,
-                Y * ((podium - lobby) * 0.5),
-                face,
-            );
-            let shop = if toward_street && (!housing || k % 2 == 0) {
-                SHOP | 0x9ababa
-            } else {
-                walls
-            };
-            panel(m, o + Y * (lobby * 0.5), right, Y * (lobby * 0.5), shop);
+            let shopfront=toward_street&&(!housing||(front&&k%5==0));
+            if shopfront&&lod>0{
+                facades::storefront(m,o,u,n,width,lobby,lot.seed,lod);
+            }else if housing{
+                let ground=facades::Face{o,u,n,width:width*2.,base:0.,kind:facade_style,seed:lot.seed};
+                ground.upper(m,lobby,if lod==2&&toward_street{1}else{0});
+            }else{
+                panel(m,o+Y*lobby*0.5,right,Y*lobby*0.5,if shopfront{SHOP|0x90a5aa}else{walls});
+            }
+            if lod==0{continue;}
             // Contrast belts and pilasters make corners legible at speed.
             panel(m, o + Y * lobby + n * 0.06, right, Y * 0.23, FRAME);
             panel(
@@ -156,8 +156,6 @@ pub(super) fn buildings(site: &Site, lod: u8, m: &mut Mesh) {
             if lod < 2 || !toward_street {
                 continue;
             }
-            let front = f == z;
-            let long_side = width > 25.;
             for sign in [-1., 1.] {
                 m.obb(
                     o + right * sign + Y * podium * 0.5,
@@ -167,10 +165,12 @@ pub(super) fn buildings(site: &Site, lod: u8, m: &mut Mesh) {
                     if housing { walls } else { ALU },
                 );
             }
-            if front || long_side || !housing && width > 9. {
+            if housing&&front&&!shopfront{
+                facades::residential_entry(m,o,u,n,lot.seed);
+            }else if shopfront&&(front||long_side||width>9.){
                 let label = (k >> 6) + usize::from(!front);
                 entrance(m, o, u, n, width, lobby, accent, label);
-            } else {
+            } else if !housing{
                 m.obb(
                     o + n * 0.27 + Y * lobby,
                     right * 1.94,
@@ -189,57 +189,8 @@ pub(super) fn buildings(site: &Site, lod: u8, m: &mut Mesh) {
                     sign_panel(m,p,Y*(2.45*side),n*0.84,((k>>6)%12)as u8);
                 }
             }
-            if !housing && (front||long_side) {
-                // Ground floor glazing is broken into actual shopfront bays,
-                // rather than a continuous anonymous strip.
-                let step=4.55;
-                let bays=((width-1.4)/step).floor() as i32;
-                for j in -bays..=bays{
-                    let offset=j as f32*step;
-                    if offset.abs()<3.1{continue}
-                    let q=o+u*offset+n*0.13;
-                    let seed=lot.seed.rotate_left(((j+bays) as u32*3)%32);
-                    let frame=if seed&1==0{ALU}else{FRAME};
-                    let glass=(136<<24)|[0x8caaa7,0x597886,0x9fada2,0x5a737b][((seed>>4)&3) as usize];
-                    panel(m,q+Y*(lobby*0.51),u*1.86,Y*(lobby*0.39),glass);
-                    for side in [-1.,1.]{
-                        // Single visible mullion face and narrow return. Avoid
-                        // six hidden cube faces for every glass-frame strip.
-                        let a=q+u*side*1.91+Y*lobby*0.51+n*0.077;
-                        panel(m,a,u*0.056,Y*lobby*0.41,frame);
-                        panel(m,a-u*side*0.056-n*0.038,n*0.039,Y*lobby*0.41,frame);
-                    }
-                    panel(m,q+Y*0.27+n*0.10,u*1.93,Y*0.19,STONE|0x868884);
-                    panel(m,q+Y*0.46+n*0.05,u*1.93,n*0.05,STONE|0xb6b5b0);
-                    panel(m,q+Y*(lobby*0.91)+n*0.09,u*1.93,Y*0.06,frame);
-                    panel(m,q+Y*(lobby*0.68)+n*0.062,u*1.87,Y*0.029,frame);
-                    if seed%5==0{
-                       // Compact graphic on selected shop-window transoms.
-                       sign_panel(m,q+Y*(lobby*0.86)+n*0.018,u*1.36,Y*0.24,(seed%12)as u8);
-                    }
-                }
-            }
-            if housing && front {
-                balconies(m, o, u, n, width, podium);
-            } else if front || long_side {
-                let bays = (width / 3.4).floor() as i32;
-                for i in -bays..=bays {
-                    let off = i as f32 * width / (bays + 1) as f32;
-                    if off.abs() < 2. {
-                        continue;
-                    }
-                    let a = o + u * off + n * 0.092;
-                    m.obb(a + Y * lobby * 0.5, u * 0.24, Y * lobby, n * 0.32, FRAME);
-                    if k & 1 != 0 {
-                        m.obb(
-                            a + Y * ((lobby + podium) * 0.5),
-                            u * 0.32,
-                            Y * (podium - lobby),
-                            n * 0.47,
-                            walls,
-                        );
-                    }
-                }
+            if housing&&(front||(long_side&&lot.seed%3==0&&f==x)){
+                facade.balconies(m,upper,true);
             }
         }
         panel(m, roof, x, -z, ROOF);
@@ -256,6 +207,11 @@ pub(super) fn buildings(site: &Site, lod: u8, m: &mut Mesh) {
             );
             if lod == 2 {
                 vents(m, roof + x * 0.48, lot.x, lot.z);
+                for side in [-1.,1.]{
+                    m.obb(roof+x*side+Y*0.38,z*2.,Y*0.76,lot.x*0.22,facades::CLADDING|0xd9d4c6);
+                    // Compacted rooftop service hatches, low parapet coping.
+                    m.obb(roof+x*side+Y*0.79,z*2.,Y*0.08,lot.x*0.30,ALU);
+                }
                 for side in [-1., 1.] {
                     m.obb(
                         roof + z * side + Y * 0.22,
@@ -336,39 +292,12 @@ fn entrance(m: &mut Mesh, o: Vec3, u: Vec3, n: Vec3, w: f32, h: f32, accent: u32
         panel(m,q,u*0.078,n*0.078,(119<<24)|0xffdfb7);
     }
 }
-fn balconies(m: &mut Mesh, o: Vec3, u: Vec3, n: Vec3, width: f32, height: f32) {
-    let span = (width * 0.32).min(5.4);
-    for s in [-1., 1.] {
-        let root = o + s * u * width * 0.62;
-        // Recessed stack, with a parapet, underside and cap on each deck.
-        let side = u * span * 2.;
-        let levels = (height / 3.2).round() as i32;
-        m.obb(
-            root + s * u * span + Y * (height + 3.2) * 0.5 + n * 0.76,
-            u * 0.24,
-            Y * (height - 3.2),
-            n * 1.63,
-            STONE | 0xcec4b8,
-        );
-        for floor in 1..levels {
-            let a = root + Y * (3.2 * floor as f32);
-            m.obb(a + n * 0.76, side, Y * 0.21, n * 1.62, STONE | 0xddd7c9);
-            panel(
-                m,
-                a + n * 1.51 + Y * 0.58,
-                side * 0.5,
-                Y * 0.47,
-                METAL | 0x597579,
-            );
-            panel(m, a + n * 1.54 + Y * 1.07, side * 0.5, Y * 0.047, FRAME);
-        }
-    }
-}
 // Feature towers use tapered, elliptical, split or terraced crowns. Tiers
 // and offsets are identical across LODs. Only tessellation and trims change.
-fn tower(m: &mut Mesh, l: Lot, lod: u8, base: f32, glass: u32, accent: u32) {
+fn tower(m: &mut Mesh, l: Lot, lod: u8, base: f32, _glass: u32, accent: u32) {
     let mut rng = Rng(l.seed | 1);
     let style = if l.beacon { 4 } else { (l.seed >> 5) % 6 };
+    let facade_kind=[facades::STONE_OFFICE,facades::CURTAIN,facades::STONE_OFFICE,facades::GRAPHITE,facades::CURTAIN,facades::GRAPHITE][style as usize];
     let height = if l.beacon {
         317.
     } else {
@@ -439,11 +368,15 @@ fn tower(m: &mut Mesh, l: Lot, lod: u8, base: f32, glass: u32, accent: u32) {
             let b = shape(i + 1, false);
             let c = shape(i + 1, true);
             let d = shape(i, true);
-            m.quad(a, b, c, d, glass);
-            if round {
-                m.tri(top, d, c, ROOF);
-            }
-            let normal = (b - a).cross(d - a).normalize();
+            let normal=(b-a).cross(d-a).normalize();
+            let span=a.distance(b);
+            let offset=if round{(i as f32*TAU*((w*w+(l.d*0.89).powi(2)).sqrt()*0.7071)/count as f32).rem_euclid(92.)}else{0.};
+            let ns=if round{
+                let radial=|p:Vec3|{let r=(p-origin).xz().normalize_or_zero();vec3(r.x,normal.y,r.y).normalize_or_zero()};
+                [radial(a),radial(b),radial(c),radial(d)]
+            }else{[normal;4]};
+            facades::quad(m,[a,b,c,d],ns,[vec2(offset,low-base),vec2(offset+span,low-base),vec2(offset+span,high-base),vec2(offset,high-base)],facade_kind,l.seed.rotate_left(if round{1}else{i as u32*7}));
+            if round {m.tri(top,d,c,ROOF);}
             if lod == 0 {
                 continue;
             }
@@ -478,7 +411,7 @@ fn tower(m: &mut Mesh, l: Lot, lod: u8, base: f32, glass: u32, accent: u32) {
                 let l = a.lerp(d, h) + normal * 0.21;
                 let r = b.lerp(c, h) + normal * 0.21;
                 let p = (l + r) * 0.5;
-                panel(m, p - Y * 0.75, (r - l) * 0.5, Y * 0.75, FRAME);
+                panel(m, p - Y * 0.75, (r - l) * 0.5, Y * 0.75, if facade_kind==facades::STONE_OFFICE{facades::CLADDING|0xafa99b}else{FRAME});
                 panel(
                     m,
                     p - Y * 0.29 + normal * 0.045,
@@ -569,6 +502,14 @@ fn freight(m: &mut Mesh, l: Lot, lod: u8) {
             continue;
         }
         let n = l.z * sign;
+        panel(m,front+n*0.018+Y*0.73,x,Y*0.73,facades::CAST|0x9e9a92);
+        if lod==2{
+            for side in [-1.,1.]{
+                let at=front+x*side*0.965+n*0.14;
+                m.pipe(at+Y*0.20,at+lift-Y*0.24,0.085,0.085,ALU,6);
+                for j in 1..4{m.pipe(at+Y*(lift.y*j as f32/4.)-Y*0.023,at+Y*(lift.y*j as f32/4.)+Y*0.023,0.103,0.103,FRAME,6);}
+            }
+        }
         panel(
             m,
             front + lift - Y * 0.57 + n * 0.08,

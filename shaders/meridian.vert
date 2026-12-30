@@ -10,11 +10,21 @@ flat out highp int matID;
 flat out vec4 vehicleSignal;
 out vec2 vehicleUV;
 out vec3 vehicleLocal;
+out vec2 facadeUV;
+flat out highp float facadeSeed;
 void main(){
  xyz=pos;
  n=norm.xyz;
  matID=int(col.a*255.+.5);vehicleSignal=vec4(0.);
  vehicleUV=vec2(0.);vehicleLocal=pos;
+ facadeUV=vec2(0.);facadeSeed=0.;
+ if((matID>=157&&matID<=163)||matID==169){
+    vec3 e=floor(col.rgb*255.+.5);
+    facadeUV=vec2((e.r*256.+e.g)/65535.*128.,pos.y-6.18);
+    facadeSeed=floor(norm.w*127.+.5);
+ }
+
+ if(matID==171||matID==172)facadeSeed=floor(norm.w*127.+.5);
  if(matID>=153&&matID<=155){
     vec3 e=floor(col.rgb*255.+.5);
     vehicleUV=(e.rg*16.+vec2(floor(e.b/16.),mod(e.b,16.)))/4095.;

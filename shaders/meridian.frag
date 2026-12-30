@@ -7,6 +7,8 @@ flat in highp int matID;
 flat in vec4 vehicleSignal;
 in vec2 vehicleUV;
 in vec3 vehicleLocal;
+in vec2 facadeUV;
+flat in highp float facadeSeed;
 uniform vec4 carPaint;
 out vec4 pixel;
 uniform vec4 eye,sun,car,clipPlane,lamps[4],dyn,weather;
@@ -94,7 +96,7 @@ void main(){
     leafSample=texture(canopyAtlas,base.rg,-.32);
     if(leafSample.a<mix(.46,.22,smoothstep(22.,180.,dist)))discard;
  }
- if(m==130){
+ if(m==130||m==170){
     float fres=pow(1.-clamp(abs(dot(N,V)),0.,1.),4.);
     vec3 refl=env(reflect(-V,N),day,gold,over);
     float dust=.03+texture(variation,xyz.xz*.137+xyz.y*.17).r*.06;
@@ -102,6 +104,10 @@ void main(){
     float weathered=dyn.y*streak*.055;
     vec3 color=mix(vec3(.13,.27,.29)*(.5+.5*day),refl,.44+.48*fres);
     float opacity=clamp(.145+fres*.52+dust+weathered,.14,.76);
+    if(m==170){
+        color=mix(vec3(.12,.19,.21)*(.3+.7*day),refl,.67+.21*fres);
+        opacity=clamp(.14+.39*fres+.045*day+weathered,.12,.66);
+    }
     pixel=vec4(color,opacity);return;
  }
  float rough=.72,metal=.025,ao=1.,pane=0.,film=0.,coatWeight=0.;
@@ -174,6 +180,176 @@ void main(){
  }else if(m==140){
     albedo*=.75+.25*texture(variation,uv*.44).g;
     N=normalize(N+vec3(0.,1.4,0.));rough=.9;metal=0.;
+ }else if(m==171){
+    float wood=step(base.b*1.27,base.r)*step(base.g*.94,base.r)*step(base.g,.70);
+    vec3 detail=texture(scans,vec3(wall*.57,wood>.5?9.:13.)).rgb;
+    albedo=base*(.70+.22*dot(detail,vec3(.22,.68,.10)));
+    rough=.82;metal=.0;ao=.78;
+    // Whole distinct display rooms share their occupancy and colour of light.
+    // Warm interior fill remains clearly darker than exterior daylight.
+    float open=step(.19,hash(vec2(facadeSeed,21.3)));
+    float tone=hash(vec2(facadeSeed,14.7));
+    vec3 bulb=mix(vec3(1.,.69,.42),vec3(.82,.92,1.),tone*.79);
+    emission=albedo*mix(.075,mix(.075,.81,open),dusk)*mix(vec3(.93,.97,1.),bulb,dusk);
+ }else if(m==172){
+    float open=step(.19,hash(vec2(facadeSeed,21.3)));
+    float tone=hash(vec2(facadeSeed,14.7));
+    vec3 bulb=mix(vec3(1.,.69,.42),vec3(.82,.92,1.),tone*.79);
+    albedo=base*.10;
+    emission=base*mix(.28,mix(.035,1.43,open),dusk)*mix(vec3(1.),bulb,dusk);
+    rough=.43;metal=0.;
+ }else if((m>=157&&m<=163)||m==169){
+    // Seven architectural facade families. The vertex-local metric grid
+    // is shared with native inset window geometry in the lower stories.
+    vec2 module=vec2(3.55,3.6),hw=vec2(.427,.310);
+    if(m==157){module=vec2(2.64,3.6);hw=vec2(.455,.395);}
+    if(m==158){module=vec2(3.05,3.6);hw=vec2(.322,.335);}
+    if(m==159){module=vec2(3.50,3.6);hw=vec2(.456,.305);}
+    if(m==160){module=vec2(3.20,3.2);hw=vec2(.299,.327);}
+    if(m==161){module=vec2(3.50,3.2);hw=vec2(.365,.325);}
+    if(m==162){module=vec2(3.80,3.2);hw=vec2(.426,.325);}
+    bool home=m>=160&&m<=162,curtain=m==157||m==159,store=m==169;
+    if(store){module=vec2(4.55,3.6);hw=vec2(.49,.49);}
+    vec2 grid=facadeUV/module;
+    vec2 cell=floor(grid),r=fract(grid)-.5;
+    float bseed=hash(vec2(facadeSeed,17.83));
+    float seed=hash(cell+vec2(facadeSeed*2.91,facadeSeed*.73));
+    float floorSeed=hash(vec2(cell.y,facadeSeed));
+    float aa=clamp(fp/max(module.x,module.y)*.68,.003,.16);
+    float opening=mark(r.x,hw.x,aa)*mark(r.y,hw.y,aa);
+    float glassMask=mark(r.x,hw.x-.022,aa)*mark(r.y,hw.y-.023,aa);
+    // Mechanical floors and the heavy spandrels of different tower systems.
+    float mech=curtain?step(5.5,mod(cell.y,7.+float(m==159))):0.;
+    opening*=1.-mech;
+    glassMask*=1.-mech;
+    if(store){opening=1.;glassMask=1.;}
+    float frame=max(0.,opening-glassMask);
+    float post=mark(r.x+(home&&seed>.62?.09:0.),curtain?.009:.011,aa)*glassMask;
+    float transom=mark(r.y+.15,.009,aa)*glassMask*float(m==157||m==162||m==163);
+    float muntin=store?0.:max(post,transom);
+    glassMask*=1.-muntin;
+    frame=max(frame,muntin);
+    float edgeDist=min(hw.x-abs(r.x),hw.y-abs(r.y));
+    float recess=smoothstep(.002,.08,edgeDist);
+    float windowAO=1.-.22*smoothstep(.0,.08,edgeDist)*(1.-smoothstep(.08,.20,edgeDist));
+    float layer=m==160?4.:(m==159?15.:(m==158||m==161||m==163?14.:13.));
+    vec2 coord=facadeUV/(layer==13.?1.80:2.06);
+    vec3 stone=vec3(.55),bump=vec3(.5,.5,.76);
+    vec2 dx=dFdx(coord),dy=dFdy(coord);
+    if(glassMask<.96){
+        stone=textureGrad(scans,vec3(coord,layer),dx,dy).rgb;
+        bump=textureGrad(normalMap,vec3(coord,layer),dx,dy).rgb;
+    }
+    float value=dot(stone,vec3(.22,.68,.10));
+    vec3 masonryColor;
+    if(m==157)masonryColor=mix(vec3(.20,.31,.36),vec3(.37,.45,.48),bseed)*(0.79+.34*value);
+    else if(m==159)masonryColor=stone*vec3(.82,.94,1.07)*(.89+.21*bseed);
+    else if(m==160)masonryColor=stone*mix(vec3(1.19,1.02,.92),vec3(.82,.82,.86),bseed*.58);
+    else if(m==158)masonryColor=stone*mix(vec3(1.31,1.15,.88),vec3(.89,.99,1.13),bseed);
+    else if(m==161)masonryColor=stone*mix(vec3(1.22,1.08,.89),vec3(1.03,1.08,1.12),bseed);
+    else if(m==162)masonryColor=stone*mix(vec3(1.25,1.24,1.18),vec3(.86,.97,1.14),bseed);
+    else masonryColor=stone*mix(vec3(1.05,1.03,.95),vec3(.72,.83,.89),bseed);
+    float joint=mark(r.x+.49,.013,aa)+mark(r.y+.49,.013,aa);
+    // Stone sill, header and deeper reveals; concrete rain streaks descend
+    // under every opening and course. Subtle at speed, legible close.
+    float lintel=mark(r.y-hw.y-.032,.027,aa)*mark(r.x,hw.x+.035,aa)*float(!curtain);
+    float sill=mark(r.y+hw.y+.034,.026,aa)*mark(r.x,hw.x+.043,aa)*float(!curtain);
+    float below=step(r.y,-hw.y)*(1.-smoothstep(.0,.21,-hw.y-r.y));
+    float weathering=texture(variation,vec2(facadeUV.x*.47,facadeUV.y*.075)).r;
+    masonryColor*=1.-.12*clamp(joint,0.,1.)-.15*below*mark(r.x,hw.x+.04,aa)*weathering;
+    masonryColor=mix(masonryColor,masonryColor*1.19,clamp(lintel+sill,0.,1.));
+    float fin=mark(r.x+.5,.045,aa)*float(m==158||m==161||m==162)*(1.-glassMask);
+    masonryColor*=.94+fin*.13;
+    vec3 frameColor=curtain?mix(vec3(.105,.143,.167),vec3(.38,.41,.43),bseed*.74):mix(vec3(.11,.122,.13),vec3(.37,.38,.38),seed*.38);
+    albedo=mix(masonryColor,frameColor,frame);
+    albedo*=1.-opening*.30*(1.-recess);
+    vec2 relief=(bump.xy*2.-1.)*.36*(1.-opening);
+    N=normalize(N+vec3(-N.z*relief.x,relief.y,N.x*relief.x));
+    rough=mix(clamp(bump.b,.49,.91),.26,frame);
+    metal=0.;ao=windowAO;
+    if(glassMask>.001){
+        // Virtual room-box ray cast in metres: walls/ceiling/floor behind
+        // glass shift with the view. Expensive room detail fades at distance.
+        vec3 glassN=normalize(n+vec3(.00001));
+        if(dot(glassN,V)<0.)glassN=-glassN;
+        float close=1.-smoothstep(34.,160.,dist);
+        vec3 roomLight=mix(vec3(.58,.52,.43),vec3(.69,.76,.81),seed);
+        vec3 roomSurface=roomLight*.54;
+        float lamp=.15;
+        if(close>.06&&fp<.82){
+        vec3 U=normalize(vec3(glassN.z,0.,-glassN.x)+vec3(.00001));
+        vec2 ray=-vec2(dot(V,U),V.y)/(module*max(.20,abs(dot(V,glassN))));
+        vec2 safeRay=sign(ray+.00001)*max(abs(ray),vec2(.0001));
+        vec2 limits=(sign(safeRay)*vec2(.49,.49)-r)/safeRay;
+        float roomDepth=store?6.4:(home?2.85:4.7);
+        float travel=min(roomDepth,min(limits.x,limits.y));
+        vec2 room=r+ray*travel;
+        float sideRoom=1.-step(roomDepth-.015,travel);
+        float ceiling=sideRoom*step(limits.y,limits.x)*step(0.,ray.y);
+        float floorRoom=sideRoom*step(limits.y,limits.x)*step(ray.y,0.);
+        roomSurface=roomLight*(.34+.33*(1.-floorRoom)-.16*sideRoom);
+        lamp=mark(room.x+(seed-.5)*.12,.19,.012)*mark(room.y-.425,.044,.012)*ceiling;
+        float blindOn=store?0.:step(home?.46:.61,seed);
+        float blindLevel=.25+(seed-.5)*.55;
+        float shadeBlind=blindOn*smoothstep(blindLevel-.018,blindLevel+.018,r.y);
+        float slats=(.88+.12*mark(fract(r.y*23.)-.5,.10,aa))*shadeBlind;
+        float curtainSide=home?step(.50,seed)*smoothstep(.22,.38,abs(room.x)):0.;
+        float furniture=home?mark(room.y+.285,.068,.028)*mark(room.x+(seed-.5)*.24,.22,.025):
+            mark(room.y+.305,.045,.023)*mark(room.x,.34,.022);
+        float screen=mark(room.x-.15+seed*.18,.064,.023)*mark(room.y+.075,.095,.026)*step(.61,seed);
+        roomSurface*=1.-close*(furniture*.45+screen*.23);
+        if(store){
+            // Framed display cases, dark shelving, floor and overhead
+            // pendant fixtures appear at virtual depth rather than flat glass.
+            float shelves=mark(fract((room.y+.5)*3.)-.5,.071,.018)*step(abs(room.x),.39);
+            float merchandise=mark(fract((room.x+.5)*7.)-.5,.19,.031)*mark(room.y+.11,.18,.025);
+            float shopLamp=mark(room.x-(seed-.5)*.20,.28,.032)*mark(room.y-.40,.052,.016);
+            roomSurface*=1.-close*(.33*shelves+.24*merchandise);
+            roomSurface+=vec3(.18,.105,.042)*close*merchandise;
+            lamp=max(lamp,shopLamp);
+        }
+        roomSurface=mix(roomSurface,vec3(.78,.73,.64)*(.78+.22*slats),close*(shadeBlind*.79+curtainSide*.48));
+        }
+        float occupied=step(store?.18:(home?.60:.47),seed*.72+floorSeed*.28);
+        float houseGlow=(occupied*(store?1.10:(home?.74:.83))+.035)*(1.-day*.94);
+        houseGlow+=gold*occupied*.23;
+        vec3 bulb=mix(vec3(1.,.63,.30),vec3(.66,.84,1.),home?seed*.45:seed*.93);
+        vec3 inside=roomSurface*(.17+.69*day)+bulb*houseGlow*(.41+.48*roomSurface+lamp*.69);
+        inside=mix(inside,bulb*houseGlow*.71+roomSurface*.38,1.-close);
+        // Physically plausible reflection lobe of sky and nearby skyline.
+        vec3 R=reflect(-V,glassN);
+        vec3 reflected=env(R,day,gold,over);
+        float az=atan(R.x,R.z)*7.2;
+        float towerH=7.+hash(vec2(floor(az),floor(xyz.x*.014)))*32.;
+        float h=xyz.y+R.y*82.;
+        float building=1.-smoothstep(towerH-2.6,towerH+2.6,h);
+        float reflectedWindows=step(.74,hash(vec2(floor(az*3.),floor(h*.28))))*
+            mark(fract(h*.28)-.5,.32,.08);
+        reflected=mix(reflected,reflected*vec3(.58,.67,.73)+vec3(.23,.14,.065)*dusk*reflectedWindows,building*.73);
+        reflected=mix(reflected,vec3(.13,.16,.18)*(.25+.75*day),smoothstep(.0,.50,-R.y));
+        vec3 glassTint=mix(vec3(.58,.78,.90),vec3(.86,.82,.68),bseed);
+        if(m==159)glassTint*=vec3(.78,.90,1.03);
+        if(home)glassTint=mix(glassTint,vec3(.82,.90,.95),.42);
+        float fres=pow(1.-abs(dot(glassN,V)),4.);
+        float reflection=clamp((store?.15:.22)+(store?.39:.48)*day+.31*fres+.10*wet,.16,.87);
+        vec3 glazing=mix(inside,reflected*glassTint,reflection);
+        glazing*=store?(.86+.09*seed):(.70+.26*seed+.10*recess);
+        emission=glazing*glassMask;
+        albedo*=1.-glassMask*.94;
+        rough=mix(rough,.18,glassMask);
+    }
+ }else if(m>=165&&m<=167){
+    float layer=m==165?13.:(m==166?14.:15.);
+    vec2 coord=wall/(m==165?1.80:2.06);
+    vec3 stone=texture(scans,vec3(coord,layer)).rgb;
+    vec3 bump=texture(normalMap,vec3(coord,layer)).rgb;
+    float value=dot(stone,vec3(.22,.68,.10));
+    albedo=mix(base*(.74+.39*value),stone,.68)*(.92+.14*texture(variation,wall*.11).r);
+    if(m==167)albedo=stone*.83+base*.12;
+    vec2 grad=(bump.xy*2.-1.)*.46;
+    N=normalize(N+(up?vec3(grad.x,0.,grad.y):vec3(-N.z*grad.x,grad.y,N.x*grad.x)));
+    rough=mix(clamp(bump.b,.43,.96),.55,wet*.32);
+    ao=.94;
  }else if(m>=153&&m<=155){
     // Original artist-authored optical, trim, panel and wheel maps. UVs
     // are reconstructed at the vertices with 12-bit precision.
@@ -355,7 +531,7 @@ void main(){
     float floorLight=mark(room.y-.287,.053,.036)*mark(room.x,.37,.032);
     float occupied=step(home?.67:.54,seed)*(1.-smoothstep(1.2,4.,fp));
     vec3 lampsColor=mix(vec3(1.,.628,.32),vec3(.63,.86,1.),hash(vec2(side,cell.y))*.83);
-    float on=shop?(.21+.33*seed+.47*dusk):occupied*(.055+.79*dusk);
+    float on=shop?(.12+.24*seed+.72*dusk):occupied*(.055+.79*dusk);
     vec3 roomLight=lampsColor*on*(.38+.42*blind+floorLight*.65)*(.62+.48*hash(cell.yx));
     if(shop&&dist<75.){
         vec2 depthRoom=r+vec2(R.x+R.z,R.y)*.19;
@@ -425,7 +601,7 @@ void main(){
  }else if(m==4||m==6){metal=.43;rough=.23;}
  float diffuse=max(0.,dot(L,N));
  float nv=max(.001,abs(dot(N,V)));
- float direct=day*(1.-over*.92)*shadeVal*(1.-tunnel);
+ float direct=day*(1.-over*.92)*shadeVal*(1.-tunnel)*(m==171?.35:1.);
  vec3 tint=mix(vec3(1.,.971,.891),vec3(1.,.61,.305),gold);
  vec3 ambient=mix(vec3(.169,.237,.381),vec3(.61,.696,.809),day)*(.77+.206*N.y);
  ambient=mix(ambient,vec3(.56,.615,.711)*(.25+.75*day),over*.72);

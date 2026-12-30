@@ -16,3 +16,10 @@ Original unbranded sedan, estate and crossover geometry, lights, wheel and plate
 - **Lowpoly Generic SUV**, **mk2design** — [source model](https://sketchfab.com/3d-models/lowpoly-generic-suv-edc994ad28ed438cb365c0e0389ac177), [original Objaverse GLB](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-012/edc994ad28ed438cb365c0e0389ac177.glb).
 
 All three source pages and their AllenAI Objaverse metadata list Creative Commons Attribution (CC BY); [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Modified by VEYRA: axis and scale adaptation to existing collision envelopes, mobile geometry simplification and LOD, source UV/normal retention, paint-mask/texture atlases, shader shading and lamp response; no source ground plane. Source hash, wheel dimensions, orientation, scaling, and triangle counts are in `traffic/manifest.json`. Original model and original diffuse map artwork remains credited to its model author. No vehicle manufacturer endorsement is implied.
+
+## Urban Architecture (0.8.5)
+Three original CC0 scanned exterior surfaces by Charlotte Baglioni / Poly Haven:
+- [Concrete Wall 009](https://polyhaven.com/a/concrete_wall_009) — cast concrete at 1.8 m repeat scale.
+- [Exterior Wall Cladding 03](https://polyhaven.com/a/exterior_wall_cladding_03) — facade cladding at 2 m scale.
+- [Concrete Tile Facade](https://polyhaven.com/a/concrete_tile_facade) — dark tile finish at 2.1 m scale.
+Original 1K diffuse, OpenGL normal, roughness and AO were resampled into existing 640² mobile texture-array layers. AO softly packed into diffuse; normal XY and roughness in RGB. [CC0 license](https://polyhaven.com/license). The facade/entry/balcony geometry, room shading and window patterns are original native procedural architecture.

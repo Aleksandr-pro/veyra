@@ -1,6 +1,7 @@
 //! Meridian. Distances are metres. The approach is anchored at MAIN[8].
 //! Addresses are shared by streaming, collision generation and the road atlas.
 mod architecture;
+mod facades;
 #[allow(dead_code)]
 mod automobiles;
 mod bridge;
@@ -291,6 +292,9 @@ mod street_detail_tests {
         assert!(count(&near,SHELTER_GLASS)>0&&count(&middle,SHELTER_GLASS)>0);
         assert_eq!(count(&far,SHELTER_GLASS),0);
         assert!(count(&near,SIGN)>0&&count(&near,131)>0&&count(&near,133)>0);
+        assert!(count(&near,facades::STORE_GLASS)>0&&count(&near,171)>0&&count(&near,172)>0);
+        assert!(count(&middle,facades::STOREFRONT)>0&&count(&middle,facades::STORE_GLASS)==0);
+
         for tri in near.0.chunks_exact(3){
             assert!(tri.iter().all(|v|v.p.iter().all(|x|x.is_finite())));
             if tri[0].c[3]==SIGN{

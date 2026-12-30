@@ -184,7 +184,7 @@ impl Metro {
                 // Use only solid, vertical rectangular walls. Ignore individual
                 // window frames, vegetation, cutouts and non-planar geometry.
                 for f in mesh.0.chunks_exact(6) {
-                    if !matches!(f[0].c[3], 110 | 111 | 112 | 116)
+                    if !matches!(f[0].c[3], 110 | 111 | 112 | 116 | 157..=163)
                         || f[0].p != f[3].p
                         || f[2].p != f[4].p
                     {
@@ -206,7 +206,7 @@ impl Metro {
             let mut opaque=Vec::with_capacity(mesh.0.len());
             let mut glazing=Vec::new();
             for tri in mesh.0.chunks_exact(3){
-                if tri[0].c[3]==SHELTER_GLASS {glazing.extend_from_slice(tri);}
+                if tri[0].c[3]==SHELTER_GLASS || tri[0].c[3]==facades::STORE_GLASS {glazing.extend_from_slice(tri);}
                 else{opaque.extend_from_slice(tri);}
             }
             gpu.set(&opaque,true);
