@@ -364,28 +364,31 @@ impl Hud {
         self.rect(mid,g.layout,0xff123549);
         // Draw the actual connected terrain, not a decorative island marker.
         // Horizontal strips follow the world height field including the channel.
-        for z in (-384..408).step_by(6) {
+        for z in (-384..=630).step_by(9) {
             let mut begin=None;
-            for x in (-408..=888).step_by(6) {
+            for x in (-408..=1932).step_by(9) {
                 let land=g.world.ground(vec2(x as f32,z as f32))>0.45;
                 if land && begin.is_none() {begin=Some(x);}
-                if (!land||x==888)&&begin.is_some(){
+                if (!land||x==1932)&&begin.is_some(){
                     let a=project(vec2(begin.take().unwrap() as f32,z as f32));
-                    let b=project(vec2(x as f32,z as f32+6.));
+                    let b=project(vec2(x as f32,z as f32+9.));
                     self.rect((a+b)*0.5,(b-a).max(Vec2::splat(1.)),0xff355854);
                 }
             }
         }
         // Subtle map grid within the chart area.
-        for x in (-400..=800).step_by(100) {
-            self.line(project(vec2(x as f32,-370.)),project(vec2(x as f32,370.)),0.75,0x12ffffff);
+        for x in (-400..=1900).step_by(200) {
+            self.line(project(vec2(x as f32,-370.)),project(vec2(x as f32,600.)),0.75,0x12ffffff);
         }
-        for z in (-300..=300).step_by(100) {
-            self.line(project(vec2(-400.,z as f32)),project(vec2(870.,z as f32)),0.75,0x12ffffff);
+        for z in (-300..=600).step_by(100) {
+            self.line(project(vec2(-400.,z as f32)),project(vec2(1930.,z as f32)),0.75,0x12ffffff);
         }
         self.label("COSTA LUCE",project(vec2(-50.,-340.)),13.,SOFT);
         self.label("БЕРЁЗОВКА",project(vec2(665.,-32.)),16.,WHITE);
         self.label("МОСТ",project(vec2(388.,145.)),13.,ACCENT);
+        self.label("ТАЙГА",project(vec2(1450.,-120.)),18.,WHITE);
+        self.label("КАРЬЕР",project(vec2(1450.,355.)),14.,ACCENT);
+        self.label("АРОЧНЫЙ МОСТ",project(vec2(955.,115.)),10.,ACCENT);
         let north = vec2(g.layout.x - 60., 66.);
         self.label("N", north - vec2(0., 21.), 15., WHITE);
         self.tri(
@@ -407,26 +410,26 @@ impl Hud {
                 self.line(
                     a,
                     b,
-                    if i == 0 || i == BRIDGE_ROUTE { 4. } else { 2.6 },
-                    if i == BRIDGE_ROUTE { 0xffffab68 } else if i == 0 {0xffe5e7db} else if dirt_route(i){0xffd6ad73}else{0xff88c4b5},
+                    if i == 0 || i == BRIDGE_ROUTE || i==crate::taiga::BRIDGE_ROUTE { 2.8 } else { 1.9 },
+                    if i == BRIDGE_ROUTE || i==crate::taiga::BRIDGE_ROUTE { 0xffffab68 } else if i == 0 {0xffe5e7db} else if dirt_route(i){0xffd6ad73}else{0xff88c4b5},
                 );
                 a = b;
             }
         }
         self.text("VEYRA", c - vec2(0., 265.), 37., WHITE, true, -0.7);
         self.label("БЫСТРЫЙ ПЕРЕЕЗД", c - vec2(0., 209.), 15., ACCENT);
-        for (i, name) in ["ПОБЕРЕЖЬЕ", "ДРИФТ-ПАРК", "ПЕРЕВАЛ", "БЕРЁЗОВКА", "МОЙ ГАРАЖ"].iter().enumerate()
+        for (i, name) in ["ПОБЕРЕЖЬЕ", "ДРИФТ-ПАРК", "ПЕРЕВАЛ", "БЕРЁЗОВКА", "МОЙ ГАРАЖ", "ТАЙГА", "КАРЬЕР"].iter().enumerate()
         {
-            let p = c + vec2(0., if i==4{177.}else{-125.+i as f32*78.});
-            self.pill(p, 303., if i==4{53.}else{65.}, 0xff263947);
-            self.disk(p - vec2(117., 0.), 22., ORANGE);
+            let p = c + vec2(0., crate::pin_row(i));
+            self.pill(p, 303., 50., 0xff263947);
+            self.disk(p - vec2(117., 0.), 19., ORANGE);
             let num = (i + 1).to_string();
             self.text(&num, p - vec2(117., 0.), 19., WHITE, true, 0.);
             self.label(name, p + vec2(16., 0.), 18., WHITE);
             let pin = project(crate::PINS[i]);
-            self.disk(pin, 15., 0xff101a1e);
-            self.disk(pin, 12., ORANGE);
-            self.text(&num, pin, 15., WHITE, true, 0.);
+            self.disk(pin, 11., 0xff101a1e);
+            self.disk(pin, 8.5, ORANGE);
+            self.text(&num, pin, 12., WHITE, true, 0.);
         }
         let p = project(g.car.pos);
         let d = forward(g.car.yaw);

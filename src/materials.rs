@@ -45,13 +45,19 @@ fn rgb(map: &Map) -> Vec<u8> {
     assert_eq!(bytes.len(), map.w as usize * map.h as usize * 3);
     bytes
 }
-const EARTH:[Map;6]=[
+const EARTH:[Map;12]=[
     Map{data:include_bytes!("../assets/terrain/gravel_road_color.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/terrain/gravel_road_nrm.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/terrain/gravelly_sand_color.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/terrain/gravelly_sand_nrm.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/terrain/red_dirt_mud_01_color.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/terrain/red_dirt_mud_01_nrm.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/taiga/forrest_ground_01_color.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/taiga/forrest_ground_01_nrm.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/taiga/forrest_ground_03_color.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/taiga/forrest_ground_03_nrm.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/taiga/rock_face_04_color.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/taiga/rock_face_04_nrm.jpg"),w:768,h:768},
 ];
 const RURAL:[Map;20]=[
     Map{data:include_bytes!("../assets/rural/weathered_planks_color.jpg"),w:640,h:640},

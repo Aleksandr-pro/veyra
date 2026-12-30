@@ -15,12 +15,14 @@ fn surface() -> Mesh {
         .chain((-20..10).map(|i| i as f32 * 18.))
         .chain((30..=62).map(|i| i as f32 * 6.))
         .chain((66..=150).map(|i| i as f32 * 6.))
-        .chain([960., 1900.])
+        .chain((151..=327).map(|i| i as f32 * 6.))
+        .chain([2020., 2800.])
         .collect();
     let zs: Vec<_> = [-1900., -480., -432.]
         .into_iter()
         .chain((-68..=68).map(|i| i as f32 * 6.))
-        .chain([432., 480., 1900.])
+        .chain((69..=115).map(|i| i as f32 * 6.))
+        .chain([720., 1900.])
         .collect();
     for zz in zs.windows(2) {
         for xx in xs.windows(2) {

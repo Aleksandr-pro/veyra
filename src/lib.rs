@@ -15,6 +15,7 @@ pub mod physics;
 mod render;
 pub mod road;
 pub mod terrain;
+pub mod taiga;
 pub mod scenery;
 mod sea;
 pub mod suspension;
@@ -48,13 +49,14 @@ struct Touch {
     kind: Action,
 }
 
-const PINS: [Vec2; 5] = [START, PLAZA, Vec2::new(-249., -154.), VILLAGE_PIN, garage::PIN];
+const PINS: [Vec2; 7] = [START, PLAZA, Vec2::new(-249., -154.), VILLAGE_PIN, garage::PIN, taiga::PIN, taiga::QUARRY_PIN];
+fn pin_row(i:usize)->f32 {-165.+i as f32*57.}
 // Same fitting transform for the visual map and touch hit testing.
 fn map_layout(layout:Vec2)->(Vec2,Vec2,f32) {
     let side=if layout.x<1200.{330.}else{380.};
     let c=vec2(side*0.5,layout.y*0.5);
-    let scale=((layout.x-side-46.)/1300.).min((layout.y-70.)/816.);
-    let origin=vec2(side+(layout.x-side)*0.5-230.*scale,layout.y*0.5);
+    let scale=((layout.x-side-46.)/2360.).min((layout.y-70.)/1100.);
+    let origin=vec2(side+(layout.x-side)*0.5-760.*scale,layout.y*0.5-110.*scale);
     (c,origin,scale)
 }
 pub struct Game {
@@ -169,6 +171,8 @@ impl Game {
                 (q.pos+right(q.dir)*2.5,heading(q.dir))
             }
             5 => (garage::SPAWN, -std::f32::consts::FRAC_PI_2),
+            6 => (taiga::PIN, std::f32::consts::FRAC_PI_2),
+            7 => (taiga::QUARRY_PIN, std::f32::consts::FRAC_PI_2),
             _ => {
                 let q = self.world.nearest(self.car.pos);
                 (
@@ -344,7 +348,7 @@ impl Game {
             } else {
                 for (i, pin) in PINS.iter().enumerate() {
                     let icon = origin + *pin * scale;
-                    if (d.x.abs() < 164. && (d.y - if i==4 {177.}else{-125.+78.*i as f32}).abs() < if i==4{27.}else{34.})
+                    if (d.x.abs() < 164. && (d.y - pin_row(i)).abs() < 26.)
                         || p.distance(icon) < 20.
                     {
                         self.reset(i as i32 + 1);

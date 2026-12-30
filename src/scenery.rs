@@ -26,19 +26,22 @@ struct Builder {
     earth_high:Vec<Mesh>,
     earth_low:Vec<Mesh>,
 }
+const CELLS_X:usize=39;
+const CELLS_Z:usize=19;
+const CELLS:usize=CELLS_X*CELLS_Z;
 fn cell_index(p:Vec3)->usize {
     let at=|v:f32,max:i32|((v/64.).floor() as i32+7).clamp(0,max)as usize;
-    at(p.x,21)+22*at(p.z,13)
+    at(p.x,CELLS_X as i32-1)+CELLS_X*at(p.z,CELLS_Z as i32-1)
 }
 impl Builder {
     fn here(&mut self, p: Vec3, fine: bool) -> &mut Mesh {
-        &mut self.cells[cell_index(p)+308*fine as usize]
+        &mut self.cells[cell_index(p)+CELLS*fine as usize]
     }
     fn pack(self, meadow: Vec<flora::Patch>) -> MapMesh {
         let mut tiles = Vec::new();
         let mut count = 0;
         let mut blocks = Vec::new();
-        let lod_base=688+self.trim.len();
+        let lod_base=2*CELLS+72+self.trim.len();
         for (i, b) in self
             .cells
             .into_iter()
@@ -57,20 +60,20 @@ impl Builder {
                 lo = lo.min(v.p.into());
                 hi = hi.max(v.p.into());
             }
-            let lod=if i<lod_base{0}else if i<lod_base+308{1}else{2};
-            let key=i.saturating_sub(lod_base)%308;
-            let lod_center=vec2(((key%22)as f32-6.5)*64.,((key/22)as f32-6.5)*64.);
+            let lod=if i<lod_base{0}else if i<lod_base+CELLS{1}else{2};
+            let key=i.saturating_sub(lod_base)%CELLS;
+            let lod_center=vec2(((key%CELLS_X)as f32-6.5)*64.,((key/CELLS_X)as f32-6.5)*64.);
             tiles.push(Tile {
                 center: (lo + hi) * 0.5,
                 radius: lo.distance(hi) * 0.5,
                 begin: count as i32,
                 count: b.0.len() as i32,
                 lod,lod_center,
-                range: if lod>0||i < 308 {
+                range: if lod>0||i < CELLS {
                     520.
-                } else if i < 616 {
+                } else if i < 2*CELLS {
                     152.
-                } else if i < 688 {
+                } else if i < 2*CELLS+72 {
                     2700.
                 } else {
                     84.
@@ -94,46 +97,53 @@ pub(crate) mod flora;
 mod village;
 #[path="russian.rs"]
 mod russian;
+#[path="taiga_scene.rs"]
+mod taiga_scene;
 // Dense road ribbon for the four dirt routes. Mesh and tire query share
 // World::road_relief. 0.32 m along the route and extra vertices at the two
 // wheel ruts; shoulders feather into existing grass instead of hard seams.
 fn dirt_ribbon(b:&mut Builder,w:&World,pts:&[Vec3]){
-    let offsets:[f32;19]=[-4.55,-3.85,-3.32,-2.80,-2.20,-1.60,-1.22,-0.92,-0.57,0.,
+    let old=[-4.55,-3.85,-3.32,-2.80,-2.20,-1.60,-1.22,-0.92,-0.57,0.,
                            0.57,0.92,1.22,1.60,2.20,2.80,3.32,3.85,4.55];
-    let mut rows:Vec<(Vec3,[Vertex;19])>=vec![];
+    let expanded=[-6.35,-5.35,-4.55,-3.85,-3.32,-2.80,-2.20,-1.60,-1.22,-0.92,-0.57,0.,
+                           0.57,0.92,1.22,1.60,2.20,2.80,3.32,3.85,4.55,5.35,6.35];
+    let new=pts[0].x>1055.;
+    let offsets:&[f32]=if new{&expanded}else{&old};
+    let cols=offsets.len();
+    let mut rows:Vec<(Vec3,Vec<Vertex>)>=vec![];
     let side=|i:usize|lift(right((pts[(i+1).min(pts.len()-1)]-pts[i.saturating_sub(1)]).xz().normalize()),0.);
     for (i,seg) in pts.windows(2).enumerate(){
-        let n=(seg[0].distance(seg[1])/0.32).ceil().max(1.) as usize;
+        let n=(seg[0].distance(seg[1])/if seg[0].x>1055.{0.48}else{0.32}).ceil().max(1.) as usize;
         for j in 0..n {
             let t=j as f32/n as f32;
             let p=seg[0].lerp(seg[1],t);let a=side(i).lerp(side(i+1),t).normalize_or_zero();
-            let row=offsets.map(|d|{
+            let row=offsets.iter().map(|&d|{
                 let pos=(p+a*d).xz();let r=w.road_relief(pos);
                 let y=w.terrain(pos)+0.018;
                 let mut v=Vertex::new(lift(pos,y),Y,40<<24);
                 v.n[3]=(d/4.55*127.).round() as i8;
                 v.c=[(r.loose*255.) as u8,(r.pool*255.) as u8,(r.moisture*255.) as u8,40];
                 v
-            });rows.push((p,row));
+            }).collect();rows.push((p,row));
         }
     }
     let p=*pts.last().unwrap();let a=side(pts.len()-1);
-    rows.push((p,offsets.map(|d|{
+    rows.push((p,offsets.iter().map(|&d|{
         let pos=(p+a*d).xz();let r=w.road_relief(pos);
         let mut v=Vertex::new(lift(pos,w.terrain(pos)+0.018),Y,40<<24);
         v.n[3]=(d/4.55*127.).round() as i8;v.c=[(r.loose*255.) as u8,(r.pool*255.) as u8,(r.moisture*255.) as u8,40];v
-    })));
+    }).collect()));
     // Central differences on the actual shared vertices. Normal discontinuity
     // at tile boundaries is eliminated because neighboring rows are global.
-    let mut normals=vec![[Y;19];rows.len()];
-    for i in 0..rows.len(){for j in 0..19{
+    let mut normals=vec![vec![Y;cols];rows.len()];
+    for i in 0..rows.len(){for j in 0..cols{
         let at=|i:usize,j:usize|Vec3::from(rows[i].1[j].p);
-        let x=at(i,(j+1).min(18))-at(i,j.saturating_sub(1));
+        let x=at(i,(j+1).min(cols-1))-at(i,j.saturating_sub(1));
         let z=at((i+1).min(rows.len()-1),j)-at(i.saturating_sub(1),j);
         let n=x.cross(z).normalize_or_zero();
         normals[i][j]=if n.y<0.{-n}else{n};
     }}
-    for (i,(_,row)) in rows.iter_mut().enumerate(){for j in 0..19{
+    for (i,(_,row)) in rows.iter_mut().enumerate(){for j in 0..cols{
         let n=normals[i][j];row[j].n[0]=(n.x*127.) as i8;row[j].n[1]=(n.y*127.) as i8;row[j].n[2]=(n.z*127.) as i8;
     }}
     let mut rng=Rng((pts.len() as u32).wrapping_mul(3727)+12837);
@@ -176,10 +186,10 @@ fn dirt_ribbon(b:&mut Builder,w:&World,pts:&[Vec3]){
         let hi=&mut b.earth_high[key];
         for i in begin..end{
             let(a,c)=(&rows[i].1,&rows[i+1].1);
-            for j in 0..18{hi.0.extend([a[j],a[j+1],c[j+1],a[j],c[j+1],c[j]]);}
+            for j in 0..cols-1{hi.0.extend([a[j],a[j+1],c[j+1],a[j],c[j+1],c[j]]);}
         }
         let lo=&mut b.earth_low[key];
-        let columns=[0,2,4,6,7,9,11,12,14,16,18];
+        let columns:&[usize]=if new{&[0,1,2,4,6,8,9,11,13,14,16,18,20,21,22]}else{&[0,2,4,6,7,9,11,12,14,16,18]};
         let mut i=begin;
         while i<end {
             let next=(i+5).min(end);
@@ -194,10 +204,10 @@ fn dirt_ribbon(b:&mut Builder,w:&World,pts:&[Vec3]){
 }
 pub fn build(w: &mut World) -> MapMesh {
     let mut b = Builder {
-        cells: (0..616).map(|_| Mesh::default()).collect(),
+        cells: (0..2*CELLS).map(|_| Mesh::default()).collect(),
         trim: Vec::new(),
-        earth_high:(0..308).map(|_|Mesh::default()).collect(),
-        earth_low:(0..308).map(|_|Mesh::default()).collect(),
+        earth_high:(0..CELLS).map(|_|Mesh::default()).collect(),
+        earth_low:(0..CELLS).map(|_|Mesh::default()).collect(),
         far: (0..72).map(|_| Mesh::default()).collect(),
     };
     let mut rng = Rng(46295);
@@ -220,7 +230,7 @@ pub fn build(w: &mut World) -> MapMesh {
             let t = k as f32 / 6.;
             let rough = 0.049 * (v.x * 43. + t * 9.).sin() * (v.y * 42. - t * 4.).cos();
             lift(
-                v * (radius + (t + rough) * 138. + 440.*smooth((v.x-0.38)/0.42)),
+                v * (radius + (t + rough) * 138. + 1570.*smooth((v.x-0.38)/0.42)),
                 peak * (t + rough * 0.73) - 12.,
             )
         };
@@ -269,7 +279,9 @@ pub fn build(w: &mut World) -> MapMesh {
             let m = b.here(pts[0], false);
             for idx in [0, 1, 2, 0, 2, 3] {
                 let p = pts[idx];
-                let mut v = Vertex::new(p, normals[corners[idx]], GRASS | 0x90904e);
+                let paint=if p.x>1060. && crate::taiga::pit_radius(p.xz())<1.10 { (90<<24)|0xc5b49b }
+                    else if p.x>1060. && crate::taiga::radius(p.xz())<1.05 { (91<<24)|0x6d7950 } else { GRASS | 0x90904e };
+                let mut v = Vertex::new(p, normals[corners[idx]], paint);
                 v.n[3] = (flora::moisture(p.xz()) * 127.) as i8;
                 m.0.push(v);
             }
@@ -298,7 +310,7 @@ pub fn build(w: &mut World) -> MapMesh {
             let q = pt[1];
             let a = side(i);
             let c = side(i + 1);
-            let road_point = |v: Vec3| lift(v.xz(), road_y(v.xz()));
+            let road_point = |v: Vec3| lift(v.xz(), if path_id>=10 {crate::taiga::profile_route(path_id,v.xz(),road_y(v.xz()))}else{road_y(v.xz())});
             let strip = |m: &mut Mesh, l: f32, r: f32, h: f32, col: u32| {
                 let pos = |point: Vec3| {
                     let ground=road_point(point);
@@ -350,7 +362,7 @@ pub fn build(w: &mut World) -> MapMesh {
                 level,
                 if dirt{(40<<24)|0xb5a17c}else{ROAD | 0x474851},
             );
-            let on_bridge=path_id==BRIDGE_ROUTE && bridge_span(p.xz());
+            let on_bridge=(path_id==BRIDGE_ROUTE && bridge_span(p.xz()))||(path_id==crate::taiga::BRIDGE_ROUTE&&crate::taiga::bridge_span(p.xz()));
             if on_bridge {
                 russian::bridge_segment(m,w,p,q,a,c,i);
                 continue;
@@ -381,7 +393,7 @@ pub fn build(w: &mut World) -> MapMesh {
                 if pad_rail && s < 0. {
                     continue;
                 }
-                if !pad_rail && path_id <= BRIDGE_ROUTE {
+                if !pad_rail && (path_id <= BRIDGE_ROUTE || path_id==crate::taiga::BRIDGE_ROUTE) {
                     strip(
                         m,
                         (WIDTH - 0.35) * s,
@@ -588,6 +600,7 @@ pub fn build(w: &mut World) -> MapMesh {
     crate::workshop::build(b.here(lift(crate::garage::CENTER,crate::garage::floor()),true),w);
     flora::populate(&mut b, w, &houses);
     russian::build(&mut b,w,&mut houses);
+    taiga_scene::build(&mut b,w);
     // A striped lighthouse on a separate rocky skerry.
     let base = vec3(307., 0., -35.);
     let m = b.here(base, false);

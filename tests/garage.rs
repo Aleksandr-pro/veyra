@@ -84,8 +84,8 @@ fn floor_and_entry_share_physical_grade(){
 fn garage_pin_spawns_outside_open_on_real_map(){
     let mut game=Game::new();
     game.key(12,true);
-    game.touch(1,190.,537.,true);game.touch(1,190.,537.,false);
+    game.touch(1,190.,423.,true);game.touch(1,190.,423.,false);
     assert!(!game.paused&&game.car.pos.distance(g::SPAWN)<0.02);
     assert!(game.world.garage_open>0.99&&!g::inside(game.car.pos));
-    assert_eq!(game.world.paths.len(),10);
+    assert_eq!(game.world.paths.len(),19);
 }

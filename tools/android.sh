@@ -59,6 +59,7 @@ cp "$root/assets/vehicles/huracan/ATTRIBUTION.md" "$tmp/credits/Huracan-ATTRIBUT
 cp "$root/assets/terrain/ATTRIBUTION.md" "$tmp/credits/Terrain-ATTRIBUTION.md"
 cp "$root/assets/rural/ATTRIBUTION.md" "$tmp/credits/Rural-ATTRIBUTION.md"
 cp "$root/assets/workshop/ATTRIBUTION.md" "$tmp/credits/Workshop-ATTRIBUTION.md"
+cp "$root/assets/taiga/ATTRIBUTION.md" "$tmp/credits/Taiga-ATTRIBUTION.md"
 cp "$root/assets/miniz-oxide-LICENSE.txt" "$tmp/credits/"
 cp "$root/assets/adler2-LICENSE.txt" "$tmp/credits/"
 manifest="$root/android/AndroidManifest.xml"

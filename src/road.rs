@@ -90,9 +90,9 @@ const NORTH_FOREST:&[(f32,f32)]=&[(577.,117.),(553.,85.),(571.,43.),(621.,25.),(
 const SOUTH_SHORE:&[(f32,f32)]=&[(564.,225.),(515.,246.),(543.,296.),(596.,325.),(665.,337.),(727.,316.),(787.,269.),(786.,225.),(748.,215.)];
 const EAST_WOODS:&[(f32,f32)]=&[(752.,122.),(794.,145.),(817.,182.),(795.,211.),(786.,225.)];
 pub const DIRT_WIDTH:f32=3.15;
-pub fn dirt_route(route:usize)->bool { route>=6 }
+pub fn dirt_route(route:usize)->bool { route>=6 && route!=crate::taiga::BRIDGE_ROUTE }
 pub fn bridge_span(p: Vec2) -> bool {
-    (BRIDGE_START..=BRIDGE_END).contains(&p.x) && (p.y-175.).abs()<28.
+    ((BRIDGE_START..=BRIDGE_END).contains(&p.x) && (p.y-175.).abs()<28.) || crate::taiga::bridge_span(p)
 }
 pub fn island_radius(p: Vec2) -> f32 {
     let q=(p-ISLAND_CENTER)/vec2(if p.x<ISLAND_CENTER.x{187.}else{215.},206.);
@@ -113,6 +113,7 @@ pub fn hills(p: Vec2) -> f32 {
         + ridge * (37. + 9. * (z * 0.013 + x * 0.009).cos() + 8. * (x * 0.016).sin())
 }
 pub fn road_y(p: Vec2) -> f32 {
+    if p.x>=855. {return crate::taiga::grade(p);}
     if p.x>250. {
         let old=hills(p);
         let bridge=9.6+1.3*smooth((p.x-310.)/70.)-1.3*smooth((p.x-440.)/75.);
@@ -122,7 +123,9 @@ pub fn road_y(p: Vec2) -> f32 {
     let a = smooth((p.distance(PLAZA) - 52.) / 55.);
     6.0 + (hills(p) - 6.) * a
 }
-fn sample(points: &[(f32, f32)], looped: bool) -> Vec<Vec3> {
+fn sample(points: &[(f32, f32)], looped: bool) -> Vec<Vec3> { sample_route(points,looped,0) }
+fn sample_route(points: &[(f32, f32)], looped: bool, route:usize) -> Vec<Vec3> {
+    let height=|p|if route>=crate::taiga::BRIDGE_ROUTE{crate::taiga::profile_route(route,p,road_y(p))}else{road_y(p)};
     let n = points.len() as i32;
     let at = |i: i32| {
         let (x, z) = points[if looped {
@@ -142,11 +145,11 @@ fn sample(points: &[(f32, f32)], looped: bool) -> Vec<Vec3> {
             let p = b + 0.5
                 * t
                 * ((c - a) + t * ((2. * a - 5. * b + 4. * c - d) + t * (3. * (b - c) - a + d)));
-            v.push(lift(p, road_y(p)));
+            v.push(lift(p, height(p)));
         }
     }
     let p = at(end);
-    v.push(lift(p, road_y(p)));
+    v.push(lift(p, height(p)));
     v
 }
 #[derive(Clone, Copy)]
@@ -187,17 +190,17 @@ pub(crate) struct Barrier {
     pub radius: f32,
     pub kind: Material,
 }
-const SIZE_X: usize = 64;
-const SIZE_Z: usize = 40;
+const SIZE_X: usize = 108;
+const SIZE_Z: usize = 52;
 fn cell(x:f32, size:usize)->usize { ((x/24.).floor() as i32+20).clamp(0,size as i32-1) as usize }
 fn idx(p: Vec2) -> usize {
     cell(p.x,SIZE_X) + cell(p.y,SIZE_Z) * SIZE_X
 }
 // Ground vertices, off-road suspension and prop footings share the same triangles.
-pub(crate) const GRID_Z: usize = 288;
-pub(crate) const GRID_X: usize = 448;
+pub(crate) const GRID_Z: usize = 384;
+pub(crate) const GRID_X: usize = 808;
 pub(crate) const STEP: f32 = 3.;
-pub(crate) const HALF: f32 = GRID_Z as f32 * STEP * 0.5;
+pub(crate) const HALF: f32 = 432.;
 pub(crate) fn grid_point(i: usize) -> Vec2 {
     vec2((i % GRID_X) as f32, (i / GRID_X) as f32) * STEP - Vec2::splat(HALF)
 }
@@ -206,6 +209,7 @@ pub struct World {
     clearings: Vec<Vec<Obstacle>>,
     pub wet: bool,
     pub garage_open:f32,
+    pub taiga_tree_count:usize,
     flat_test: bool,
     pub lamps: Vec<Vec3>,
     pub paths: Vec<Vec<Vec3>>,
@@ -232,6 +236,15 @@ impl World {
             sample(NORTH_FOREST,false),
             sample(SOUTH_SHORE,false),
             sample(EAST_WOODS,false),
+            sample_route(crate::taiga::BRIDGE,false,10),
+            sample_route(crate::taiga::OUTER,true,11),
+            sample_route(crate::taiga::WEST,false,12),
+            sample_route(crate::taiga::RAMP,false,13),
+            sample_route(crate::taiga::FLOOR,true,14),
+            sample_route(crate::taiga::EAST,false,15),
+            sample_route(crate::taiga::COAST,false,16),
+            sample_route(crate::taiga::NORTH,false,17),
+            sample_route(crate::taiga::SOUTH,false,18),
         ];
         let mut segments = vec![];
         let mut buckets = vec![vec![]; SIZE_X * SIZE_Z];
@@ -260,6 +273,7 @@ impl World {
             clearings:vec![vec![];SIZE_X*SIZE_Z],
             wet: false,
             garage_open:0.,
+            taiga_tree_count:0,
             flat_test: false,
             lamps: Vec::new(),
             paths,
@@ -394,6 +408,14 @@ impl World {
         let dirt_blend=junction*(1.-smooth((dirt-DIRT_WIDTH)/1.8));
         let grass=offroad.max(junction*smooth((dirt-DIRT_WIDTH)/1.7));
         let relief=terrain::relief(p,lateral,along,route,dirt_blend);
+        if p.x>1080. {
+            let exposed=crate::taiga::lower_surface(p)*(1.-dirt_blend)*smooth((road-WIDTH)/2.);
+            let soil=(dirt_blend+exposed).clamp(0.,1.);
+            let blend=Relief{loose:(relief.loose*dirt_blend+exposed*0.75)/soil.max(0.001),
+                moisture:(relief.moisture*dirt_blend+exposed*0.62)/soil.max(0.001),
+                pool:relief.pool.max(exposed*0.18),..relief};
+            return Surface::soil(soil,grass,blend,self.wet);
+        }
         Surface::soil(dirt_blend,grass,relief,self.wet)
     }
     pub fn roughness_at(&self,p:Vec2,d:f32)->f32 {
@@ -431,14 +453,16 @@ impl World {
                 let verge=dominant*smooth((dirt-DIRT_WIDTH-0.25)/1.42);
                 let normal=smooth((d-6.8)/1.3);
                 let edge=normal.max(verge);
-                let h=road_y(p)+relief.height;
+                let h=if p.x>817.&&self.nearest(p).route>=10{self.nearest(p).height}else{road_y(p)};
+                let h=h+relief.height;
                 return h+(self.ground(p)-h)*edge;
             }
         }
-        if d<=6.8 {return road_y(p);}
+        let y=||if p.x>817.&&self.nearest(p).route>=10{self.nearest(p).height}else{road_y(p)};
+        if d<=6.8 {return y();}
         let ground=self.ground(p);
         if d>=8.1{return ground;}
-        let road=road_y(p);
+        let road=y();
         road+(ground-road)*smooth((d-6.8)/1.3)
     }
     pub fn ground(&self, p: Vec2) -> f32 {
@@ -456,6 +480,25 @@ impl World {
         a * (1. - x.max(z)) + c * x.min(z) + b * (z - x).max(0.) + d * (x - z).max(0.)
     }
     fn landform(&self, p: Vec2, d: f32) -> f32 {
+        if p.x>855. {
+            if p.distance(crate::taiga::PIN)<22. && d<11. {return 12.;}
+            if crate::taiga::bridge_span(p) {
+                let coast_landing=smooth((p.x-1030.)/25.);
+                return -6.+(crate::taiga::natural(p)+6.)*coast_landing;
+            }
+            let h=crate::taiga::natural(p);
+            if d<17. {
+                let q=self.nearest(p);
+                if q.route>=10 {
+                    let shoulder=if q.route==crate::taiga::BRIDGE_ROUTE{smooth((d-9.0)/8.0)}else{smooth((d-4.9)/12.1)};
+                    return q.height+(h-q.height)*shoulder;
+                }
+            }
+            return h;
+        }
+        if p.x>817.&&d<11.0 {
+            let q=self.nearest(p);if q.route==crate::taiga::BRIDGE_ROUTE{return q.height;}
+        }
         if bridge_span(p) && p.x < 505. {
             // The heightfield stays BELOW the water under the engineered deck.
             // Tire contact is separately supplied by terrain_at on the deck.
@@ -541,7 +584,7 @@ impl World {
         &self.solids[idx(p)]
     }
     pub fn drive_bounds(&self,p:Vec2)->bool {
-        p.x>=-381. && p.x<=897. && if p.x>500.{(-381.0..=420.0).contains(&p.y)}else{p.y.abs()<=381.}
+        p.x>=-381. && p.x<=1930. && if p.x>855.{(-350.0..=630.).contains(&p.y)}else if p.x>500.{(-381.0..=420.0).contains(&p.y)}else{p.y.abs()<=381.}
     }
     pub fn start(&self) -> (Vec2, f32) {
         let hit = self.nearest(START);

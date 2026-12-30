@@ -1,14 +1,28 @@
 # VEYRA · Costa Luce
 
-**Игровая альфа 0.5.2 · Workshop Detail** · Android ARM64, OpenGL ES 3.0
+**Игровая альфа 0.6.0 Preview · Тайга** · Android ARM64, OpenGL ES 3.0
 
-[Скачать APK 0.5.2](https://raw.githubusercontent.com/Aleksandr-pro/veyra/main/releases/0.5.2/VEYRA-0.5.2-arm64.apk) · [Отдельная Preview 0.5.2](https://raw.githubusercontent.com/Aleksandr-pro/veyra/main/releases/0.5.2/VEYRA-0.5.2-preview-arm64.apk) · [Архив 0.5.1](releases/0.5.1/) · [Изменения и план](ROADMAP.md) · [Результаты тестов](docs/VALIDATION.md)
+[Скачать 0.6.0 Preview](https://raw.githubusercontent.com/Aleksandr-pro/veyra/world/taiga-island/releases/0.6.0/VEYRA-0.6.0-preview-arm64.apk) · [Стабильная 0.5.2](https://raw.githubusercontent.com/Aleksandr-pro/veyra/main/releases/0.5.2/VEYRA-0.5.2-preview-arm64.apk) · [Контрольные суммы](releases/0.6.0/SHA256SUMS) · [Методика проверки](docs/TAIGA-ISLAND.md)
+
+**Отдельная версия для тестирования:** этот выпуск только в ветке `world/taiga-island`; стабильная 0.5.2, её APK и ветка экспериментального автопарка не изменены.
+
+### 0.6.0 Preview · Тайга
+
+- Третий остров, около 920 × 764 м по номинальной огибающей, с девятью новыми дорожными маршрутами общей длиной около 5,18 км. Карта всей игры — около 10,89 км дорог.
+- Новый 200-метровый арочный мост с двумя стальными арками, опорами, подвесками, дорожной разметкой, фонарями, физическими ограждениями и настоящей водой под настилом.
+- Плотные смешанные насаждения сосны, ели, берёзы и лиственных деревьев (более 3 000 физически учтённых стволов). Подлесок, трава, поваленные брёвна, камни и естественные поляны.
+- Открытый карьер с террасами, серпантинным спуском, кольцом на дне и затопленной выемкой. Скальный грунт, рыхлый гравий, сцепление и грязь реагируют на дождь; кромки и уклоны общие для геометрии и физики. Новые фотоматериалы CC0 [Poly Haven](assets/taiga/ATTRIBUTION.md).
+- Две новые точки быстрого переезда: «Тайга» и «Карьер». Существующие гараж, Берёзовка, Costa Luce и автомобиль Black Panther сохранены.
+
+![Карта островов](docs/taiga-map.jpg)
+
+[Мост](docs/taiga-bridge.jpg) · [Лес](docs/taiga-forest.jpg) · [Карьер](docs/taiga-quarry.jpg)
 
 ![Мастерская — детали оборудования, реальный кадр движка](docs/workshop-detail.jpg)
 
 [Стеллажи и коробки](docs/workshop-storage.jpg) · [Верстак](docs/workshop-bench.jpg) · [Четыре рабочих зоны](docs/workshop-overview.jpg) · [Прозрачное остекление](docs/garage-glass-inside.jpg) · [Карта](docs/my-garage-map.jpg)
 
-Для Android 8.0 и новее, ARM64 и OpenGL ES 3.0 скачай APK и открой его в «Загрузках». **VEYRA 0.5.2 Preview** — отдельный пакет, устанавливаемый рядом со старой версией. Обычный APK обновляется при совпадении подписи. Игра нативная, без браузера.
+Для Android 8.0 и новее, ARM64 и OpenGL ES 3.0 скачай APK и открой его в «Загрузках». **VEYRA 0.6.0 Preview** — отдельный пакет, устанавливаемый рядом со старой версией. Обычный APK обновляется при совпадении подписи. Игра нативная, без браузера.
 
 ### 0.5.2 · Workshop Detail
 

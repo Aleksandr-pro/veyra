@@ -53,7 +53,7 @@ void main(){
     if(dot(windowClip,vec4(xyz,1.))<.012) discard;
  }else if(dynamics.w>1.5){
     if(xyz.y<0.)discard;
- }else if(mirrored&&(m==1||m==13||m==2||m==40||dot(clipPlane,vec4(xyz,1.))<.003))discard;
+ }else if(mirrored&&(m==1||m==13||m==2||m==40||m==90||m==91||dot(clipPlane,vec4(xyz,1.))<.003))discard;
  bool panel=m==18||m==22||m==23||m==25||(m>=27&&m<=29);
  vec3 N=normalize(panel?vec3(n.x,0.,n.z):n),V=eye.xyz-xyz;
  float dist=length(V);V/=max(dist,.01);
@@ -118,6 +118,14 @@ void main(){
         float fertile=smoothstep(.16,.91,.6+variationField.b*.33);
         vec3 grass=mix(vec3(.544,.421,.204)*(.33+turf.g),vec3(.253,.363,.129)*(.37+turf.r),fertile);
         grass*=.55+.91*texture(ground,uv*.207).g;
+        if(uv.x>1060.){
+            float pit=1.-smoothstep(.98,1.19,length((uv-vec2(1450.,210.))/vec2(167.,135.)));
+            vec3 forestFloor=mix(texture(earthColor,vec3(uv*.5,3.)).rgb,texture(earthColor,vec3(st*.5,4.)).rgb,smoothstep(.15,.85,variationField.g))*(.78+.42*variationField.r);
+            vec3 cut=mix(grit,pack,.45)*vec3(1.05,1.02,.95)*(.70+.5*variationField.r);
+            grass=mix(forestFloor,cut,pit);
+            dirt=mix(dirt,cut*(.86+.15*wheelTrack),pit*.67);
+            centerGrowth*=1.-pit;
+        }
         dirt=mix(dirt,grass,max(edge,centerGrowth));
         albedo=dirt;
         rough=clamp(normalTex.b*.88+.10,.21,.99);
@@ -296,6 +304,32 @@ void main(){
         }else albedo=tar;
         bump=mat2(.964,-.266,.266,.964)*((micro.rg-vec2(.497))*vec2(1.,-1.));
         N=normalize(N+vec3(bump.x,0.,bump.y)*(.76-.64*film));
+    }else if(m==90||m==91){
+        vec2 tangent=normalize(vec2(-N.z,N.x)+vec2(.0001));
+        vec2 side=vec2(dot(xyz.xz,tangent),xyz.y);
+        vec3 fld=texture(variation,xyz.xz*.048).rgb;
+        vec3 pack=texture(earthColor,vec3(uv*.46,0.)).rgb;
+        vec3 grit=texture(earthColor,vec3(uv*.38,1.)).rgb;
+        vec3 norms=texture(earthNrm,vec3(uv*.46,0.)).rgb;
+        float face=1.-smoothstep(.34,.94,abs(N.y));
+        vec3 crag=texture(earthColor,vec3(side*.48,5.)).rgb;
+        vec3 rockNormal=texture(earthNrm,vec3(side*.48,5.)).rgb;
+        if(m==90){
+          float strata=.90+.10*sin(xyz.y*2.0+sin(uv.x*.061+uv.y*.025)*1.2);
+          vec3 floorCol=mix(grit,pack,.45)*vec3(1.05,1.02,.95);
+          albedo=mix(floorCol,crag*1.14,face*.93)*strata*(.73+.47*fld.r);
+          N=normalize(N+vec3(tangent.x*(rockNormal.r-.5),rockNormal.g-.5,tangent.y*(rockNormal.r-.5))*face*.50);
+          if(wet){albedo*=.70;rough=.61;}
+        }else{
+          vec2 st=mat2(.93,.368,-.368,.93)*uv;
+          float mixv=smoothstep(.15,.85,fld.g);
+          vec3 duff=mix(texture(earthColor,vec3(uv*.5,3.)).rgb,texture(earthColor,vec3(st*.5,4.)).rgb,mixv);
+          norms=mix(texture(earthNrm,vec3(uv*.5,3.)).rgb,texture(earthNrm,vec3(st*.5,4.)).rgb,mixv);
+          albedo=mix(duff,crag*.80,face)*(.78+.42*fld.r);
+          if(wet)albedo*=.78;
+        }
+        albedo*=.66+.34*smoothstep(.1,2.5,xyz.y);
+        N=normalize(N+vec3(norms.r-.5,0.,norms.g-.5)*.47);
     }else if(m==2||m==10){
         float mountain=smoothstep(520.,600.,length(xyz.xz));
         if(xyz.x>420.&&xyz.x<890.&&abs(xyz.z-175.)<200.)mountain=0.;

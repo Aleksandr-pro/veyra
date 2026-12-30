@@ -76,7 +76,7 @@ fn original_spawn_remains_and_village_fast_travel_works() {
     assert!(p.distance(START)<10.);
     game.key(12,true);
     // New map list at 1440x720: fourth row.
-    game.touch(4,190.,469.,true);game.touch(4,190.,469.,false);
+    game.touch(4,190.,366.,true);game.touch(4,190.,366.,false);
     assert!(!game.paused && game.car.pos.distance(VILLAGE_PIN)<5.);
     for _ in 0..240 {game.advance(DT);}
     assert!(game.car.pos.distance(VILLAGE_PIN)<6.);
@@ -85,7 +85,7 @@ fn original_spawn_remains_and_village_fast_travel_works() {
 fn dirt_network_is_continuous_and_changes_contact() {
     let w=World::new();
     let mut dirt_len=0.;
-    for route in &w.paths[6..] {
+    for route in &w.paths[6..10] {
         for p in route {
             assert!(w.terrain(p.xz())>3.);
             assert!(w.road_distance(p.xz())<0.01);

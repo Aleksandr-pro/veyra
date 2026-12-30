@@ -24,7 +24,7 @@ fn road_clearance_and_grass_roots() {
     let mut world = World::new();
     let map = scenery::build(&mut world);
     let (mut roots, mut samples) = (0, 0);
-    let mut min_clearance = f32::MAX;
+    let mut min_clearance = f32::MAX;let mut low=Vec3::ZERO;
     for t in map.blocks.iter().flat_map(|m| m.0.chunks_exact(3)) {
         let a = Vec3::from(t[0].p);
         let b = Vec3::from(t[1].p);
@@ -39,7 +39,7 @@ fn road_clearance_and_grass_roots() {
                 (b + c) / 2.,
                 (c + a) / 2.,
             ] {
-                min_clearance = min_clearance.min(p.y - world.ground(p.xz()));
+                let diff=p.y-world.ground(p.xz());if diff<min_clearance{min_clearance=diff;low=p;}
                 samples += 1;
             }
         }
@@ -48,7 +48,7 @@ fn road_clearance_and_grass_roots() {
             roots += 2;
         }
     }
-    eprintln!("roots: {roots}, pavement samples: {samples}, min separation: {min_clearance} m");
+    eprintln!("roots: {roots}, pavement samples: {samples}, min separation: {min_clearance} m at {low}");
     assert!(roots > 1000 && samples > 50000 && min_clearance > 0.);
 }
 #[test]

@@ -152,7 +152,7 @@ fn touch_map_travel_and_return() {
         g.touch(99, x, y, true);
         g.touch(99, x, y, false);
     };
-    for (y, p) in [(235., START), (313., PLAZA), (391., vec2(-249., -154.)), (469., VILLAGE_PIN)] {
+    for (y, p) in [(195., START), (252., PLAZA), (309., vec2(-249., -154.)), (366., VILLAGE_PIN)] {
         tap(&mut g, 117., 114.);
         assert!(g.paused);
         tap(&mut g, 190., y);

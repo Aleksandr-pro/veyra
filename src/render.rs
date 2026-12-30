@@ -535,7 +535,8 @@ impl Renderer {
                 // Deep inside the new island, the distant bay uses the existing
                 // panorama fallback; the full reflected scene is reserved for
                 // the coast, bridge and elevated views where water is visible.
-                && !(cam.pos.x>470. && crate::road::island_radius(glam::vec2(cam.pos.x,cam.pos.z))<0.64 && cam.pos.y<22.);
+                && !(cam.pos.x>470. && crate::road::island_radius(glam::vec2(cam.pos.x,cam.pos.z))<0.64 && cam.pos.y<22.)
+                && !(cam.pos.x>1080. && crate::taiga::radius(cam.pos.xz())<0.68 && cam.pos.xz().distance(crate::taiga::LAKE)>110.);
             if coast_view {
                 let div = if quality == 1 { 4 } else { 3 };
                 self.bay.resize((w / div).max(1), (h / div).max(1));

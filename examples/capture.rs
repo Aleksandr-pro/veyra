@@ -472,6 +472,32 @@ fn main() {
             for _ in 0..180 {game.advance(physics::DT);}
             if hood{for _ in 0..3{game.key(6,true);game.key(6,false);}}
         }
+        if mode.starts_with("taiga-") {
+            let (x,z,orbit,wet)=match mode {
+                "taiga-bridge"=>(902.,175.,0.18,false),
+                "taiga-bridge-shore"=>(848.,174.,-0.25,false),
+                "taiga-forest"=>(1230.,15.,0.,false),
+                "taiga-pines"=>(1260.,82.,0.0,false),
+                "taiga-wet"=>(1660.,0.,0.0,true),
+                "taiga-quarry-rim"=>(1320.,187.,0.34,false),
+                "taiga-quarry-haul"=>(1570.,183.,0.32,false),
+                "taiga-quarry-floor"=>(1479.,201.,0.30,false),
+                "taiga-quarry-lake"=>(1507.,267.,-0.40,false),
+                _=>(1140.,90.,0.,false),
+            };
+            let pos=glam::vec2(x,z);
+            let nearest=game.world.nearest(pos);
+            game.world.wet=wet;
+            game.car=physics::Car::on_surface(&game.world,nearest.pos+road::right(nearest.dir)*1.3,road::heading(nearest.dir));
+            for _ in 0..180 {game.advance(physics::DT);}
+            if orbit!=0. {
+                game.frame(&mut renderer,w as u32,h as u32,0.);
+                let unit=h as f32/720.;
+                game.touch(91,720.*unit,280.*unit,true);
+                game.touch_move(91,(720.+orbit/0.007)*unit,280.*unit);
+                game.touch(91,(720.+orbit/0.007)*unit,280.*unit,false);
+            }
+        }
         if mode == "map" {
             game.key(12, true);
         }

@@ -27,7 +27,7 @@ fn limb(m: &mut Mesh, a: Vec3, b: Vec3, lower: f32, upper: f32, sides: usize) {
         );
     }
 }
-fn spray(m: &mut Mesh, center: Vec3, r: f32, h: f32, theta: f32, color: u32) {
+pub(super) fn spray(m: &mut Mesh, center: Vec3, r: f32, h: f32, theta: f32, color: u32) {
     for angle in [theta, theta + TAU * 0.25] {
         let x = lift(forward(angle) * r, 0.);
         let up = Y * h + lift(right(forward(angle)) * r * 0.28, 0.);
@@ -44,9 +44,10 @@ fn spray(m: &mut Mesh, center: Vec3, r: f32, h: f32, theta: f32, color: u32) {
         );
     }
 }
-pub(super) fn tree(b: &mut Builder, w: &mut World, p: Vec2, kind: usize, rng: &mut Rng) {
-    let h = [9.2, 12.4, 11., 5.8, 14.][kind] * rng.range(0.75, 1.23);
-    let radius = [0.32, 0.29, 0.16, 0.25, 0.24][kind] * rng.range(0.86, 1.18);
+pub(super) fn tree(b: &mut Builder, w: &mut World, p: Vec2, kind: usize, rng: &mut Rng) { tree_scaled(b,w,p,kind,1.,rng); }
+pub(super) fn tree_scaled(b:&mut Builder,w:&mut World,p:Vec2,kind:usize,scale:f32,rng:&mut Rng) {
+    let h = [9.2, 12.4, 11., 5.8, 14.][kind] * rng.range(0.75, 1.23)*scale;
+    let radius = [0.32, 0.29, 0.16, 0.25, 0.24][kind] * rng.range(0.86, 1.18)*scale.sqrt();
     let angle = rng.range(0., TAU);
     let base = lift(p, w.ground(p) - 0.42);
     let m = b.here(base, false);
@@ -348,6 +349,29 @@ pub(super) fn meadow(w: &World, houses: &[Vec2]) -> Vec<Patch> {
             }
         }
     }
+    // Sparse lower undergrowth through the taiga near the drivable trails.
+    // Fixed 16m patch culling; no grass on cliff faces or in the pit.
+    let mut forest=Rng(0x723b17);
+    for z in -12..36 { for x in 67..118 {
+        let origin=vec2(x as f32,z as f32)*16.;
+        let center=origin+8.;
+        if !crate::taiga::forest_allowed(center)||w.road_distance(center)>44.||w.ground(center)<2. {continue;}
+        let mut seeds=Vec::new();let mut lo=f32::MAX;let mut hi=f32::MIN;
+        for k in 0..144{
+            let p=origin+(vec2((k%12) as f32,(k/12) as f32)+vec2(forest.next_f(),forest.next_f()))*(16./12.);
+            let d=w.plant_clearance(p,w.road_distance(p));let y=w.ground(p);
+            if d<8.69||y<2.||!crate::taiga::forest_allowed(p)||w.is_cleared(p){continue;}
+            let g=gradient(w,p);if g.length()>0.95||w.nearby(p).iter().any(|o|p.distance(o.center)<o.radius+0.38){continue;}
+            let moisture=moisture(p);
+            if forest.next_f()>0.45+0.30*moisture{continue;}
+            let pigment=vec3(151.,133.,74.).lerp(vec3(97.,133.,58.),moisture)*forest.range(0.78,1.08);
+            let mut v=Vertex::new(lift(p,y-0.048),g.extend(forest.range(-1.,1.)),0);
+            v.n[3]=(if moisture>0.65{0}else if moisture>0.4{1}else{2})*42;
+            v.c=[pigment.x as u8,pigment.y as u8,pigment.z as u8,(forest.range(0.40,0.74)*190.)as u8];
+            seeds.push(v);lo=lo.min(y);hi=hi.max(y);
+        }
+        if !seeds.is_empty(){patches.push(Patch{center:lift(center,(lo+hi)*0.5),radius:vec2(11.32,(hi-lo)*0.5).length()+2.,seeds});}
+    }}
     patches
 }
 
