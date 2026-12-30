@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 static RPM: AtomicU32 = AtomicU32::new(930);
 static LOAD: AtomicU32 = AtomicU32::new(0);
 static SKID: AtomicU32 = AtomicU32::new(0);
+static SURFACE: AtomicU32 = AtomicU32::new(0);
+static DRIVE: AtomicU32 = AtomicU32::new(0);
 static SPEED: AtomicU32 = AtomicU32::new(0);
 static HIT: AtomicU32 = AtomicU32::new(0);
 static VOLUME: AtomicU32 = AtomicU32::new(0);
@@ -38,7 +40,7 @@ impl Audio {
             self.retry = 0;
         }
     }
-    pub fn update(&mut self, car: &Car, silent: bool) {
+    pub fn update(&mut self, car: &Car, silent: bool, cabin: bool, wet: bool) {
         if silent {
             self.quiet();
             return;
@@ -62,7 +64,18 @@ impl Audio {
             }
         }
         RPM.store(car.rpm as u32, Ordering::Relaxed);
-        LOAD.store((car.throttle * 100.) as u32, Ordering::Relaxed);
+        LOAD.store((car.engine_load * 1000.) as u32, Ordering::Relaxed);
+        SURFACE.store(
+            (car.road_noise * 255.) as u32
+                | (((car.roughness * 255.) as u32) << 8)
+                | ((wet as u32) << 16)
+                | ((cabin as u32) << 17),
+            Ordering::Relaxed,
+        );
+        DRIVE.store(
+            (car.throttle * 255.) as u32 | (((car.shift_pulse * 255.) as u32) << 8),
+            Ordering::Relaxed,
+        );
         SKID.store((car.skid * 100.) as u32, Ordering::Relaxed);
         SPEED.store((car.speed() * 10.) as u32, Ordering::Relaxed);
         let timbre = match car.hit_kind {
@@ -84,6 +97,13 @@ pub struct Synth {
     whine: f32,
     rpm: f32,
     gas: f32,
+    lift: f32,
+    cut: f32,
+    rumble: f32,
+    cabin: f32,
+    cabin_filter: f32,
+    air: f32,
+    road: f32,
     skid: f32,
     gain: f32,
     low: f32,
@@ -95,7 +115,20 @@ pub struct Synth {
 impl Synth {
     pub fn fill(&mut self, out: &mut [f32], rate: f32) {
         let rpm = RPM.load(Ordering::Relaxed) as f32;
-        let gas = LOAD.load(Ordering::Relaxed) as f32 * 0.01;
+        let gas = LOAD.load(Ordering::Relaxed) as f32 * 0.001;
+        let surface = SURFACE.load(Ordering::Relaxed);
+        let ground = (surface & 255) as f32 / 255.;
+        let gravel = ((surface >> 8) & 255) as f32 / 255.;
+        let wet = ((surface >> 16) & 1) as f32;
+        let cabin = ((surface >> 17) & 1) as f32;
+        let drive = DRIVE.load(Ordering::Relaxed);
+        let throttle = (drive & 255) as f32 / 255.;
+        let cut = ((drive >> 8) & 255) as f32 / 255.;
+        let lift = (1. - throttle) * (1. - cut) * ((rpm - 1400.) / 3200.).clamp(0., 1.);
+        let flow = (48000. / rate).clamp(0.45, 3.);
+        let road_alpha = 1. - (-4300. / rate).exp();
+        let air_alpha = 1. - (-1390. / rate).exp();
+        let cabin_alpha = 1. - (-7900. / rate).exp();
         let skid = SKID.load(Ordering::Relaxed) as f32 * 0.01;
         let speed = SPEED.load(Ordering::Relaxed) as f32 * 0.1;
         let gain = VOLUME.load(Ordering::Relaxed) as f32;
@@ -120,7 +153,11 @@ impl Synth {
         let fade = (-decay / rate).exp();
         for v in out {
             self.rpm += (rpm - self.rpm) * 0.003;
-            self.gas += (gas - self.gas) * 0.001;
+            self.gas += (gas - self.gas) * (0.0018 * flow);
+            self.lift += (lift - self.lift) * (0.00078 * flow);
+            self.cut += (cut - self.cut) * (0.004 * flow);
+            self.cabin += (cabin - self.cabin) * (0.00094 * flow);
+            self.rumble += (ground - self.rumble) * (0.0013 * flow);
             self.skid += (skid - self.skid) * 0.001;
             self.gain += (gain - self.gain) * 0.002;
             self.random = self.random.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -135,13 +172,26 @@ impl Synth {
                 self.whine -= tau
             }
             let p = self.phase;
-            let firing = (8. * p + 0.23 * (p * 3.).sin()).sin();
-            let motor = firing * 0.54
-                + (p * 4.).sin() * 0.30
-                + (p * 2.).sin() * 0.34
-                + (p * 16. + 0.7).sin() * 0.17
-                + (p * 12.).sin() * 0.097
-                + self.low * 0.41;
+            // Four firing events per crank revolution. Under load the intake
+            // and upper exhaust harmonics open up, on lift the low orders remain.
+            let load = self.gas;
+            let rev = self.rpm / 8400.;
+            let intake = (6. * p + 0.15 * self.low).sin();
+            let firing = (8. * p + (0.12 + 0.22 * load) * (3. * p).sin()).sin();
+            let motor = firing * (0.055 + 0.088 * load + 0.026 * rev)
+                + (4. * p).sin() * (0.036 + 0.054 * load + 0.046 * self.lift)
+                + (2. * p).sin() * (0.027 + 0.039 * load + 0.033 * self.cut)
+                + intake * (0.014 + 0.062 * load * load)
+                + (16. * p + 0.72).sin() * (0.006 + 0.058 * rev * load)
+                + (12. * p).sin() * (0.013 + 0.032 * load)
+                + self.low * (0.036 + 0.083 * load + 0.22 * self.cut + 0.13 * self.lift);
+            self.road += road_alpha * (noise - self.road);
+            self.air += air_alpha * (self.road - self.air);
+            let wind = (speed / 60.).min(1.35);
+            let rolling = (speed / 23.).min(1.);
+            let rush = self.air * wind * wind * 0.48
+                + (self.road - self.air) * (self.rumble * (0.15 + gravel * 0.16) + rolling * 0.049)
+                + (noise - self.road) * rolling * (wet * 0.025 + gravel * 0.017);
             let tire = (self.whine.sin() * 0.4 + self.low * 1.1 + noise * 0.17) * self.skid;
             let mut thud = 0.;
             if self.strike > 0.0005 {
@@ -154,12 +204,10 @@ impl Synth {
                         + noise * 0.31 * self.strike);
                 self.strike *= fade;
             }
-            *v = self.gain
-                * (motor * (0.062 + 0.15 * self.gas + self.rpm * 0.000008)
-                    + tire * 0.153
-                    + self.low * speed.min(70.) * 0.0023
-                    + thud)
-                    .clamp(-1., 1.);
+            let outer = motor + tire * 0.153 + rush + thud;
+            self.cabin_filter += cabin_alpha * (outer - self.cabin_filter);
+            let inside = self.cabin_filter * 0.78 + 0.028 * load * (4. * p).sin() + thud * 0.12;
+            *v = self.gain * (outer + (inside - outer) * self.cabin).clamp(-1., 1.);
         }
     }
 }
@@ -239,4 +287,26 @@ mod native {
             }
         }
     }
+}
+
+#[test]
+fn same_rpm_load_and_cabin_change_the_mix() {
+    let mut audio = Audio::new();
+    let mut car = Car::new(glam::Vec2::ZERO, 0.);
+    car.rpm = 4200.;
+    car.throttle = 0.86;
+    let mut measure = |load, cabin| {
+        car.engine_load = load;
+        audio.update(&car, false, cabin, false);
+        let mut mix = Synth::default();
+        let mut buf = [0.; 8192];
+        mix.fill(&mut buf, 48000.);
+        assert!(buf.iter().all(|v| v.is_finite() && v.abs() <= 1.));
+        buf[4096..].iter().map(|v| v * v).sum::<f32>()
+    };
+    let unloaded = measure(0.05, false);
+    let loaded = measure(0.9, false);
+    let cabin = measure(0.9, true);
+    assert!(loaded > unloaded * 2. && cabin < loaded * 0.85);
+    audio.quiet();
 }

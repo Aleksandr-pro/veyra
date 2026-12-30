@@ -47,8 +47,8 @@ fn main() {
         if mode == "wetmenu" {
             game.pause();
         }
-        if mode == "wethood" {
-            for _ in 0..2 {
+        if mode.ends_with("hood") || mode.ends_with("cabin") {
+            for _ in 0..if mode.ends_with("hood") { 3 } else { 2 } {
                 game.key(6, true);
                 game.key(6, false);
             }
@@ -80,42 +80,76 @@ fn main() {
             }
             return;
         }
-        if mode == "film" {
+        if mode == "film" || mode == "pulse" {
             let mut mix = sound::Synth::default();
             let mut audio = std::io::BufWriter::new(std::fs::File::create("synth.f32").unwrap());
             let mut video = std::io::BufWriter::new(std::io::stdout().lock());
             let mut pixels = vec![0u8; (w * h * 4) as usize];
             let mut chunk = [0f32; 2000];
-            for i in 0..264 {
-                if i < 32 {
-                    let x = (1.0 - i as f32 / 32.).powi(2) * 0.98;
-                    if i == 0 {
-                        game.touch(99, 520., 214., true);
+            let demo = mode == "pulse";
+            if demo {
+                game.frame(&mut renderer, w as u32, h as u32, 0.);
+            }
+            for i in 0..if demo { 192 } else { 264 } {
+                if demo {
+                    // A preview driver follows the coastal centre line with the
+                    // same touch/keyboard events as a human player.
+                    let f = road::forward(game.car.yaw);
+                    let ahead = 7. + game.car.speed() * 0.44;
+                    let aim = game.world.nearest(game.car.pos + f * ahead);
+                    let d = (aim.pos + road::right(aim.dir) * 2.36 - game.car.pos).normalize();
+                    let steer = (f.perp_dot(d) * 1.75 - game.car.spin * 0.085).clamp(-1., 1.);
+                    let unit = h as f32 / 720.;
+                    game.touch(
+                        42,
+                        (178. + steer.signum() * 4. + steer * 54.) * unit,
+                        604. * unit,
+                        true,
+                    );
+                    if i == 62 || i == 156 {
+                        for _ in 0..2 {
+                            game.key(6, true);
+                            game.key(6, false);
+                        }
                     }
-                    game.touch(99, 520. + x / 0.007 * h as f32 / 720., 214., true);
-                    if i == 31 {
-                        game.touch(99, 520., 214., false);
+                    match i {
+                        8 | 157 => game.key(0, true),
+                        128 => game.key(0, false),
+                        136 => game.key(1, true),
+                        154 => game.key(1, false),
+                        _ => (),
                     }
-                }
-                match i {
-                    22 => game.key(0, true),
-                    102 => game.key(2, true),
-                    110 => game.key(4, true),
-                    117 => game.key(4, false),
-                    119 => game.key(0, false),
-                    124 => game.key(2, false),
-                    158 => {
-                        game.key(11, true);
-                        game.key(8, true);
-                        game.key(0, true);
-                        game.key(6, true);
+                } else {
+                    if i < 32 {
+                        let x = (1.0 - i as f32 / 32.).powi(2) * 0.98;
+                        if i == 0 {
+                            game.touch(99, 520., 214., true);
+                        }
+                        game.touch(99, 520. + x / 0.007 * h as f32 / 720., 214., true);
+                        if i == 31 {
+                            game.touch(99, 520., 214., false);
+                        }
                     }
-                    193 => game.key(3, true),
-                    201 => game.key(4, true),
-                    208 => game.key(4, false),
-                    227 => game.key(3, false),
-                    243 => game.key(0, false),
-                    _ => (),
+                    match i {
+                        22 => game.key(0, true),
+                        102 => game.key(2, true),
+                        110 => game.key(4, true),
+                        117 => game.key(4, false),
+                        119 => game.key(0, false),
+                        124 => game.key(2, false),
+                        158 => {
+                            game.key(11, true);
+                            game.key(8, true);
+                            game.key(0, true);
+                            game.key(6, true);
+                        }
+                        193 => game.key(3, true),
+                        201 => game.key(4, true),
+                        208 => game.key(4, false),
+                        227 => game.key(3, false),
+                        243 => game.key(0, false),
+                        _ => (),
+                    }
                 }
                 game.frame(&mut renderer, w as u32, h as u32, 1. / 24.);
                 glReadPixels(0, 0, w, h, 0x1908, 0x1401, pixels.as_mut_ptr());
@@ -165,11 +199,6 @@ fn main() {
         }
         if mode == "pad" {
             game.key(11, true);
-        }
-        if mode == "hood" {
-            game.key(6, true);
-            game.key(6, false);
-            game.key(6, true);
         }
         if mode == "side" {
             game.touch(0, 600., 300., true);

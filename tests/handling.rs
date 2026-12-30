@@ -98,7 +98,7 @@ fn parking_lock_and_reverse_follow_the_same_arc() {
             assert!(c.wheel_steer(inner).abs() > c.wheel_steer(1 - inner).abs());
             assert!(c.spin * speed * sign > 0.);
             let radius = c.speed() / c.spin.abs();
-            assert!((3.6..4.6).contains(&radius));
+            assert!((3.0..3.38).contains(&radius));
             radii.push(radius);
             for _ in 0..60 {
                 c.step(&w, Input::default());
@@ -153,4 +153,56 @@ fn reversing_steering_at_walking_speed_is_progressive() {
     }
     assert!(car.spin > 0.35);
     assert!(car.speed() < 2.5);
+}
+
+#[test]
+fn full_lock_is_available_inside_touch_button() {
+    let mut g = veyra::Game::new();
+    for (x, expected) in [(120., -1.), (178., 0.), (236., 1.)] {
+        g.touch(8, x, 604., true);
+        for _ in 0..90 {
+            g.advance(DT);
+        }
+        assert_eq!(g.input.steer, expected);
+        assert!((g.car.steer - expected * 0.78).abs() < 0.002);
+        g.touch(8, x, 604., false);
+    }
+}
+
+#[test]
+fn surface_is_spatial_and_rougher_off_road() {
+    let w = World::new();
+    let mut sums = [0.; 2];
+    for i in 0..900 {
+        let p = vec2(i as f32 * 0.13, 23.);
+        for (j, dist) in [0., 9.5].into_iter().enumerate() {
+            let y = w.micro_surface(p, dist);
+            assert_eq!(y, w.micro_surface(p, dist));
+            assert!(y.abs() < [0.006, 0.045][j]);
+            sums[j] += y * y;
+        }
+    }
+    assert!(sums[0] > 0. && sums[1] > sums[0] * 16.);
+}
+
+#[test]
+fn loaded_shift_interrupts_engine_torque() {
+    let w = World::new();
+    let mut c = rolling(&w, PLAZA + vec2(0., 38.), Vec2::NEG_Y, 7.);
+    let mut peak = 0f32;
+    let mut trough = 1f32;
+    for _ in 0..300 {
+        c.step(
+            &w,
+            Input {
+                gas: 1.,
+                ..Default::default()
+            },
+        );
+        peak = peak.max(c.engine_load);
+        if c.shift_pulse > 0.3 {
+            trough = trough.min(c.engine_load);
+        }
+    }
+    assert!(peak > 0.55 && trough < peak * 0.35, "{peak}, {trough}");
 }

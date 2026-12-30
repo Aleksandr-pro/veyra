@@ -48,6 +48,8 @@ pub struct Renderer {
     depth: Program,
     map: Buffer,
     body: Buffer,
+    bonnet: Buffer,
+    cabin: Program,
     tire: Buffer,
     hud: Buffer,
     fx: Buffer,
@@ -91,33 +93,64 @@ impl Camera {
             * Mat4::from_rotation_y(-car.yaw)
             * Mat4::from_rotation_x(pitch)
             * Mat4::from_rotation_z(roll);
-        let track = lift(forward(g.view_yaw + g.orbit), 0.);
-        let fast = smooth(car.speed() / 61.);
+        let m = &g.motion;
+        let seated = g.camera == 2;
+        let first = seated || g.camera == 3;
+        let fast = m.speed;
         let (back, h, aim, fov) = match g.camera {
-            1 => (8.45, 3.82, 0.01, 54.),
-            2 => (-0.38, 1.158, 1.052, 60.),
+            1 => (
+                8.45 + fast * 0.66,
+                3.82 + fast * 0.21,
+                0.01,
+                54. + fast * 6.,
+            ),
+            2 => (0., 1.128, 0., 66. + fast * 6.5),
+            3 => (0., 1.175, 0., 60. + fast * 7.),
             _ => (
-                6.22 + fast * 0.52,
-                2.08 + fast * 0.26,
+                6.22 + fast * 0.84,
+                2.08 + fast * 0.17,
                 0.005,
-                51. + fast * 5.,
+                51. + fast * 8.5,
             ),
         };
-        let mut pos = base - track * back + up * (h - back * g.view_pitch * 0.68);
-        if g.camera == 2 {
-            pos = body.transform_point3(vec3(0., 1.175, -0.672));
+        let side = lift(right(forward(car.yaw)), 0.);
+        let a = m.accel;
+        let (pos, target, bank) = if first {
+            let orbit = g.orbit.clamp(-1.12, 1.12);
+            let local = if seated {
+                vec3(-0.285 - a.x * 0.036, h - 0.018 * a.y, -0.17 + a.y * 0.052)
+            } else {
+                vec3(0., h, -0.672)
+            };
+            let pos = body.transform_point3(local) + side * m.shake.x + up * m.shake.y;
+            let yaw = car.yaw + orbit + m.lean * 0.105 + car.slide.clamp(-0.75, 0.75) * 0.23;
+            let look = g.view_pitch + g.look_up - 0.052 + a.y * 0.012 - m.shift * 0.012;
+            (
+                pos,
+                pos + lift(forward(yaw), look),
+                roll * 0.36 - a.x * 0.025,
+            )
         } else {
+            let track = lift(forward(g.view_yaw + g.orbit), 0.);
+            let mut pos = base - track * (back + 0.37 * a.y - 0.075 * m.shift)
+                + up * (h - back * g.view_pitch * 0.68 - a.y * 0.075 + m.shake.y * 1.4)
+                + side * (m.shake.x - a.x * 0.17);
             let pos2 = vec2(pos.x, pos.z);
             pos.y = pos.y.max(g.world.terrain(pos2) + 0.78);
-            // Raise the chase camera slightly when a prop touches the lens.
             for o in g.world.nearby(pos2) {
-                if pos2.distance_squared(o.center) < (o.radius + 0.29).powi(2) {
-                    pos.y += 0.72;
+                let d = pos2.distance(o.center) - o.radius;
+                if d < 0.68 {
+                    pos.y += 0.72 * smooth((0.68 - d) / 0.65);
                     break;
                 }
             }
-        }
-        let target = base + track * 3.0 + up * (aim + g.view_pitch * 2.8 + (back + 3.) * g.look_up);
+            let target = base
+                + track * 3.
+                + side * m.lean * 0.58
+                + up * (aim + g.view_pitch * 2.8 + (back + 3.) * g.look_up);
+            (pos, target, -a.x * 0.019)
+        };
+        let up = (up + side * bank.clamp(-0.085, 0.085)).normalize();
         let dir = (target - pos).normalize();
         let horizon = fov.to_radians().max(2. * (0.684 / aspect).atan());
         let vp = Mat4::perspective_rh_gl(horizon, aspect, 0.102, 2400.)
@@ -179,7 +212,20 @@ impl Renderer {
             let mut empty = 0;
             glGenVertexArrays(1, &mut empty);
             let mut body = Buffer::new(false);
-            body.set(&coupe::body().0, false);
+            let exterior = coupe::body();
+            body.set(&exterior.0, false);
+            // Only the nose is visible through the windscreen. The exterior
+            // glass is opaque from inside, so keep it out of the driver's pass.
+            let nose: Vec<Vertex> = exterior
+                .0
+                .chunks_exact(3)
+                .filter(|t| t.iter().all(|v| v.p[2] < -0.84 && v.p[1] < 0.85))
+                .flatten()
+                .copied()
+                .collect();
+            let mut bonnet = Buffer::new(false);
+            bonnet.set(&nose, false);
+            let cabin = Program::new(TRI, include_str!("../shaders/cabin.frag"));
             let mut tire = Buffer::new(false);
             tire.set(&coupe::wheel().0, false);
             Self {
@@ -190,6 +236,8 @@ impl Renderer {
                 depth,
                 map: Buffer::new(false),
                 body,
+                bonnet,
+                cabin,
                 tire,
                 hud: Buffer::new(true),
                 fx: Buffer::new(false),
@@ -468,7 +516,11 @@ impl Renderer {
                 vec(self.scene.dyns, dyns);
                 if pass != 2 {
                     mat(self.scene.model, cam.body);
-                    self.body.all();
+                    if pass == 0 && g.camera == 2 {
+                        self.bonnet.all()
+                    } else {
+                        self.body.all()
+                    }
                     for (i, (x, y)) in AXLES.iter().copied().enumerate() {
                         let steer = -g.car.wheel_steer(i);
                         let height = g.car.ride.wheel_bottom(i) + 0.028 + RADIUS;
@@ -525,6 +577,10 @@ impl Renderer {
             self.post.bind();
             bind(0, self.view.color);
             glBindVertexArray(self.empty);
+            vec(
+                self.post.loc(c"speedFX"),
+                vec4(g.motion.speed, g.motion.lean, g.view_pitch, 0.),
+            );
             let spot = cam.vp * sun.extend(0.);
             let sun_uv = vec2(spot.x, spot.y) / spot.w.max(0.001) * 0.5 + 0.5;
             let visible = smooth((spot.w - 0.42) * 4.)
@@ -540,6 +596,28 @@ impl Renderer {
                 vec4(1. / w as f32, 1. / h as f32, aspect, quality as f32),
             );
             glDrawArrays(4, 0, 3);
+            if g.camera == 2 {
+                self.cabin.bind();
+                vec(
+                    self.cabin.loc(c"dash"),
+                    vec4(
+                        aspect,
+                        g.car.steer * 4.45,
+                        g.car.rpm / 8400.,
+                        wet as i32 as f32,
+                    ),
+                );
+                vec(
+                    self.cabin.loc(c"head"),
+                    vec4(
+                        g.motion.accel.x,
+                        g.motion.accel.y,
+                        g.orbit.clamp(-1.12, 1.12),
+                        g.look_up,
+                    ),
+                );
+                glDrawArrays(4, 0, 3);
+            }
             let mut hud = std::mem::take(&mut g.hud);
             hud.draw(g, self.res);
             self.ui.bind();

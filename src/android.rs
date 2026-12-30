@@ -2,6 +2,8 @@
 //! Their destruction callbacks wait for the render thread to release the
 //! corresponding resources. Game state lives longer than any EGL context.
 use crate::{Game, Renderer};
+#[path = "haptics.rs"]
+mod haptics;
 use std::ffi::{c_char, c_void, CString};
 use std::ptr::{null, null_mut};
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
@@ -314,7 +316,7 @@ impl Bridge {
     }
 }
 
-unsafe fn render_loop(rx: Receiver<Message>, looper: Handle) {
+unsafe fn render_loop(rx: Receiver<Message>, looper: Handle, haptics: Option<haptics::Haptics>) {
     let mut game = Game::new();
     let mut egl: Option<Egl> = None;
     let (mut queue, mut window): (Handle, Handle) = (null_mut(), null_mut());
@@ -387,6 +389,12 @@ unsafe fn render_loop(rx: Receiver<Message>, looper: Handle) {
                     .replace(now)
                     .map_or(0.0, |t| now.duration_since(t).as_secs_f32());
                 if surface.draw(&mut game, dt) {
+                    let pulse = std::mem::take(&mut game.motion.pulse);
+                    if pulse > 0 && !game.paused && game.vibration {
+                        if let Some(v) = &haptics {
+                            v.play(pulse);
+                        }
+                    }
                     timeout = if game.paused { 120 } else { 0 }; // Touch input wakes the looper immediately.
                 } else {
                     egl = None;
@@ -452,6 +460,9 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _saved: Handle, _size
     ANativeActivity_setWindowFlags(a, 0x400 | 0x80, 0);
     let (tx, rx) = channel();
     let (ready, start) = sync_channel(1);
+    // NativeActivity owns the global Activity reference until destroy joins us.
+    let vm = (*a).vm as usize;
+    let activity = (*a).clazz as usize;
     let worker = thread::Builder::new()
         .name("VeyraRender".into())
         .spawn(move || {
@@ -464,7 +475,8 @@ unsafe extern "C" fn ANativeActivity_onCreate(a: Activity, _saved: Handle, _size
                 ALooper_release(looper);
                 return;
             }
-            render_loop(rx, looper);
+            let haptics = haptics::Haptics::attach(vm as *mut _, activity as *mut _);
+            render_loop(rx, looper, haptics);
         });
     let Ok(worker) = worker else {
         error("Could not start the render thread");

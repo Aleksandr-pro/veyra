@@ -49,6 +49,10 @@ pub struct Car {
     pub slide: f32,
     pub skid: f32,
     pub throttle: f32,
+    pub engine_load: f32,
+    pub road_noise: f32,
+    pub roughness: f32,
+    pub shift_pulse: f32,
     pub brake: f32,
     pub distance: f32,
     pub impact: f32,
@@ -76,6 +80,10 @@ impl Car {
             slide: 0.,
             skid: 0.,
             throttle: 0.,
+            engine_load: 0.,
+            road_noise: 0.,
+            roughness: 0.,
+            shift_pulse: 0.,
             brake: 0.,
             distance: 0.,
             impact: 0.,
@@ -87,8 +95,11 @@ impl Car {
     pub fn on_surface(world: &World, pos: Vec2, yaw: f32) -> Self {
         let mut c = Self::new(pos, yaw);
         let f = forward(yaw);
-        c.ride
-            .initialize(AXLES.map(|(x, y)| world.terrain(pos + right(f) * x + f * y)));
+        c.ride.initialize(AXLES.map(|(x, y)| {
+            let p = pos + right(f) * x + f * y;
+            let d = world.road_distance(p);
+            world.terrain_at(p, d) + world.micro_surface(p, d)
+        }));
         c
     }
     pub fn wheel_steer(&self, i: usize) -> f32 {
@@ -134,24 +145,28 @@ impl Car {
         let grip = if cmd.drift { 0.947 } else { 1.0 };
         let sideslip = v.atan2(u.abs().max(3.));
         let assist = if cmd.drift { 0.65 } else { 0.79 };
-        let max_lock = 0.085 + 0.56 / (1. + (speed / 11.).powi(2));
+        // Increased steering travel at parking speeds, with a progressive
+        // reduction as speed rises. Preserve fine control around centre.
+        let max_lock = 0.09 + 0.69 / (1. + (speed / 11.8).powi(2));
         let counter = if u > 1. {
             smooth((u - 3.) / 6.) * (sideslip * assist - self.spin * 0.052)
         } else {
             0.
         };
         let stick = cmd.steer.clamp(-1., 1.);
-        let steering = stick * (0.68 + 0.32 * stick.abs());
-        let desired = (steering * max_lock + counter).clamp(-0.65, 0.65);
+        let steering = stick * (0.76 + 0.24 * stick.abs());
+        let desired = (steering * max_lock + counter).clamp(-0.78, 0.78);
         let centering = (self.steer - desired) * self.steer > 0.;
-        let rate = (2.9 - speed * 0.054).max(0.85) * if centering { 1.24 } else { 1. };
+        let rate = ((2.9 - speed * 0.054).max(0.85) + 0.74 * (1. - smooth(speed / 15.)))
+            * if centering { 1.15 } else { 1. };
         self.steer = approach(
             self.steer,
             desired,
-            rate.min((desired - self.steer).abs() * 16.),
+            rate.min(3.68).min((desired - self.steer).abs() * 20.),
         );
         let avg = (self.wheels[2].omega + self.wheels[3].omega) * 0.5;
         let get_rpm = |g: usize| avg.abs() * RATIOS[g] * 3.66 * 9.5493;
+        let previous_gear = self.gear;
         self.shift = (self.shift - DT).max(0.);
         if self.shift <= 0. && !self.reverse {
             if self.gear < 6 && get_rpm(self.gear) > 7550. && u * RATIOS[self.gear] > 62. {
@@ -162,6 +177,11 @@ impl Car {
                 self.shift = 0.12;
             }
         }
+        self.shift_pulse = if previous_gear != self.gear {
+            1.
+        } else {
+            (self.shift_pulse - DT * 7.).max(0.)
+        };
         self.rpm = approach(
             self.rpm,
             get_rpm(self.gear)
@@ -196,14 +216,35 @@ impl Car {
             let cap = 2580. + 4800. * smooth(speed / 9.);
             torque.clamp(-cap, cap)
         };
-        let diff = ((self.wheels[2].omega - self.wheels[3].omega) * 29.).clamp(-620., 620.);
+        // Effective shaft torque after traction control, limiter and shift
+        // cut. A lightly loaded engine sounds different at the same rpm.
+        let shaft = (torque.abs() / (RATIOS[self.gear] * 3.66 * 0.91 * 650.)).min(1.);
+        self.engine_load +=
+            (shaft - self.engine_load) * if shaft > self.engine_load { 0.19 } else { 0.32 };
+        // Allow the rear wheels to trace different arcs at parking lock.
+        let coupling = 7. + 22. * smooth(speed / 10.);
+        let diff = ((self.wheels[2].omega - self.wheels[3].omega) * coupling).clamp(-620., 620.);
         let patches = AXLES.map(|(x, y)| {
             let p = self.pos + r * x + f * y;
             let d = world.road_distance(p);
-            (world.terrain_at(p, d), smooth((d - WIDTH) / 1.7))
+            let micro = world.micro_surface(p, d);
+            (
+                world.terrain_at(p, d) + micro,
+                smooth((d - WIDTH) / 1.7),
+                micro,
+            )
         });
         let ground = patches.map(|p| p.0);
         self.ride.step(ground, self.accel, speed);
+        let mut level = 0.;
+        let mut dirt = 0.;
+        for (i, patch) in patches.iter().enumerate() {
+            let weight = 0.25 * smooth(self.ride.loads[i] / 1600.);
+            dirt += patch.1 * weight;
+            level += weight * (patch.2.abs() * 92. + 0.085 + 0.32 * patch.1);
+        }
+        self.roughness += (dirt - self.roughness) * 0.13;
+        self.road_noise += (level.min(1.) * smooth(speed / 8.) - self.road_noise) * 0.23;
         let mut forces = vec2(-v.abs() * v * 0.8, -u.abs() * u * 0.405);
         let mut moment = 0.;
         let mut skid: f32 = 0.;

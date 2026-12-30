@@ -298,6 +298,11 @@ impl Hud {
             } else {
                 "ПОКАЗАТЕЛИ   /   ВЫКЛ"
             },
+            if g.vibration {
+                "ВИБРАЦИЯ   /   ВКЛ"
+            } else {
+                "ВИБРАЦИЯ   /   ВЫКЛ"
+            },
         ]
         .iter()
         .enumerate()
@@ -311,13 +316,13 @@ impl Hud {
                 "ЛУЧШИЙ ЗАНОС   {:.0}     /     {} × {}",
                 g.best, res.0, res.1
             ),
-            center + vec2(0., 260.),
+            center + vec2(0., 311.),
             16.,
             SOFT,
         );
         self.label(
             "УДЕРЖИВАЙ ТОРМОЗ ДЛЯ ЗАДНЕГО ХОДА",
-            center + vec2(0., 297.),
+            center + vec2(0., 338.),
             13.,
             SOFT,
         );
@@ -404,35 +409,72 @@ impl Hud {
         self.arc(p, 17.6, 2.7, 0., TAU, WHITE);
         self.rect(p - vec2(0., 3.), vec2(3.6, 11.), WHITE);
         self.disk(p + vec2(0., 6.9), 2.28, WHITE);
-        let main = vec2(w * 0.5, h - 121.);
+        let main = if g.camera == 2 {
+            let x = 0.029 * g.motion.accel.x + 0.54 * g.orbit.clamp(-1.12, 1.12);
+            let y = 0.013 * g.motion.accel.y + 0.38 * g.look_up;
+            vec2(w * 0.5 - h * x, h * (0.859 + y))
+        } else {
+            vec2(w * 0.5, h - 121.)
+        };
         let speed = format!("{:.0}", g.car.speed() * 3.6);
         let gear = if g.car.reverse {
             "R".to_string()
         } else {
             (g.car.gear + 1).to_string()
         };
-        self.text(&speed, main + vec2(-14., 2.), 74., 0x8006080d, true, -3.);
-        self.text(&speed, main - vec2(14., 0.), 74., WHITE, true, -3.);
-        let x = main.x + speed.len() as f32 * 21. + 11.;
-        self.disk(vec2(x, main.y - 16.), 15., ORANGE);
-        self.text(&gear, vec2(x, main.y - 16.), 20., WHITE, true, 0.);
-        self.text("КМ/Ч", vec2(x + 2., main.y + 16.), 14., WHITE, true, 0.);
-        for i in 0..32 {
-            let j = i as f32;
-            let t = j / 32.;
-            let p = vec2(main.x + (j - 15.5) * 7., h - 76.);
-            let col = if t < g.car.rpm / 8200. {
-                if i >= 25 {
-                    ORANGE
+        if g.camera == 2 {
+            let scale = h / 720.;
+            self.text(
+                &speed,
+                main - vec2(12., 0.) * scale,
+                51. * scale,
+                WHITE,
+                true,
+                -1.5,
+            );
+            let gear_pos = main + vec2(57., -12.) * scale;
+            self.disk(gear_pos, 13. * scale, ORANGE);
+            self.text(&gear, gear_pos, 17. * scale, WHITE, true, 0.);
+            self.text(
+                "КМ/Ч",
+                main + vec2(57., 14.) * scale,
+                12. * scale,
+                SOFT,
+                true,
+                0.,
+            );
+            self.text(
+                &format!("{:.0} RPM", g.car.rpm),
+                main + vec2(0., 31.) * scale,
+                13. * scale,
+                SOFT,
+                false,
+                0.8,
+            );
+        } else {
+            self.text(&speed, main + vec2(-14., 2.), 74., 0x8006080d, true, -3.);
+            self.text(&speed, main - vec2(14., 0.), 74., WHITE, true, -3.);
+            let x = main.x + speed.len() as f32 * 21. + 11.;
+            self.disk(vec2(x, main.y - 16.), 15., ORANGE);
+            self.text(&gear, vec2(x, main.y - 16.), 20., WHITE, true, 0.);
+            self.text("КМ/Ч", vec2(x + 2., main.y + 16.), 14., WHITE, true, 0.);
+            for i in 0..32 {
+                let j = i as f32;
+                let t = j / 32.;
+                let p = vec2(main.x + (j - 15.5) * 7., h - 76.);
+                let col = if t < g.car.rpm / 8200. {
+                    if i >= 25 {
+                        ORANGE
+                    } else {
+                        WHITE
+                    }
+                } else if i >= 28 {
+                    0x96f44d2a
                 } else {
-                    WHITE
-                }
-            } else if i >= 28 {
-                0x96f44d2a
-            } else {
-                0x65c3cbd1
-            };
-            self.line(p, p + vec2(1.35, -4.4 - t * 3.), 2.94, col);
+                    0x65c3cbd1
+                };
+                self.line(p, p + vec2(1.35, -4.4 - t * 3.), 2.94, col);
+            }
         }
         let mode = vec2(w * 0.5, h - 37.);
         self.pill(

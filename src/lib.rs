@@ -1,5 +1,6 @@
 pub mod coupe;
 mod effects;
+mod feedback;
 mod foliage;
 mod gl;
 mod hud;
@@ -54,6 +55,8 @@ pub struct Game {
     orbit: f32,
     look_up: f32,
     camera: i32,
+    motion: feedback::Motion,
+    vibration: bool,
     pub paused: bool,
     clock: f32,
     quality: i32,
@@ -102,6 +105,8 @@ impl Game {
             orbit: 0.,
             look_up: 0.,
             camera: 0,
+            motion: feedback::Motion::default(),
+            vibration: true,
             paused: false,
             clock: 0.,
             quality: 1,
@@ -153,12 +158,14 @@ impl Game {
         self.combo = 0.;
         self.angle = 0.;
         self.effects = effects::Effects::default();
+        self.motion = feedback::Motion::default();
         self.map_open = false;
         self.paused = false;
     }
     pub fn suspend(&mut self) {
         self.cancel_input();
         self.audio.quiet();
+        self.motion.pulse = 0;
         self.map_open = false;
         self.paused = true;
         self.acc = 0.;
@@ -177,6 +184,11 @@ impl Game {
         self.keys = 0;
         self.input = Input::default();
     }
+    fn cycle_camera(&mut self) {
+        self.camera = (self.camera + 1) % 4;
+        self.orbit = 0.;
+        self.look_up = 0.;
+    }
     pub fn key(&mut self, id: u32, down: bool) {
         if id >= 31 {
             return;
@@ -190,7 +202,7 @@ impl Game {
         }
         match id {
             5 => self.pause(),
-            6 => self.camera = (self.camera + 1) % 3,
+            6 => self.cycle_camera(),
             7 => self.reset(0),
             8 => self.drift = !self.drift,
             9 => self.stats = !self.stats,
@@ -252,7 +264,7 @@ impl Game {
             let d = p - origin;
             if d.x.abs() < min_menu(w) * 0.5 {
                 let index = (d.y + 170.) / 66.;
-                if (0.0..6.0).contains(&index) {
+                if (0.0..7.0).contains(&index) {
                     match index.floor() as i32 {
                         0 => self.pause(),
                         1 => self.reset(2),
@@ -264,7 +276,8 @@ impl Game {
                             self.slow = 0;
                         }
                         4 => self.muted = !self.muted,
-                        _ => self.stats = !self.stats,
+                        5 => self.stats = !self.stats,
+                        _ => self.vibration = !self.vibration,
                     }
                 }
             }
@@ -273,9 +286,7 @@ impl Game {
             self.pause();
             Action::Button
         } else if hit(w - 164., 67., 47.) {
-            self.camera = (self.camera + 1) % 3;
-            self.orbit = 0.;
-            self.look_up = 0.;
+            self.cycle_camera();
             Action::Button
         } else if hit(w - 254., 67., 47.) {
             self.reset(0);
@@ -313,7 +324,7 @@ impl Game {
             match t.kind {
                 Action::Steer => {
                     let dx = t.p.x - 178.;
-                    input.steer = dx.signum() * ((dx.abs() - 4.) / 67.).clamp(0., 1.);
+                    input.steer = dx.signum() * ((dx.abs() - 4.) / 54.).clamp(0., 1.);
                 }
                 Action::Gas => input.gas = 1.,
                 Action::Brake => input.brake = 1.,
@@ -326,6 +337,7 @@ impl Game {
     fn simulate(&mut self) {
         self.car.step(&self.world, self.input);
         self.clock += DT;
+        self.motion.step(&self.car, self.clock, self.vibration);
         self.effects.tick(&self.world, &self.car);
         let slip = self.car.slide;
         let loose = smooth((slip.abs() - 0.11) / 0.44);
@@ -401,7 +413,12 @@ impl Game {
             }
         }
         self.advance(dt);
-        self.audio.update(&self.car, self.paused || self.muted);
+        self.audio.update(
+            &self.car,
+            self.paused || self.muted,
+            self.camera == 2,
+            self.world.wet,
+        );
         gpu.render(self, w as i32, h as i32);
     }
 }

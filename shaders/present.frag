@@ -3,7 +3,7 @@ precision highp float;
 in vec2 uv;
 out vec4 pixel;
 uniform sampler2D scene;
-uniform vec4 viewport,glow;
+uniform vec4 viewport,glow,speedFX;
 const vec3 lum=vec3(.299,.587,.114);
 vec3 antialias(vec3 mid,vec2 p){
  vec3 a=texture(scene,uv+vec2(-p.x,-p.y)).rgb;
@@ -25,6 +25,13 @@ vec3 antialias(vec3 mid,vec2 p){
 void main(){
  vec4 sample0=texture(scene,uv);
  vec3 c=antialias(sample0.rgb,viewport.xy);
+ // Short peripheral shutter streaks. Keep the car, road centre and UI sharp.
+ if(speedFX.x>.08 && viewport.w>.5){
+    vec2 ray=uv-vec2(.5+.07*speedFX.y,.56+.19*speedFX.z);
+    float edge=smoothstep(.245,.54,abs(uv.x-.5)+.14*abs(uv.y-.5));
+    vec2 offset=ray*(.018*speedFX.x*edge);
+    if(edge>.01) c=mix(c,(texture(scene,uv-offset).rgb+texture(scene,uv-offset*.48).rgb)*.5,.54*edge*speedFX.x);
+ }
  vec2 delta=glow.xy-uv;
  float distanceToSun=length(delta*vec2(viewport.z,1.));
  if(glow.z>0.&&distanceToSun<1.03) {

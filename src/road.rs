@@ -280,6 +280,16 @@ impl World {
         d = d.min(d2.sqrt());
         d
     }
+    // Deterministic, tyre-scale road displacement in metres. Independent
+    // of frame time. Both axles encounter the same ripples at the same place.
+    pub fn micro_surface(&self, p: Vec2, d: f32) -> f32 {
+        let rough = smooth((d - WIDTH) / 1.7);
+        let edge = smooth((d - WIDTH + 0.48) / 0.29) * (1. - smooth((d - WIDTH - 0.26) / 0.44));
+        let broad = (p.x * 0.73 + p.y * 0.92).sin() * (p.x * 0.86 - p.y * 0.55).cos();
+        let fine = (p.x * 3.1 + p.y * 1.68).sin() * (p.y * 2.37 - p.x * 1.21).cos();
+        let rib = (p.x * 4.1 - p.y * 4.8).cos();
+        (0.0038 + rough * 0.024) * broad + (0.0016 + rough * 0.013) * fine + edge * 0.0045 * rib
+    }
     pub fn terrain(&self, p: Vec2) -> f32 {
         self.terrain_at(p, self.road_distance(p))
     }
