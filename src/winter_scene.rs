@@ -92,6 +92,21 @@ fn land(map:&mut MapMesh,w:&World){
               let a=fine[zz][xx];let b=fine[zz+1][xx];let c=fine[zz+1][xx+1];let d=fine[zz][xx+1];
               high.0.extend([a,b,c,a,c,d]);
           }}
+       }else if i==i0||i+1==i1||j==j0||j+1==j1 {
+          // All variants use exactly the same perimeter vertices, including
+          // coarse-grid cells on tiles adjacent to a fine road tile.
+          let a=v(i,j);let b=v(i,j+1);let c=v(i+1,j+1);let d=v(i+1,j);
+          let mut rim=Vec::with_capacity(16);rim.push(a);
+          let ed=|p:Vec2,q:Vec2,rim:&mut Vec<Vertex>|{for k in 1..ice::DETAIL_SUB{rim.push(detail_vertex(w,p.lerp(q,k as f32/ice::DETAIL_SUB as f32)));}};
+          if i==i0{ed(ice::grid(i+j*nx),ice::grid(i+(j+1)*nx),&mut rim);}
+          rim.push(b);
+          if j+1==j1{ed(ice::grid(i+(j+1)*nx),ice::grid(i+1+(j+1)*nx),&mut rim);}
+          rim.push(c);
+          if i+1==i1{ed(ice::grid(i+1+(j+1)*nx),ice::grid(i+1+j*nx),&mut rim);}
+          rim.push(d);
+          if j==j0{ed(ice::grid(i+1+j*nx),ice::grid(i+j*nx),&mut rim);}
+          let center=detail_vertex(w,ice::grid(i+j*nx)+Vec2::splat(1.5));
+          for k in 0..rim.len(){high.0.extend([center,rim[k],rim[(k+1)%rim.len()]]);}
        }else{high.0.extend([v(i,j),v(i,j+1),v(i+1,j+1),v(i,j),v(i+1,j+1),v(i+1,j)]);}
     }}
     if high.0.is_empty(){continue;}
@@ -248,6 +263,23 @@ fn forest(t:&mut Tiles,w:&mut World){
     flora::spray(m,bough,size*0.63,h*(0.080-0.030*f),theta+0.7,tint(col,0.92));
    }
   }
+  // Extra near-road branch layers are culled as a separate detail tile;
+  // do not alter the deterministic placement or collision of any tree.
+  if d<30. {
+   let mut detail=Rng((p.x.to_bits()^p.y.to_bits()).wrapping_mul(1664525).wrapping_add(1013904223));
+   let m=at(t,root,1);
+   for j in 0..6{
+    let f=j as f32/6.;let y=h*(start+(0.86-start)*f);
+    let reach=width*(1.-0.85*f);
+    let theta=spin+j as f32*2.399963;
+    let dir=lift(forward(theta),0.);
+    let a=root+Y*y;let b=a+dir*reach*0.82-Y*h*0.036;
+    m.pipe(a,b,(0.085*(1.-f)).max(0.025),0.012,(36<<24)|0x655849,4);
+    let pigment=(106<<24)|tint(0x385f4c,detail.range(0.85,1.20));
+    flora::spray(m,a.lerp(b,0.65),reach*0.37,h*(0.074-0.037*f),theta+0.36,pigment);
+    flora::spray(m,b,reach*0.29,h*(0.054-0.026*f),theta+1.19,pigment);
+   }
+  }
   w.post(p,rad,Material::Wood);w.winter_tree_count+=1;
  }}
  // Snow-topped boulders and fallen logs near roads: limited to close tiles.
@@ -274,15 +306,15 @@ fn snow_banks(t:&mut Tiles,w:&World){
    let f=(path[(j+1).min(path.len()-1)]-path[j.saturating_sub(1)]).xz().normalize_or_zero();
    let side=right(f);let width=ice::half_width(i,p.x);
    for sign in [-1.,1.]{
-    for _ in 0..2{
-     let pos=p.xz()+side*(width+rng.range(-0.20,1.80))*sign+f*rng.range(-2.5,2.5);
+    for _ in 0..3{
+     let pos=p.xz()+side*(width+rng.range(0.10,1.65))*sign+f*rng.range(-3.0,3.0);
      if w.road_distance(pos)<width-0.25||w.road_distance(pos)>width+2.8{continue;}
      let base=lift(pos,w.ground(pos));
-     let sx=rng.range(0.12,0.52);let sz=rng.range(0.10,0.40);let sy=rng.range(0.07,0.25);
+     let sx=rng.range(0.12,0.52);let sz=rng.range(0.10,0.40);let sy=rng.range(0.10,0.29);
      let m=at(t,base,1);
      // Irregular flattened snow lobes, buried into the same snow bank.
      let color=tint(CAP,rng.range(0.91,1.07));
-     m.oval(base-Y*sy*0.49,vec3(sx,sy,sz),color,6);
+     m.oval(base-Y*sy*0.34,vec3(sx,sy,sz),color,6);
     }
    }
   }

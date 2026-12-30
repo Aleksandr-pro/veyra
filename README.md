@@ -1,10 +1,17 @@
 # VEYRA · Costa Luce
 
-**Игровая альфа 0.7.1 Preview · Nordvik Snow Detail** · Android ARM64, OpenGL ES 3.0
+**Игровая альфа 0.7.2 Preview · Nordvik Winter Light** · Android ARM64, OpenGL ES 3.0
 
-[Скачать 0.7.1 Preview APK напрямую](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.7.1-preview/VEYRA-0.7.1-preview-arm64.apk) · [Предыдущая 0.7.0](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.7.0-preview/VEYRA-0.7.0-preview-arm64.apk) · [Контрольная сумма](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.7.1-preview/SHA256SUMS) · [Зимний рельеф](docs/SNOW-DETAIL.md)
+[Скачать 0.7.2 Preview APK напрямую](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.7.2-preview/VEYRA-0.7.2-preview-arm64.apk) · [Предыдущая 0.7.1](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.7.1-preview/VEYRA-0.7.1-preview-arm64.apk) · [Контрольная сумма](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.7.2-preview/SHA256SUMS) · [Зимний свет](docs/WINTER-LIGHT.md)
 
-**Отдельная версия:** `world/nordvik-snow-detail`. Остальные острова, мосты и автомобиль сохранены.
+**Отдельная версия:** `world/nordvik-volume`. Остальные острова, мосты и автомобиль сохранены.
+
+### 0.7.2 Preview · Winter Light
+
+- Экранное контактное затенение на основе глубины сцены, отдельный облегчённый проход только на зимнем секторе, двусторонний контроль глубины при восстановлении изображения.
+- Направленный рассеянный свет, отражения зимнего окружения, отдельное фотографическое облачное небо, холодная полутень, более белый снег без серой полосы дорожного покрытия.
+- Фотоскан неровного снега, шероховатость, микрорельеф, каменистые включения на крутых склонах, дополнительная геометрия снежных комьев и отдельных ветвей.
+- Одинаковые вершины на границах уровней детальности, сохранены старые летние шейдеры и зимняя контактная физика. Экспериментальная сборка, реальный FPS Android ещё не измерялся.
 
 ### 0.7.1 Preview · Snow Detail
 
@@ -78,7 +85,7 @@
 
 [Стеллажи и коробки](docs/workshop-storage.jpg) · [Верстак](docs/workshop-bench.jpg) · [Четыре рабочих зоны](docs/workshop-overview.jpg) · [Прозрачное остекление](docs/garage-glass-inside.jpg) · [Карта](docs/my-garage-map.jpg)
 
-Для Android 8.0 и новее, ARM64 и OpenGL ES 3.0 скачай APK и открой его в «Загрузках». **VEYRA 0.7.1 Preview** — отдельный пакет, устанавливаемый рядом со старой версией. Обычный APK обновляется при совпадении подписи. Игра нативная, без браузера.
+Для Android 8.0 и новее, ARM64 и OpenGL ES 3.0 скачай APK и открой его в «Загрузках». **VEYRA 0.7.2 Preview** — отдельный пакет, устанавливаемый рядом со старой версией. Обычный APK обновляется при совпадении подписи. Игра нативная, без браузера.
 
 ### 0.5.2 · Workshop Detail
 

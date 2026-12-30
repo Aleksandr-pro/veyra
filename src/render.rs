@@ -71,6 +71,9 @@ pub struct Renderer {
     other_sky:Program,
     sky: Program,
     post: Program,
+    winter_post: Program,
+    winter_ao: Program,
+    ao_target: Target,
     ui: Program,
     depth: Program,
     depth_solid:Program,
@@ -115,6 +118,7 @@ pub struct Renderer {
     noise: u32,
     materials: [u32; 6],
     winter_env:u32,
+    winter_sky:u32,
     earth_materials:[u32;3],
     rural_materials:[u32;2],
     foliage: u32,
@@ -278,9 +282,13 @@ impl Renderer {
             });
             let sky = Program::new(TRI, include_str!("../shaders/sky_summer.frag"));
             sky.sampler(c"panorama", 6);
-            let other_sky=Program::new(TRI,include_str!("../shaders/sky.frag"));other_sky.sampler(c"panorama",6);other_sky.sampler(c"winterPanorama",15);
+            let other_sky=Program::new(TRI,include_str!("../shaders/sky.frag"));other_sky.sampler(c"panorama",6);other_sky.sampler(c"winterPanorama",15);other_sky.sampler(c"winterSky",14);
             let post = Program::new(TRI, include_str!("../shaders/present.frag"));
             post.sampler(c"scene", 0);
+            let winter_post=Program::new(TRI,include_str!("../shaders/present_winter.frag"));
+            winter_post.sampler(c"scene",0);winter_post.sampler(c"ambientOcclusion",1);winter_post.sampler(c"sceneDepth",2);
+            let winter_ao=Program::new(TRI,include_str!("../shaders/winter_ao.frag"));
+            winter_ao.sampler(c"sceneDepth",0);
             let ui = Program::new(
                 include_str!("../shaders/hud.vert"),
                 include_str!("../shaders/hud.frag"),
@@ -324,7 +332,7 @@ impl Renderer {
             Self {
                 scene,road_scene,ground_scene,winter_scene,seasonal,winter_active:false,other_sky,
                 sky,
-                post,
+                post,winter_post,winter_ao,ao_target:Target::new(false),
                 ui,
                 depth,depth_solid,
                 map: IndexedBuffer::new(),
@@ -359,6 +367,7 @@ impl Renderer {
                 noise,
                 materials: crate::materials::upload(),
                 winter_env:crate::materials::upload_winter_env(),
+                winter_sky:crate::materials::upload_winter_sky(),
                 earth_materials:crate::materials::upload_earth(),
                 rural_materials:crate::materials::upload_rural(),
                 foliage: crate::foliage::upload(),
@@ -606,7 +615,8 @@ impl Renderer {
                 std::mem::swap(&mut self.sky,&mut self.other_sky);
                 self.winter_active=winter;
             }
-            let sun = SUN.normalize();
+            let cold=crate::winter::climate(cam.pos.xz());
+            let sun=SUN.normalize().lerp(vec3(-0.54,0.64,-0.55).normalize(),cold).normalize();
             let gate_open=g.world.garage_open;
             if (self.garage_door_draw-gate_open).abs()>0.006||gate_open==0.&&self.garage_door_draw!=0.||gate_open==1.&&self.garage_door_draw!=1. {
                 self.garage_doors.set(&crate::garage::doors(gate_open).0,true);
@@ -641,7 +651,6 @@ impl Renderer {
                 if door_in_view {self.garage_doors.all(); self.draws+=1;self.triangles+=self.garage_doors.count as usize/3;}
                 self.garage_door_shadow=gate_open;
             }
-            let cold=crate::winter::climate(cam.pos.xz());
             let storm=if g.world.wet {0.85+0.15*(g.clock*0.18).sin()}else{0.10+0.07*(g.clock*0.12).sin()};
             let weather=vec4(cold,storm*cold,0.,0.);
             let wet = g.world.wet&&cold<0.25;
@@ -856,6 +865,7 @@ impl Renderer {
                 if pass == 0 {
                     self.draw_grass(camera, aspect, eye, wet, car, &lamps);
                 }
+                if winter{bind(14,self.winter_sky);}
                 self.sky.bind();
                 mat(self.sky.loc(c"inv_vp"), camera.vp.inverse());
                 vec(self.sky.loc(c"eye"), eye);
@@ -895,15 +905,33 @@ impl Renderer {
             }
             // Main depth remains live through sea, glass and particles; only
             // after the last consumer can the GPU discard its tile store.
-            glInvalidateFramebuffer(FB,1,&0x8d00);
+            let use_ao=cold>0.01;
             glDisable(DEPTH);
+            let near=if g.camera==2{0.042}else if g.camera==3{0.075}else{0.102};
+            if use_ao {
+                let div=if quality==0{3}else{2};
+                self.ao_target.resize((w/div).max(1),(h/div).max(1));
+                self.ao_target.begin();
+                self.winter_ao.bind();
+                bind(0,self.view.depth);
+                vec(self.winter_ao.loc(c"params"),vec4(near,aspect,(cam.fov*0.5).tan(),cold));
+                vec(self.winter_ao.loc(c"pixelSize"),vec4(1./w as f32,1./h as f32,0.,0.));
+                glBindVertexArray(self.empty);
+                glDrawArrays(4,0,3);
+                self.draws+=1;
+            } else { glInvalidateFramebuffer(FB,1,&0x8d00); }
             glBindFramebuffer(FB, 0);
             glViewport(0, 0, width, height);
-            self.post.bind();
+            let post=if use_ao {&self.winter_post}else{&self.post};
+            post.bind();
             bind(0, self.view.color);
+            if use_ao{
+                bind(1,self.ao_target.color);bind(2,self.view.depth);
+                vec(post.loc(c"aoParams"),vec4(near,cold,1./self.ao_target.w as f32,1./self.ao_target.h as f32));
+            }
             glBindVertexArray(self.empty);
             vec(
-                self.post.loc(c"speedFX"),
+                post.loc(c"speedFX"),
                 vec4(g.motion.speed * if g.camera == 2 { 0.48 } else { 1. }, g.motion.lean, g.view_pitch, 0.),
             );
             let spot = cam.vp * sun.extend(0.);
@@ -913,11 +941,11 @@ impl Renderer {
                 * smooth((sun_uv.x + 0.08) * 6.)
                 * smooth((1.07 - sun_uv.y) * 5.);
             vec(
-                self.post.loc(c"glow"),
+                post.loc(c"glow"),
                 vec4(sun_uv.x, sun_uv.y, visible, wet as i32 as f32),
             );
             vec(
-                self.post.loc(c"viewport"),
+                post.loc(c"viewport"),
                 vec4(1. / w as f32, 1. / h as f32, aspect, quality as f32),
             );
             glDrawArrays(4, 0, 3);

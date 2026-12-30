@@ -45,7 +45,7 @@ fn rgb(map: &Map) -> Vec<u8> {
     assert_eq!(bytes.len(), map.w as usize * map.h as usize * 3);
     bytes
 }
-const EARTH:[Map;28]=[
+const EARTH:[Map;30]=[
     Map{data:include_bytes!("../assets/terrain/gravel_road_color.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/terrain/gravel_road_nrm.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/earth/gravel_color.jpg"),w:768,h:768},
@@ -75,6 +75,8 @@ const EARTH:[Map;28]=[
     Map{data:include_bytes!("../assets/winter/snow_floor_nrm.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/winter/snow_01_color.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/winter/snow_01_nrm.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/winter/snow_03_color.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/winter/snow_03_nrm.jpg"),w:768,h:768},
 ];
 const RURAL:[Map;20]=[
     Map{data:include_bytes!("../assets/rural/weathered_planks_color.jpg"),w:640,h:640},
@@ -139,17 +141,20 @@ unsafe fn load_maps(maps:&[Map;6],panorama:bool)->[u32;6]{
 }
 pub(super) unsafe fn upload()->[u32;6]{load_maps(&MAPS,true)}
 const WINTER_ENV:Map=Map{data:include_bytes!("../assets/winter/snowy_forest_panorama.jpg"),w:1024,h:512};
-pub(super) unsafe fn upload_winter_env()->u32{
-    let pixels=rgb(&WINTER_ENV);let t=texture();
+const WINTER_SKY:Map=Map{data:include_bytes!("../assets/winter/snow_clouds.jpg"),w:1024,h:512};
+pub(super) unsafe fn upload_winter_env()->u32{upload_panorama(&WINTER_ENV)}
+pub(super) unsafe fn upload_winter_sky()->u32{upload_panorama(&WINTER_SKY)}
+unsafe fn upload_panorama(map:&Map)->u32{
+    let pixels=rgb(map);let t=texture();
     glTexParameteri(TEX,0x2802,0x2901); // Repeat azimuth
     glTexParameteri(TEX,0x2803,0x812F); // Clamp elevation
     glTexImage2D(TEX,0,0x8051,1024,512,0,0x1907,0x1401,pixels.as_ptr().cast());
     glGenerateMipmap(TEX);glTexParameteri(TEX,0x2801,0x2703);t
 }
 #[test]
-fn winter_env_map_decodes(){assert_eq!(rgb(&WINTER_ENV).len(),1024*512*3);}
+fn winter_env_map_decodes(){assert_eq!(rgb(&WINTER_ENV).len(),1024*512*3);assert_eq!(rgb(&WINTER_SKY).len(),1024*512*3);}
 
-const SOIL_RELIEF:[Map;8]=[
+const SOIL_RELIEF:[Map;9]=[
     Map{data:include_bytes!("../assets/earth/rocks_ground_02_relief.jpg"),w:512,h:512},
     Map{data:include_bytes!("../assets/earth/grass_path_3_relief.jpg"),w:512,h:512},
     Map{data:include_bytes!("../assets/earth/gravel_relief.jpg"),w:512,h:512},
@@ -158,6 +163,7 @@ const SOIL_RELIEF:[Map;8]=[
     Map{data:include_bytes!("../assets/quarry/quarry_wall_02_relief.jpg"),w:512,h:512},
     Map{data:include_bytes!("../assets/winter/snow_01_relief.jpg"),w:512,h:512},
     Map{data:include_bytes!("../assets/winter/snow_05_tread.jpg"),w:512,h:512},
+    Map{data:include_bytes!("../assets/winter/snow_03_relief.jpg"),w:512,h:512},
 ];
 pub(super) unsafe fn upload_earth()->[u32;3]{
     let [color,normal]=paired_array(&EARTH);
