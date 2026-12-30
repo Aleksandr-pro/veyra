@@ -17,7 +17,7 @@ A localized redesign of the quarry, not a general map style change. Reference ph
 
 ## Preview artifact
 
-The Android ARM64 preview `kz.veyra.drive.preview.v063` installs separately from 0.6.2. Signature v2/v3, archive integrity and 16 KiB ELF alignment verified. The intact signed APK is delivered directly in chat. The repository preserves byte-identical split parts because its upload interface limits a single blob request; no texture fidelity was sacrificed to fit. To reconstruct from this repository on a computer:
+The Android ARM64 preview `kz.veyra.drive.preview.v063` installs separately from 0.6.2. Signature v2/v3, archive integrity and 16 KiB ELF alignment verified. The intact signed APK is [available directly from the GitHub prerelease](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.6.3-preview/VEYRA-0.6.3-preview-arm64.apk) and in chat. The repository preserves byte-identical split parts because its upload interface limits a single blob request; no texture fidelity was sacrificed to fit. To reconstruct from this repository on a computer:
 
 ```sh
 cd releases/0.6.3
