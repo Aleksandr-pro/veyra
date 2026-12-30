@@ -2,7 +2,7 @@
 
 **Игровая альфа 0.6.3 Preview · Quarry Geology** · Android ARM64, OpenGL ES 3.0
 
-Новый подписанный APK 0.6.3 доступен целиком во вложении чата. [Сохранённые части APK и контрольная сумма](releases/0.6.3/) · [Предыдущая 0.6.2](https://raw.githubusercontent.com/Aleksandr-pro/veyra/world/terrain-engine/releases/0.6.2/VEYRA-0.6.2-preview-arm64.apk) · [Стабильная 0.5.2](https://raw.githubusercontent.com/Aleksandr-pro/veyra/main/releases/0.5.2/VEYRA-0.5.2-preview-arm64.apk) · [Методика и восстановление файла](docs/QUARRY-GEOLOGY.md)
+[Скачать 0.6.3 Preview APK напрямую](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.6.3-preview/VEYRA-0.6.3-preview-arm64.apk) · цельная подписанная сборка также доступна во вложении чата. [Сохранённые части APK и контрольная сумма](releases/0.6.3/) · [Предыдущая 0.6.2](https://raw.githubusercontent.com/Aleksandr-pro/veyra/world/terrain-engine/releases/0.6.2/VEYRA-0.6.2-preview-arm64.apk) · [Стабильная 0.5.2](https://raw.githubusercontent.com/Aleksandr-pro/veyra/main/releases/0.5.2/VEYRA-0.5.2-preview-arm64.apk) · [Методика и восстановление файла](docs/QUARRY-GEOLOGY.md)
 
 **Отдельная версия для тестирования:** `world/quarry-geology`. Прежние релизы и ветка автопарка сохранены; остальные острова не переработаны.
 
