@@ -188,7 +188,7 @@ fn personnel(m:&mut Mesh,f:Face,c:f32,lod:u8){
 }
 // Legible original industrial enamel plates, no borrowed branding. Stencil
 // lettering is real geometry made from horizontal stroke runs.
-fn glyph(c:char)->[u8;7]{
+pub(super) fn glyph(c:char)->[u8;7]{
     match c{
         '0'=>[14,17,19,21,25,17,14],'1'=>[4,12,4,4,4,4,14],
         '2'=>[14,17,1,2,4,8,31],'3'=>[30,1,1,14,1,1,30],

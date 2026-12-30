@@ -337,9 +337,6 @@ fn terminal(m: &mut Mesh, o: Vec3, n: Vec3, t: Vec3, lod: u8, index: i32) {
             m.obb(trolley - Y * 15., t * 12., Y * 0.91, n * 2.7, 0xf7bc20);
         }
     }
-    if lod == 0 {
-        return;
-    }
     let colors = [0x92382d, 0x1b6378, 0x986135, 0x4f7a6c, 0xd1c8ba, 0x384756];
     for side in [-1., 1.] {
         for i in 0..3 {
@@ -347,13 +344,12 @@ fn terminal(m: &mut Mesh, o: Vec3, n: Vec3, t: Vec3, lod: u8, index: i32) {
                 let stack = o + t * side * (22. + i as f32 * 13.) + n * (10. + j as f32 * 3.);
                 for k in 0..1 + (i + j + index).rem_euclid(3) {
                     let id = (i * 3 + j * 2 + k + index).rem_euclid(6) as usize;
-                    m.obb(
-                        stack + Y * (1.29 + k as f32 * 2.6),
-                        t * 12.1,
-                        Y * 2.58,
-                        n * 2.44,
-                        (117 << 24) | colors[id],
-                    );
+                    let serial=(index+8) as u32*10000+(if n.x!=0.{1}else{2})*1000+(if side>0.{500}else{0})+i as u32*100+j as u32*10+k as u32;
+                    // The rear row's hidden lower tiers retain the complete
+                    // medium model; exposed upper containers keep true folds.
+                    let front_height=1+(i+index).rem_euclid(3);
+                    let detail=if j==1&&k<front_height{lod.min(1)}else{lod};
+                    containers::build(m,stack+Y*(k as f32*2.6),t,n,colors[id],detail,serial,side);
                 }
             }
         }

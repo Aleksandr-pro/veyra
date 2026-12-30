@@ -34,6 +34,12 @@ void main(){
     if(matID==181)vehicleUV=col.rg;
  }
 
+ // Container fold axis; metric coordinates remain stable across the ribs.
+ if(matID==182){
+    facadeSeed=floor(norm.w*127.+.5);
+    facadeUV=vec2((col.r-.5)*12.1,col.g*2.58);
+    vehicleSignal.x=mod(floor(col.b*255.+.5),5.);
+ }
  if(matID>=153&&matID<=155){
     vec3 e=floor(col.rgb*255.+.5);
     vehicleUV=(e.rg*16.+vec2(floor(e.b/16.),mod(e.b,16.)))/4095.;
@@ -57,5 +63,14 @@ void main(){
     xyz+=vec3(100.+((i%2)==0?-.29:.29),6.,-2304.+(instance.y+float(i/2)-1.)*128.+20.+4.*float(gl_InstanceID%23));
  }
  base=col.rgb;
+ if(matID==182){
+    int palette=int(floor(floor(col.b*255.+.5)/5.));
+    if(palette==0)base=vec3(.67,.28,.21);
+    else if(palette==1)base=vec3(.18,.46,.59);
+    else if(palette==2)base=vec3(.68,.45,.24);
+    else if(palette==3)base=vec3(.36,.56,.47);
+    else if(palette==4)base=vec3(.86,.83,.76);
+    else base=vec3(.31,.38,.48);
+ }
  gl_Position=vp*vec4(xyz,1.);
 }

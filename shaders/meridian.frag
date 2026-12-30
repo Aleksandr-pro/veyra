@@ -74,6 +74,48 @@ vec3 env(vec3 r,float day,float gold,float over){
  sky=mix(sky,vec3(.37,.43,.50)*(.29+.71*day),over*.67);
  return sky+vec3(1.,.66,.35)*pow(max(0.,dot(r,sun.xyz)),32.)*.59*day*(1.-over);
 }
+// Original outlined sans-serif operator marks. Evaluate the stencil
+// directly on the folds; antialias the edges in metric space without an
+// extra texture, pixel-font staircase, or floating decal geometry.
+float cLine(vec2 p,vec2 a,vec2 b){
+    vec2 v=b-a;return length(p-a-v*clamp(dot(p-a,v)/dot(v,v),0.,1.));
+}
+float cRing(vec2 p,vec2 halfSize,float radius){
+    vec2 k=abs(p)-halfSize+radius;
+    return abs(length(max(k,0.))+min(max(k.x,k.y),0.)-radius);
+}
+float containerInk(vec2 p,int label,float fp){
+    highp uint word=0u;int len=0;
+    if(label==1){word=801u;len=3;}
+    if(label==2){word=554580u;len=5;}
+    if(label==3){word=9032u;len=4;}
+    if(label==4){word=689977u;len=5;}
+    if(len==0)return 0.;
+    vec2 q=vec2(p.x/.82+float(len)*.5,(p.y-1.40)/.48);
+    if(q.x<0.||q.x>=float(len)||abs(q.y)>1.21)return 0.;
+    highp uint g=(word>>uint(int(floor(q.x))*4))&15u;
+    vec2 v=vec2((fract(q.x)-.5)*2.,q.y);
+    vec2 tl=vec2(-.65,.85),tr=vec2(.65,.85),bl=vec2(-.65,-.85),br=vec2(.65,-.85);
+    float left=cLine(v,tl,bl),right=cLine(v,tr,br);
+    float top=cLine(v,tl,tr),bottom=cLine(v,bl,br);
+    float mid=cLine(v,vec2(-.65,0.),vec2(.55,0.));
+    float dist=9.;
+    if(g==1u)dist=min(min(left,right),min(cLine(v,tl,vec2(0.,-.13)),cLine(v,tr,vec2(0.,-.13))));
+    else if(g==2u)dist=min(left,cRing(v,vec2(.65,.85),.39));
+    else if(g==3u){
+        float bowl=cRing(v-vec2(0.,.43),vec2(.65,.42),.30);
+        dist=min(left,min(bowl,cLine(v,vec2(-.02,.015),br)));
+    }else if(g==4u)dist=cRing(v,vec2(.65,.85),.37);
+    else if(g==5u)dist=min(left,min(top,bottom));
+    else if(g==6u)dist=min(min(left,mid),min(top,bottom));
+    else if(g==7u)dist=min(mid,min(cLine(v,bl,vec2(0.,.85)),cLine(v,br,vec2(0.,.85))));
+    else if(g==8u)dist=min(min(left,right),cLine(v,tl,br));
+    else if(g==9u)dist=min(top,cLine(v,vec2(0.,.85),vec2(0.,-.85)));
+    else if(g==10u)dist=min(min(top,bottom),min(mid,min(cLine(v,tl,vec2(-.65,0.)),cLine(v,vec2(.65,0.),br))));
+    float aa=clamp(fp*2.,.012,.25);
+    float ink=1.-smoothstep(.13-aa,.13+aa,dist);
+    return ink*(1.-smoothstep(.09,.24,fp));
+}
 void main(){
  int m=matID;
  if(dyn.w==1.&&dot(clipPlane,vec4(xyz,1.))<.015)discard;
@@ -418,6 +460,61 @@ void main(){
         float lamp=dusk*(smoothstep(2.8,5.05,xyz.y-6.18))*0.18;
         emission+=albedo*vec3(1.,.76,.42)*lamp;
     }
+ }else if(m==182||m==183){
+    // Powder-coated steel over actual folded geometry. Reuse the original
+    // CC0 rusty metal scan, so no extra GPU texture allocations occur.
+    bool axis=mod(facadeSeed,2.)==1.;
+    bool roof=facadeSeed==5.||facadeSeed==6.;
+    vec2 metric=m==182?(roof?(axis?xyz.xz:xyz.zx):vec2(axis?xyz.x:xyz.z,xyz.y-6.)):wall;
+    vec2 tex=metric/1.5;
+    vec3 scan=texture(scans,vec3(tex,3.)).rgb;
+    vec3 bump=texture(normalMap,vec3(tex,3.)).rgb;
+    float grainValue=dot(scan,vec3(.24,.64,.12));
+    float field=texture(variation,metric*vec2(.19,.63)).r;
+    float streak=texture(variation,metric*vec2(1.63,.12)).b;
+    float height=fract((xyz.y-6.+.001)/2.6)*2.6;
+    float edge=1.-smoothstep(.07,.53,min(height,2.6-height));
+    float rust=smoothstep(.52,.73,grainValue*.62+field*.46+streak*.20)*(.32+.68*edge);
+    float fading=.88+.32*field;
+    albedo=base*fading*(.78+.45*grainValue);
+    albedo=mix(albedo,vec3(.31,.16,.086),rust*(m==182?.55:.64));
+    float streakDirt=smoothstep(.53,.85,streak)*(.24+.76*edge);
+    albedo*=1.-streakDirt*.29;
+    float oxidation=smoothstep(.55,.80,field*.52+streak*.48);
+    albedo=mix(albedo,vec3(.45,.28,.16),oxidation*.16);
+    vec3 tangent=up?(facadeSeed==6.?vec3(0.,0.,1.):vec3(1.,0.,0.)):
+        (m==182?(mod(facadeSeed,2.)==1.?vec3(1.,0.,0.):vec3(0.,0.,1.)):vec3(-N.z,0.,N.x));
+    tangent=normalize(tangent-N*dot(tangent,N)+vec3(.00001));
+    vec3 bitangent=normalize(cross(N,tangent));
+    if(dot(bitangent,up?vec3(0.,0.,1.):vec3(0.,1.,0.))<0.)bitangent=-bitangent;
+    vec2 b=(bump.xy*2.-1.)*.24*(1.-wet*.33);
+    N=normalize(N+tangent*b.x+bitangent*b.y);
+    // The medium tier and roof have filtered trapezoid-profile shading;
+    // close wall folds already have their exact geometric normals.
+    if(m==182&&facadeSeed>=3.&&facadeSeed<=6.){
+        float u=fract((facadeUV.x+5.895)/.3684);
+        float blend=1.-smoothstep(.035,.20,fp);
+        float a=smoothstep(.16,.20,u)*(1.-smoothstep(.33,.37,u));
+        float c=smoothstep(.69,.73,u)*(1.-smoothstep(.86,.90,u));
+        float valley=1.-smoothstep(.16,.35,u)+smoothstep(.70,.88,u);
+        N=normalize(N+tangent*(c-a)*.72*blend);
+        albedo*=1.-.33*valley*blend;
+    }
+    if(m==182){
+        float ink=containerInk(facadeUV,int(vehicleSignal.x+.5),fp);
+        vec3 logo=base.r>.79&&base.g>.75?vec3(.13,.18,.20):vec3(.90,.91,.85);
+        albedo=mix(albedo,logo*(.79+.18*field),ink*(1.-rust*.35));
+        if(facadeSeed==7.||facadeSeed==8.)albedo*=.72;
+        else if(facadeSeed>=9.)albedo*=.88;
+    }
+    ao=1.-edge*.12;
+    rough=mix(clamp(.43+.43*bump.b+.24*rust,.40,.91),.29,wet*.68);
+    metal=m==182?.18:.36;
+    albedo*=1.-wet*.12;
+ }else if(m==184){
+    // Contour-matched weathered paint, not lit text or a decal billboard.
+    albedo=base*(.83+.19*texture(variation,wall*3.2).r);
+    rough=.66;metal=.02;
  }else if(m==177){
     float facing=clamp(abs(dot(N,V)),0.,1.);
     float fres=pow(1.-facing,4.);

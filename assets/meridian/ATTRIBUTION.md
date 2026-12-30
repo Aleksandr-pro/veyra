@@ -30,3 +30,6 @@ Original native warehouse geometry and stencil lettering, no third-party buildin
 - [Rusty Metal Shutter](https://polyhaven.com/a/rusty_metal_shutter) — Charlotte Baglioni / Poly Haven; 1.90 m repeat.
 - [Concrete Wall 008](https://polyhaven.com/a/concrete_wall_008) — Charlotte Baglioni (photography), Dario Barresi (processing) / Poly Haven; 2.71 m repeat.
 Original 1K diffuse, AO, normal GL, roughness and displacement maps. The mobile packer resamples the diffuse and normal/roughness pairs to 640² and packs the three displacement maps into one RGB texture. Existing corrugated roof scan reused. [Poly Haven CC0 license](https://polyhaven.com/license). See `tools/pack_warehouse_materials.py`.
+
+## Port containers (0.8.8)
+Original native folded-sheet intermodal container models, fictional operator names, original stencil and serial artwork. Reuses the existing [Rusty Metal](https://polyhaven.com/a/rusty_metal) photo scan by Rob Tuytel / Poly Haven (CC0, 1.5 m repeat) for paint wear, roughness and micro-normal variation; there are no external model downloads or additional texture arrays.

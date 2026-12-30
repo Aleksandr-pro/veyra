@@ -2,6 +2,7 @@
 //! Addresses are shared by streaming, collision generation and the road atlas.
 mod architecture;
 mod warehouse;
+mod containers;
 mod stream_mesh;
 mod facades;
 #[allow(dead_code)]
