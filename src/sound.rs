@@ -1,11 +1,12 @@
 // Procedural engine, driveline, scrub and air noise. No samples or music.
 // The mixer owns its oscillator state. The game only writes atomic parameters.
-use crate::physics::Car;
+use crate::{physics::Car, road::Material};
 use std::sync::atomic::{AtomicU32, Ordering};
 static RPM: AtomicU32 = AtomicU32::new(930);
 static LOAD: AtomicU32 = AtomicU32::new(0);
 static SKID: AtomicU32 = AtomicU32::new(0);
 static SPEED: AtomicU32 = AtomicU32::new(0);
+static HIT: AtomicU32 = AtomicU32::new(0);
 static VOLUME: AtomicU32 = AtomicU32::new(0);
 pub struct Audio {
     #[cfg(target_os = "android")]
@@ -29,6 +30,7 @@ impl Audio {
         }
     }
     pub fn quiet(&mut self) {
+        HIT.store(0, Ordering::Relaxed);
         VOLUME.store(0, Ordering::Relaxed);
         #[cfg(target_os = "android")]
         {
@@ -63,6 +65,16 @@ impl Audio {
         LOAD.store((car.throttle * 100.) as u32, Ordering::Relaxed);
         SKID.store((car.skid * 100.) as u32, Ordering::Relaxed);
         SPEED.store((car.speed() * 10.) as u32, Ordering::Relaxed);
+        let timbre = match car.hit_kind {
+            Material::Rail => 1,
+            Material::Post => 2,
+            Material::Wood => 3,
+            Material::Masonry | Material::Rock => 4,
+        };
+        HIT.store(
+            (timbre << 16) | (car.impact * 1000.) as u32,
+            Ordering::Relaxed,
+        );
         VOLUME.store(1, Ordering::Relaxed);
     }
 }
@@ -76,6 +88,9 @@ pub struct Synth {
     gain: f32,
     low: f32,
     random: u32,
+    last_hit: f32,
+    strike: f32,
+    hit_phase: f32,
 }
 impl Synth {
     pub fn fill(&mut self, out: &mut [f32], rate: f32) {
@@ -85,6 +100,24 @@ impl Synth {
         let speed = SPEED.load(Ordering::Relaxed) as f32 * 0.1;
         let gain = VOLUME.load(Ordering::Relaxed) as f32;
         let tau = std::f32::consts::TAU;
+        // Trigger only on a rising edge, not every frame spent against a wall.
+        let event = HIT.load(Ordering::Relaxed);
+        let level = (event & 65535) as f32 * 0.001;
+        if level > self.last_hit + 0.035 {
+            self.strike = level;
+            self.hit_phase = 0.;
+        }
+        self.last_hit = level;
+        if gain == 0. {
+            self.strike = 0.;
+        }
+        let (tone, ring, decay) = match event >> 16 {
+            1 => (104., 0.34, 18.),
+            2 => (132., 0.26, 22.),
+            3 => (81., 0.07, 26.),
+            _ => (63., 0.04, 28.),
+        };
+        let fade = (-decay / rate).exp();
         for v in out {
             self.rpm += (rpm - self.rpm) * 0.003;
             self.gas += (gas - self.gas) * 0.001;
@@ -110,10 +143,23 @@ impl Synth {
                 + (p * 12.).sin() * 0.097
                 + self.low * 0.41;
             let tire = (self.whine.sin() * 0.4 + self.low * 1.1 + noise * 0.17) * self.skid;
+            let mut thud = 0.;
+            if self.strike > 0.0005 {
+                self.hit_phase += tone * tau * (1. + self.strike * 0.53) / rate;
+                let p = self.hit_phase;
+                thud = self.strike
+                    * (0.38 * p.sin()
+                        + ring * (p * 5.39).sin()
+                        + self.low * 0.48
+                        + noise * 0.31 * self.strike);
+                self.strike *= fade;
+            }
             *v = self.gain
                 * (motor * (0.062 + 0.15 * self.gas + self.rpm * 0.000008)
                     + tire * 0.153
-                    + self.low * speed.min(70.) * 0.0023);
+                    + self.low * speed.min(70.) * 0.0023
+                    + thud)
+                    .clamp(-1., 1.);
         }
     }
 }

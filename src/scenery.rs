@@ -232,23 +232,42 @@ pub fn build(w: &mut World) -> MapMesh {
                 m.quad(v, u, next, outer, ROCK | 0x9a886f);
                 m.quad(v, u, u - Y * 0.54, v - Y * 0.54, 0x524e49);
             }
-            if other || open {
+            // Wrap the seaward rail around the drift pad, keeping both
+            // access roads open. Mesh and contact share the same endpoints.
+            let pad_rail = path_id == 0 && open && p.x > 180.;
+            if (other || open) && !pad_rail {
                 continue;
             }
-            strip(m, -0.153, -0.042, 0.048, STRIPE | 0xffd581);
-            if i % 4 < 2 {
-                strip(m, 0.058, 0.168, 0.049, STRIPE | 0xffd581);
+            if !pad_rail {
+                strip(m, -0.153, -0.042, 0.048, STRIPE | 0xffd581);
+                if i % 4 < 2 {
+                    strip(m, 0.058, 0.168, 0.049, STRIPE | 0xffd581);
+                }
             }
             for s in [-1., 1.] {
-                strip(
-                    m,
-                    (WIDTH - 0.35) * s,
-                    (WIDTH - 0.15) * s,
-                    0.047,
-                    STRIPE | 0xfff6de,
-                );
-                let edge = road_point(p + (WIDTH + 0.63) * a * s);
-                let next = road_point(q + (WIDTH + 0.63) * c * s);
+                if pad_rail && s < 0. {
+                    continue;
+                }
+                if !pad_rail {
+                    strip(
+                        m,
+                        (WIDTH - 0.35) * s,
+                        (WIDTH - 0.15) * s,
+                        0.047,
+                        STRIPE | 0xfff6de,
+                    );
+                }
+                let outside = |mut v: Vec3| {
+                    if pad_rail {
+                        let dx = ((PLAZA_R + 1.25).powi(2) - (v.z - PLAZA.y).powi(2))
+                            .max(0.)
+                            .sqrt();
+                        v.x = v.x.max(PLAZA.x + dx);
+                    }
+                    road_point(v)
+                };
+                let edge = outside(p + (WIDTH + 0.63) * a * s);
+                let next = outside(q + (WIDTH + 0.63) * c * s);
                 let wall = path_id == 0
                     && ((s > 0. && (p.x > 165. || p.z.abs() > 250. || p.x < -210.))
                         || (s < 0. && p.x > 160. && p.z > 40.));
@@ -304,8 +323,9 @@ pub fn build(w: &mut World) -> MapMesh {
                     if i % 3 == 0 {
                         m.block(edge + Y * 0.69, vec3(0.185, 0.094, 0.185), 0xf29f43);
                     }
-                    w.obstacle(edge.xz(), 0.31);
-                    w.obstacle(edge.lerp(next, 0.5).xz(), 0.31);
+                    w.barrier(edge.xz(), next.xz(), 0.31, Material::Rail);
+                    w.reserve(edge.xz(), 0.31);
+                    w.reserve(edge.lerp(next, 0.5).xz(), 0.31);
                 } else if i % 4 == 0 {
                     m.block(edge, vec3(0.14, 1.6, 0.14), 0xe0d8be);
                     m.block(edge + Y * 0.63, vec3(0.15, 0.17, 0.15), 0x2d3136);

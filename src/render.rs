@@ -470,7 +470,7 @@ impl Renderer {
                     mat(self.scene.model, cam.body);
                     self.body.all();
                     for (i, (x, y)) in AXLES.iter().copied().enumerate() {
-                        let steer = if i < 2 { -g.car.steer } else { 0. };
+                        let steer = -g.car.wheel_steer(i);
                         let height = g.car.ride.wheel_bottom(i) + 0.028 + RADIUS;
                         let wheel = Mat4::from_translation(lift(g.car.pos, height))
                             * Mat4::from_rotation_y(-g.car.yaw)

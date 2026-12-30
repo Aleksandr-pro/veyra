@@ -130,7 +130,7 @@ fn tree(b: &mut Builder, w: &mut World, p: Vec2, kind: usize, rng: &mut Rng) {
             }
         }
     }
-    w.obstacle(p, radius);
+    w.post(p, radius, Material::Wood);
 }
 
 pub(super) fn populate(b: &mut Builder, w: &mut World, houses: &[Vec2]) {
@@ -234,6 +234,9 @@ pub(super) fn populate(b: &mut Builder, w: &mut World, houses: &[Vec2]) {
         let size = rng.range(0.32, 1.04);
         if rng.next_f() > 0.66 {
             m.oval(base, vec3(1.53, 0.84, 1.24) * size, ROCK | 0x837768, 5);
+            if size > 0.58 {
+                w.barrier(p, p, size * 1.15, Material::Rock);
+            }
         } else {
             for _ in 0..8 {
                 let axis = forward(rng.range(0., TAU));

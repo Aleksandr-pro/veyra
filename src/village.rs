@@ -487,11 +487,12 @@ pub(super) fn build(b: &mut Builder, w: &mut World, p: Vec2, id: usize, coastal:
                     (34 << 24) | 0x3b5835,
                 );
             }
-            w.obstacle(tree.xz(), 0.17);
+            w.post(tree.xz(), 0.14, Material::Wood);
             let length = width - 1.48;
             let center = entry + l * (1.34 + length * 0.5) + front * (run * 0.76);
             let y = w.ground(center.xz()) + 0.61;
             let planter = lift(center.xz(), y);
+            w.walls(center.xz(), side.xz() * length * 0.5, front.xz() * 0.56);
             fine.obb(
                 planter - Y * 1.15,
                 side * length,
@@ -541,15 +542,21 @@ pub(super) fn build(b: &mut Builder, w: &mut World, p: Vec2, id: usize, coastal:
             }
         }
     }
+    w.walls(p, side.xz() * (width + 0.11), front.xz() * (depth + 0.11));
+    w.walls(
+        entry.xz() + front.xz() * run * 0.5,
+        side.xz() * 1.04,
+        front.xz() * run * 0.5,
+    );
     for i in 0..(run / 1.45).ceil() as i32 {
         let q = (entry + front * (0.4 + 1.45 * i as f32)).xz();
         if w.road_distance(q) > 9. {
-            w.obstacle(q, 0.97);
+            w.reserve(q, 0.97);
         }
     }
     for xx in [-0.65, 0., 0.65] {
         for zz in [-0.5, 0.5] {
-            w.obstacle(p + (side * width * xx + front * depth * zz).xz(), 2.42);
+            w.reserve(p + (side * width * xx + front * depth * zz).xz(), 2.42);
         }
     }
     b.here(base, false).0.extend(m.0);

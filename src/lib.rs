@@ -311,7 +311,10 @@ impl Game {
         };
         for t in &self.touches {
             match t.kind {
-                Action::Steer => input.steer = ((t.p.x - 178.) / 72.).clamp(-1., 1.),
+                Action::Steer => {
+                    let dx = t.p.x - 178.;
+                    input.steer = dx.signum() * ((dx.abs() - 4.) / 67.).clamp(0., 1.);
+                }
                 Action::Gas => input.gas = 1.,
                 Action::Brake => input.brake = 1.,
                 Action::Hand => input.hand = true,
@@ -327,7 +330,8 @@ impl Game {
         let slip = self.car.slide;
         let loose = smooth((slip.abs() - 0.11) / 0.44);
         let target = self.car.yaw + slip * (0.39 + loose * 0.29);
-        let road_grade = suspension::Suspension::plane(self.car.ride.ground).y.atan();
+        // A cliff under airborne wheels must not pitch the camera.
+        let road_grade = self.car.ride.pitch.atan().clamp(-0.27, 0.27);
         self.view_pitch += (road_grade - self.view_pitch) * (1. - (-DT * 7.5).exp());
         self.view_yaw = wrap(
             self.view_yaw + wrap(target - self.view_yaw) * (1. - (-DT * (9.2 - loose * 3.4)).exp()),
@@ -337,7 +341,11 @@ impl Game {
             self.look_up *= 0.964;
         }
         let angle = slip.abs().to_degrees();
-        if (10.0..77.0).contains(&angle)
+        if self.car.impact > 0.5 {
+            self.combo = 0.;
+            self.angle = 0.;
+            self.grace = 0.;
+        } else if (10.0..77.0).contains(&angle)
             && self.car.speed() > 7.
             && self.world.road_distance(self.car.pos) < WIDTH
         {
@@ -347,7 +355,7 @@ impl Game {
             self.angle = angle;
         } else {
             self.grace -= DT;
-            if self.grace <= 0. || self.car.impact > 0.5 {
+            if self.grace <= 0. {
                 self.combo = 0.;
                 self.angle = 0.;
             }

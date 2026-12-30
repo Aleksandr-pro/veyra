@@ -2,6 +2,8 @@
 // local lateral slip and load. Residual grip is shared by longitudinal/lateral forces.
 use crate::{road::*, suspension::Suspension};
 use glam::{vec2, Vec2};
+#[path = "contact.rs"]
+mod contact;
 pub const DT: f32 = 1. / 120.;
 pub(crate) const MASS: f32 = 1530.;
 const IZ: f32 = 2420.;
@@ -50,6 +52,7 @@ pub struct Car {
     pub brake: f32,
     pub distance: f32,
     pub impact: f32,
+    pub hit_kind: Material,
     shift: f32,
     back_timer: f32,
 }
@@ -76,6 +79,7 @@ impl Car {
             brake: 0.,
             distance: 0.,
             impact: 0.,
+            hit_kind: Material::Post,
             shift: 0.,
             back_timer: 0.,
         }
@@ -86,6 +90,13 @@ impl Car {
         c.ride
             .initialize(AXLES.map(|(x, y)| world.terrain(pos + right(f) * x + f * y)));
         c
+    }
+    pub fn wheel_steer(&self, i: usize) -> f32 {
+        if i >= 2 {
+            return 0.;
+        }
+        let t = self.steer.tan();
+        t.atan2(1. - AXLES[i].0 * t / (FRONT + REAR))
     }
     pub fn speed(&self) -> f32 {
         self.vel.length()
@@ -125,12 +136,20 @@ impl Car {
         let assist = if cmd.drift { 0.65 } else { 0.79 };
         let max_lock = 0.085 + 0.56 / (1. + (speed / 11.).powi(2));
         let counter = if u > 1. {
-            sideslip * assist - self.spin * 0.052
+            smooth((u - 3.) / 6.) * (sideslip * assist - self.spin * 0.052)
         } else {
             0.
         };
-        let desired = (cmd.steer.clamp(-1., 1.) * max_lock + counter).clamp(-0.65, 0.65);
-        self.steer = approach(self.steer, desired, (2.9 - speed * 0.054).max(0.85));
+        let stick = cmd.steer.clamp(-1., 1.);
+        let steering = stick * (0.68 + 0.32 * stick.abs());
+        let desired = (steering * max_lock + counter).clamp(-0.65, 0.65);
+        let centering = (self.steer - desired) * self.steer > 0.;
+        let rate = (2.9 - speed * 0.054).max(0.85) * if centering { 1.24 } else { 1. };
+        self.steer = approach(
+            self.steer,
+            desired,
+            rate.min((desired - self.steer).abs() * 16.),
+        );
         let avg = (self.wheels[2].omega + self.wheels[3].omega) * 0.5;
         let get_rpm = |g: usize| avg.abs() * RATIOS[g] * 3.66 * 9.5493;
         self.shift = (self.shift - DT).max(0.);
@@ -169,6 +188,14 @@ impl Car {
             * self.throttle
             * limit
             * if self.reverse { -0.52 } else { 1. };
+        let torque = if cmd.drift {
+            torque
+        } else {
+            // Ramp the available launch torque in Sport rather than spinning
+            // both rear wheels as soon as the driver touches the pedal.
+            let cap = 2580. + 4800. * smooth(speed / 9.);
+            torque.clamp(-cap, cap)
+        };
         let diff = ((self.wheels[2].omega - self.wheels[3].omega) * 29.).clamp(-620., 620.);
         let patches = AXLES.map(|(x, y)| {
             let p = self.pos + r * x + f * y;
@@ -180,6 +207,7 @@ impl Car {
         let mut forces = vec2(-v.abs() * v * 0.8, -u.abs() * u * 0.405);
         let mut moment = 0.;
         let mut skid: f32 = 0.;
+        let angles = [self.wheel_steer(0), self.wheel_steer(1), 0., 0.];
         for (i, w) in self.wheels.iter_mut().enumerate() {
             let (x, y) = AXLES[i];
             let front = i < 2;
@@ -200,11 +228,7 @@ impl Car {
                     grip
                 };
             let cap = rain * load * mu;
-            let angle = if front {
-                self.steer * (1. + 0.27 * x * self.steer)
-            } else {
-                0.
-            };
+            let angle = angles[i];
             let (s, c) = angle.sin_cos();
             let lon = u - self.spin * x;
             let lat = v + self.spin * y;
@@ -294,28 +318,26 @@ impl Car {
                 w.omega = 0.;
             }
         }
-        self.yaw = wrap(self.yaw + self.spin * DT);
-        self.pos += self.vel * DT;
+        // At walking speed project toward rolling about the rear axle.
+        // The inertia-weighted projection cannot create kinetic energy and
+        // fades out with speed, tyre unloading, handbrake or impact.
+        if !cmd.hand && speed < 7. && self.impact < 0.05 {
+            let k = self.steer.tan() / (FRONT + REAR);
+            let side = k * REAR;
+            let weight = IZ / MASS;
+            let rolling = (self.vel.dot(f + r * side) + self.spin * weight * k)
+                / (1. + side * side + weight * k * k);
+            let grip = self.ride.loads.iter().copied().fold(f32::MAX, f32::min);
+            let blend = (1. - smooth((speed - 2.5) / 4.5)) * smooth(grip / 1700.) * 0.36;
+            self.vel = self.vel.lerp((f + r * side) * rolling, blend);
+            self.spin += (k * rolling - self.spin) * blend;
+        }
         self.distance += speed * DT;
         self.slide = if u > 2. { sideslip } else { 0. };
         self.skid = skid;
         self.impact = (self.impact - DT * 2.4).max(0.);
-        for offset in [-1.21, 0., 1.21] {
-            let center = self.pos + offset * f;
-            for b in world.nearby(center) {
-                let delta = self.pos + offset * f - b.center;
-                let dist = delta.length();
-                if dist < b.radius + 0.99 && dist > 0.0001 {
-                    let normal = delta / dist;
-                    self.pos += normal * (b.radius + 0.99 - dist);
-                    let closing = self.vel.dot(normal).min(0.);
-                    self.vel -= normal * closing * 1.16;
-                    self.spin =
-                        (self.spin - 0.16 * closing * offset * normal.dot(r)).clamp(-2., 2.);
-                    self.impact = self.impact.max((-closing * 0.07).min(1.));
-                }
-            }
-        }
+        self.bank(world, f);
+        self.integrate(world);
     }
     fn vel_to_local(&self) -> Vec2 {
         let f = forward(self.yaw);

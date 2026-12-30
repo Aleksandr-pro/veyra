@@ -20,6 +20,7 @@ const WHEELBASE: f32 = FRONT + REAR;
 const INERTIA: Vec3 = Vec3::new(MASS, 2350., 645.);
 const DROOP: f32 = 0.107;
 const BUMP: f32 = 0.075;
+const STOP: f32 = BUMP + 0.035;
 impl Suspension {
     pub fn plane(h: [f32; 4]) -> Vec3 {
         let f = (h[0] + h[1]) * 0.5;
@@ -42,7 +43,7 @@ impl Suspension {
     pub fn wheel_bottom(&self, i: usize) -> f32 {
         let (x, y) = AXLES[i];
         let neutral = self.height + self.pitch * y + self.roll * x;
-        self.ground[i].clamp(neutral - DROOP, neutral + BUMP + 0.035)
+        self.ground[i].clamp(neutral - DROOP, neutral + STOP)
     }
     pub fn step(&mut self, surface: [f32; 4], acceleration: Vec2, speed: f32) {
         if !self.ready {
@@ -55,7 +56,8 @@ impl Suspension {
         );
         let mut rates = [0.; 4];
         for (i, &(x, y)) in AXLES.iter().enumerate() {
-            self.travel[i] = surface[i] - (self.height + self.pitch * y + self.roll * x);
+            self.travel[i] = (surface[i] - (self.height + self.pitch * y + self.roll * x))
+                .clamp(-DROOP - 0.001, STOP);
             let road_velocity = ((surface[i] - self.ground[i]) / DT).clamp(-7., 7.);
             rates[i] = road_velocity - self.velocity.dot(vec3(1., y, x));
         }
@@ -76,13 +78,42 @@ impl Suspension {
             self.loads[i] = load;
             force += vec3(1., y, x) * load;
         }
+        let grade_rate = (Self::plane(surface).x - Self::plane(self.ground).x) / DT;
         self.ground = surface;
         self.velocity += force / INERTIA * DT;
         self.velocity = self
             .velocity
             .clamp(vec3(-22., -2.8, -2.8), vec3(22., 2.8, 2.8));
+        // The road may rise faster than the springs can track. Recover
+        // geometry below with a non-elastic stop, never a launch impulse.
+        if self.loads.iter().any(|&load| load > 0.) {
+            let follow = grade_rate.clamp(0., 3.3);
+            self.velocity.x = self.velocity.x.min(follow + 1.05);
+        }
         self.height += self.velocity.x * DT;
         self.pitch = (self.pitch + self.velocity.y * DT).clamp(-0.54, 0.54);
         self.roll = (self.roll + self.velocity.z * DT).clamp(-0.54, 0.54);
+        // Project the rigid chassis out of travel beyond the compression
+        // stops. Correct pose separately from momentum. Landings dissipate
+        // downward velocity without reflecting it back into heave.
+        let plane = Self::plane(surface);
+        let excess = plane.x - self.height - STOP;
+        if excess > 0. {
+            self.height += excess;
+            self.velocity.x = self.velocity.x.max(grade_rate.clamp(-12., 0.));
+        }
+        for _ in 0..2 {
+            for (i, &(x, y)) in AXLES.iter().enumerate() {
+                let pen = surface[i] - self.height - self.pitch * y - self.roll * x - STOP;
+                if pen <= 0. {
+                    continue;
+                }
+                let inv = vec3(1., y, x) / INERTIA;
+                let delta = inv * (pen / vec3(1., y, x).dot(inv));
+                self.height += delta.x;
+                self.pitch = (self.pitch + delta.y).clamp(-0.54, 0.54);
+                self.roll = (self.roll + delta.z).clamp(-0.54, 0.54);
+            }
+        }
     }
 }

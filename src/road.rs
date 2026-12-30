@@ -137,6 +137,22 @@ pub struct Obstacle {
     pub center: Vec2,
     pub radius: f32,
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Material {
+    Rail,
+    Masonry,
+    Wood,
+    Post,
+    Rock,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Barrier {
+    pub a: Vec2,
+    pub b: Vec2,
+    pub radius: f32,
+    pub kind: Material,
+}
 const SIZE: usize = 40;
 fn cell(x: f32) -> usize {
     ((x / 24.).floor() as i32 + 20).clamp(0, 39) as usize
@@ -159,6 +175,7 @@ pub struct World {
     segments: Vec<Segment>,
     buckets: Vec<Vec<usize>>,
     solids: Vec<Vec<Obstacle>>,
+    barriers: Vec<Vec<Barrier>>,
 }
 impl Default for World {
     fn default() -> Self {
@@ -201,6 +218,7 @@ impl World {
             segments,
             buckets,
             solids: vec![vec![]; SIZE * SIZE],
+            barriers: vec![vec![]; SIZE * SIZE],
         };
         world.bed = (0..GRID * GRID)
             .map(|i| {
@@ -321,6 +339,14 @@ impl World {
         land + (-6. - land) * sea * smooth((d - 8.6) / 12.)
     }
     pub fn obstacle(&mut self, p: Vec2, r: f32) {
+        self.post(p, r, Material::Post);
+    }
+    pub(crate) fn post(&mut self, p: Vec2, r: f32, kind: Material) {
+        self.reserve(p, r);
+        self.barrier(p, p, r, kind);
+    }
+    // Camera and planting clearance can use the old cheap circular proxies.
+    pub(crate) fn reserve(&mut self, p: Vec2, r: f32) {
         let pad = r + 4.;
         for x in cell(p.x - pad)..=cell(p.x + pad) {
             for z in cell(p.y - pad)..=cell(p.y + pad) {
@@ -330,6 +356,25 @@ impl World {
                 });
             }
         }
+    }
+    // The lookup is at the centre of mass. Pad for full chassis reach.
+    pub fn barrier(&mut self, a: Vec2, b: Vec2, radius: f32, kind: Material) {
+        let lo = a.min(b) - (radius + 3.);
+        let hi = a.max(b) + (radius + 3.);
+        for x in cell(lo.x)..=cell(hi.x) {
+            for z in cell(lo.y)..=cell(hi.y) {
+                self.barriers[x + SIZE * z].push(Barrier { a, b, radius, kind });
+            }
+        }
+    }
+    pub(crate) fn walls(&mut self, p: Vec2, u: Vec2, v: Vec2) {
+        for s in [-1., 1.] {
+            self.barrier(p + u * s - v, p + u * s + v, 0.04, Material::Masonry);
+            self.barrier(p + v * s - u, p + v * s + u, 0.04, Material::Masonry);
+        }
+    }
+    pub(crate) fn barriers(&self, p: Vec2) -> &[Barrier] {
+        &self.barriers[idx(p)]
     }
     pub fn nearby(&self, p: Vec2) -> &[Obstacle] {
         &self.solids[idx(p)]
