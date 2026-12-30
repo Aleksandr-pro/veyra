@@ -19,6 +19,7 @@ pub struct MapMesh {
 struct Builder {
     cells: Vec<Mesh>,
     far: Vec<Mesh>,
+    trim: Vec<Mesh>,
 }
 impl Builder {
     fn here(&mut self, p: Vec3, fine: bool) -> &mut Mesh {
@@ -29,7 +30,13 @@ impl Builder {
         let mut tiles = Vec::new();
         let mut count = 0;
         let mut blocks = Vec::new();
-        for (i, b) in self.cells.into_iter().chain(self.far).enumerate() {
+        for (i, b) in self
+            .cells
+            .into_iter()
+            .chain(self.far)
+            .chain(self.trim)
+            .enumerate()
+        {
             if b.0.is_empty() {
                 continue;
             }
@@ -48,8 +55,10 @@ impl Builder {
                     520.
                 } else if i < 392 {
                     152.
-                } else {
+                } else if i < 464 {
                     2700.
+                } else {
+                    84.
                 },
             });
             count += b.0.len();
@@ -63,9 +72,12 @@ impl Builder {
     }
 }
 
+#[path = "village.rs"]
+mod village;
 pub fn build(w: &mut World) -> MapMesh {
     let mut b = Builder {
         cells: (0..392).map(|_| Mesh::default()).collect(),
+        trim: Vec::new(),
         far: (0..72).map(|_| Mesh::default()).collect(),
     };
     let mut rng = Rng(46295);
@@ -231,7 +243,30 @@ pub fn build(w: &mut World) -> MapMesh {
                 let wall = path_id == 0
                     && ((s > 0. && (p.x > 165. || p.z.abs() > 250. || p.x < -210.))
                         || (s < 0. && p.x > 160. && p.z > 40.));
-                if wall {
+                let village_walk =
+                    path_id == 0 && s < 0. && p.x > 180. && (45.0..166.).contains(&p.z);
+                if village_walk {
+                    let inner = edge - a * s * 0.06;
+                    let end = next - c * s * 0.06;
+                    let outer = road_point(edge + a * s * 1.56);
+                    let last = road_point(next + c * s * 1.56);
+                    m.quad(
+                        inner + Y * 0.14,
+                        end + Y * 0.14,
+                        last + Y * 0.14,
+                        outer + Y * 0.14,
+                        village::STONE | 0xb6ac9f,
+                    );
+                    for (v, u) in [(inner, end), (outer, last), (inner, outer), (end, last)] {
+                        m.quad(
+                            v + Y * 0.14,
+                            u + Y * 0.14,
+                            u - Y * 0.58,
+                            v - Y * 0.58,
+                            BRICK | 0xb4ab97,
+                        );
+                    }
+                } else if wall {
                     let col = if i % 3 == 0 { 0xb7a98c } else { 0xd5c8ad };
                     let along = (next - edge).normalize() * 0.022;
                     m.beam(
@@ -267,7 +302,7 @@ pub fn build(w: &mut World) -> MapMesh {
                     m.block(edge + Y * 0.63, vec3(0.15, 0.17, 0.15), 0x2d3136);
                     m.block(edge + Y * 0.64, vec3(0.16, 0.085, 0.16), 0xf1783e);
                 }
-                if i % 13 == 5 && s < 0. && (path_id == 0 || path_id == 2) {
+                if !village_walk && i % 13 == 5 && s < 0. && (path_id == 0 || path_id == 2) {
                     let foot = edge - a * 0.37;
                     m.pipe(foot - Y, foot + Y * 7.9, 0.103, 0.064, 0x373d42, 7);
                     m.pipe(
@@ -363,91 +398,28 @@ pub fn build(w: &mut World) -> MapMesh {
         {
             continue;
         }
-        // Probe the footprint rather than extruding every facade down from the centre.
-        let mut low = f32::MAX;
-        let mut high = f32::MIN;
-        for x in -3..=3 {
-            for z in -3..=3 {
-                let ground = w.ground(p + vec2(x as f32 * 2., z as f32 * 1.5));
-                low = low.min(ground);
-                high = high.max(ground);
+        if village::build(&mut b, w, p, houses.len(), false) {
+            houses.push(p);
+            // Keep layout choices separate from the placement sequence.
+            for _ in 0..3 {
+                rng.next_f();
             }
         }
-        if low < 1.25 || high - low > 5.8 {
-            continue;
-        }
-        houses.push(p);
-        let pos = lift(p, high + 0.22);
-        let height = rng.range(4., 12.);
-        let col = [0xead9bb, 0xedd6a1, 0xd38c65, 0xd4b390, 0xffeed0, 0xd9997c]
-            [(rng.next_f() * 6.) as usize];
-        let m = b.here(pos, false);
-        let depth = pos.y - low + 1.6;
-        m.block(
-            pos - Y * (depth * 0.5),
-            vec3(12.34, depth, 9.34),
-            ROCK | 0x958774,
-        );
-        m.block(pos, vec3(12.49, 0.19, 9.49), BRICK | 0xc5bca6);
-        m.block(pos + Y * (height * 0.5), vec3(12., height, 9.), BRICK | col);
-        let top = pos + Y * height;
-        m.block(top, vec3(12.7, 0.27, 9.7), 0xf3e3c1);
-        let l = top - X * 5. + Y * 2.4;
-        let h = top + X * 5. + Y * 2.4;
-        let clay = (19 << 24) | tint(0xa34729, rng.range(0.8, 1.28));
-        for s in [-1., 1.] {
-            m.quad(
-                l,
-                h,
-                top + X * 6.5 + Z * 5. * s,
-                top - X * 6.5 + Z * 5. * s,
-                clay,
-            );
-            m.tri(
-                top + X * 6.5 * s + Z * 5.,
-                top + X * 6.5 * s - Z * 5.,
-                top + X * 5. * s + Y * 2.4,
-                clay,
-            );
-        }
-        m.block(
-            top + X * 3.9 + Y * 1.52 + Z * 1.5,
-            vec3(0.72, 3.25, 0.85),
-            0xdec6ac,
-        );
-        for i in -2i32..=2 {
-            for k in 0..(height / 3.) as i32 {
-                let o = top - Y * (1.82 + k as f32 * 3.) + X * i as f32 * 2.26;
-                for sign in [-1., 1.] {
-                    let panel = |m: &mut Mesh, center: Vec3, x: Vec3, y: Vec3, col| {
-                        m.quad(
-                            center - x - y,
-                            center + x - y,
-                            center + x + y,
-                            center - x + y,
-                            col,
-                        )
-                    };
-                    if i.abs() < 2 {
-                        panel(
-                            m,
-                            top - Y * (1.82 + k as f32 * 3.) + Z * i as f32 * 2.5 + X * 6.04 * sign,
-                            Z * 0.592,
-                            Y * 0.845,
-                            (18 << 24) | 0x294049,
-                        );
-                    }
-                    let a = o + Z * 4.55 * sign;
-                    panel(m, a, X * 0.57, Y * 0.845, (18 << 24) | 0x273744);
-                    panel(m, a - Y * 0.92, X * 0.74, Y * 0.076, 0xeedcb9);
-                    panel(m, a + Z * 0.026 * sign, X * 0.037, Y * 0.849, 0xb8a890);
-                }
-            }
-        }
-        for xx in [-4., 0., 4.] {
-            for zz in [-2.3, 2.3] {
-                w.obstacle(p + vec2(xx, zz), 2.42);
-            }
+    }
+    for (i, p) in [
+        vec2(214., 107.),
+        vec2(214., 64.),
+        vec2(215., 126.),
+        vec2(215., 86.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if w.road_distance(p) > 16.
+            && houses.iter().all(|q| p.distance(*q) > 16.)
+            && village::build(&mut b, w, p, 100 + i, true)
+        {
+            houses.push(p);
         }
     }
     let mut trees = vec![];
@@ -456,7 +428,7 @@ pub fn build(w: &mut World) -> MapMesh {
         let dist = w.road_distance(p);
         if dist < 9.7
             || w.terrain(p) < 2.
-            || houses.iter().any(|q| p.distance(*q) < 8.4)
+            || houses.iter().any(|q| p.distance(*q) < 10.5)
             || (p.x > 213. && p.y > -100. && p.x > w.nearest(p).pos.x)
         {
             continue;
@@ -473,9 +445,10 @@ pub fn build(w: &mut World) -> MapMesh {
         ));
     }
     for (p, kind) in trees {
-        if w.road_distance(p) < 9.
+        if (p.x > 219. && p.x < 234. && (47.0..156.).contains(&p.y))
+            || w.road_distance(p) < 9.
             || w.ground(p) < 1.2
-            || houses.iter().any(|q| p.distance(*q) < 8.4)
+            || houses.iter().any(|q| p.distance(*q) < 10.5)
         {
             continue;
         }
@@ -520,7 +493,11 @@ pub fn build(w: &mut World) -> MapMesh {
     for _ in 0..3200 {
         let p = vec2(rng.range(-332., 264.), rng.range(-320., 330.));
         let d = w.road_distance(p);
-        if !(7.85..37.).contains(&d) || w.terrain(p) < 0.5 {
+        if !(7.85..37.).contains(&d)
+            || w.terrain(p) < 0.5
+            || houses.iter().any(|q| p.distance(*q) < 9.)
+            || (p.x > 219. && p.x < 234. && (47.0..156.).contains(&p.y))
+        {
             continue;
         }
         let base = lift(p, w.ground(p) - 0.14);

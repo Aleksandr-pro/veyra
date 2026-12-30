@@ -5,7 +5,7 @@ struct Map {
     w: u16,
     h: u16,
 }
-const MAPS: [Map; 4] = [
+const MAPS: [Map; 5] = [
     Map {
         data: include_bytes!("../assets/materials/pavement.jpg"),
         w: 1024,
@@ -26,6 +26,11 @@ const MAPS: [Map; 4] = [
         w: 1536,
         h: 768,
     },
+    Map {
+        data: include_bytes!("../assets/materials/architecture.jpg"),
+        w: 768,
+        h: 768,
+    },
 ];
 fn rgb(map: &Map) -> Vec<u8> {
     let mut decoder = jpeg_decoder::Decoder::new(map.data);
@@ -35,7 +40,7 @@ fn rgb(map: &Map) -> Vec<u8> {
     assert_eq!(bytes.len(), map.w as usize * map.h as usize * 3);
     bytes
 }
-pub(super) unsafe fn upload() -> [u32; 4] {
+pub(super) unsafe fn upload() -> [u32; 5] {
     std::array::from_fn(|i| {
         let map = &MAPS[i];
         let pixels = rgb(map);

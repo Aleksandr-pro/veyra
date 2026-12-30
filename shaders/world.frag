@@ -4,6 +4,15 @@ precision highp sampler2DShadow;
 in vec3 xyz,n;
 in vec4 base;
 in float lateral;
+in vec2 panelUV;
+uniform sampler2D masonry;
+// Window frame in local panel coordinates, independent of facade orientation.
+float band(float x,float halfWidth,float aa){
+ return 1.-smoothstep(halfWidth-aa,halfWidth+aa,abs(x));
+}
+float frame(vec2 p,vec2 size,float aa) {
+ return 1.-smoothstep(-aa,aa,max(abs(p.x)-size.x,abs(p.y)-size.y));
+}
 uniform sampler2D pavement,variation,ground,panorama;
 out vec4 pixel;
 uniform vec4 eye,sun,car,dynamics;
@@ -41,7 +50,8 @@ void main(){
  if(dynamics.w>1.5){
     if(xyz.y<0.)discard;
  }else if(mirrored&&(m==1||m==13||m==2||dot(clipPlane,vec4(xyz,1.))<.003))discard;
- vec3 N=normalize(n),V=eye.xyz-xyz;
+ bool panel=m==18||m==22||m==23||m==25||(m>=27&&m<=29);
+ vec3 N=normalize(panel?vec3(n.x,0.,n.z):n),V=eye.xyz-xyz;
  float dist=length(V);V/=max(dist,.01);
  if(dot(N,V)<0.) N=-N;
  vec3 L=sun.xyz;
@@ -110,11 +120,41 @@ void main(){
     }else if(m==9){
         albedo*=.64+.67*tex((uv+xyz.y*vec2(.32,.81))*.16);
     }else if(m==19){
-        vec2 roof=vec2(xyz.x*4.,xyz.y*5.);
-        vec2 rolled=fract(roof);
-        float glaze=.78+.2*sin(rolled.x*6.283)+.17*rolled.y;
-        float tiles=1.-smoothstep(.15,.82,max(fwidth(roof.x),fwidth(roof.y)));
-        albedo*=mix(.9,glaze,tiles)*(.81+.4*texture(variation,roof*.022).b);
+        vec2 roof=vec2(abs(N.z)>abs(N.x)?xyz.x:xyz.z,-xyz.y*2.1);
+        float tile=texture(masonry,roof*vec2(.235,.405),-.45).b;
+        albedo*=.38+.95*tile;
+    }else if(m==21||m==24||(m>=27&&m<=29)){
+        vec2 wall=vec2(abs(N.z)>abs(N.x)?xyz.x:xyz.z,-xyz.y);
+        if(abs(N.y)>.5)wall=xyz.xz;
+        vec3 detail=texture(masonry,wall*vec2(.209,.248),-.33).rgb;
+        float weather=texture(masonry,wall*.071).r;
+        albedo*=m==24?.43+.855*detail.g:.74+.29*detail.r+.135*weather;
+        if(panel){
+            float edge=abs(panelUV.y);
+            albedo*=.74+.26*smoothstep(.0,.125,1.-edge);
+            albedo*=.96+.04*detail.r;
+        }
+    }else if(m==23){
+        vec2 p=abs(panelUV);
+        float slat=sin(panelUV.y*68.);
+        float mask=frame(p,vec2(.79,.91),.048)*(1.-band(p.y,.038,.02));
+        albedo*=mix(1.09,.84+.21*slat*(1.-smoothstep(.02,.061,fwidth(panelUV.y))),mask);
+        albedo*=.59+.41*frame(p,vec2(.94,.98),.028);
+    }else if(m==22){
+        vec2 p=panelUV;
+        vec2 door=vec2(abs(p.x)-.465,abs(p.y+.11)-.388);
+        float inset=frame(door,vec2(.348,.325),.021);
+        albedo*=.58+.26*inset+.21*frame(door,vec2(.3,.286),.028)+.064*sin(93.*p.x);
+        albedo=mix(albedo,vec3(.09,.077,.059),max(band(p.x,.018,.013),1.-frame(p,vec2(.93,.95),.01)));
+        if(length((p-vec2(.126,-.122))*vec2(.59,1.))<.035)albedo=vec3(.98,.72,.34);
+        if(p.y>.724)albedo=vec3(.21,.25,.253);
+    }else if(m==25){
+        vec2 p=vec2(dot(xyz.xz,vec2(1.)),xyz.y);
+        float bar=abs(fract(p.x*6.5)-.5);
+        if(bar>.103 && abs(panelUV.y)<.82)discard;
+    }else if(m==26){
+        float stripe=abs(fract((xyz.x+xyz.z)*2.46)-.5);
+        albedo=mix(albedo,vec3(.94,.855,.722),smoothstep(.265,.285,stripe));
     }else if(m==12){
         vec2 wall=vec2(dot(uv,vec2(.89,.66)),xyz.y);
         vec3 age=texture(variation,wall*.113).rgb;
@@ -152,8 +192,31 @@ void main(){
         vec2 ab=abs(vec2(dot(d,car.zw),dot(d,vec2(-car.w,car.z))));
         c*=.42+.58*smoothstep(.55,1.65,length(ab*vec2(.45,.89)));
     }else if(m==18){
-        vec3 view=reflect(-V,N);
-        c=.51*c+reflection(view)*vec3(.22,.26,.31)*(.44+.56*shadeVal);
+        vec2 p=panelUV;
+        float aa=clamp(max(fwidth(p.x),fwidth(p.y))*.52,.01,.15);
+        vec3 R=reflect(-V,N);
+        float bars=max(band(p.x,.039,aa),band(p.y-.412,.028,aa));
+        float pane=frame(p,vec2(.914,.933),aa);
+        float edge=frame(p,vec2(.857,.876),aa);
+        vec2 parallax=vec2(dot(V,cross(vec3(0.,1.,0.),N)),V.y)*.31/max(.43,nv);
+        vec2 room=p-parallax;
+        float pleat=sin(41.*room.x+base.g*12.);
+        float curtain=smoothstep(.21+.48*base.g,.48+.39*base.g,abs(room.x))*(.73+.16*pleat);
+        float blind=smoothstep(.985-base.g*.49,1.-base.g*.49,room.y);
+        vec3 glass=vec3(.041,.07,.085)+reflection(R)*(.142+.34*pow(1.-nv,3.));
+        glass=mix(glass,vec3(.408,.398,.337),.59*curtain);
+        glass=mix(glass,vec3(.24,.266,.24),blind);
+        vec3 trim=vec3(.665,.613,.518)*(.66+.34*nl);
+        if(wet){
+            float lit=step(.67,base.r);
+            vec3 inside=mix(vec3(.98,.472,.167),vec3(1.,.818,.49),base.g);
+            inside*=.93-.42*curtain-.27*blind-.23*abs(room.y-.12);
+            inside+=vec3(.33,.195,.097)*max(0.,1.-length(room-vec2(.0,.54)));
+            glass=mix(glass*vec3(.31,.42,.73),inside,lit);
+            trim*=vec3(.33,.36,.45);
+        }
+        glass*=.56+.44*edge;
+        c=mix(vec3(.074,.066,.056),mix(glass,trim,bars),pane);
     }else if(m==11) c*=.71;
     else if(m==9||m==17)c+=albedo*vec3(.65,.54,.27)*pow(sunward,5.)*shadeVal;
  }
@@ -168,9 +231,19 @@ void main(){
     float across=dot(rel,vec2(-car.w,car.z));
     if(m==7||m==8){
         c=m==7?vec3(1.,.11,.027)+vec3(0.,.48,.29)*dynamics.x:albedo;
+    }else if(m==27||m==28){
+        vec2 v=vec2(abs(panelUV.x)*5.6-.93,(panelUV.y+1.)*(m==27?3.18:4.77)-1.89);
+        float beam=exp(-abs(v.x)*3./(1.+abs(v.y))-.97*abs(v.y));
+        c=c*vec3(.32,.37,.55)+albedo*vec3(1.19,.695,.263)*beam;
+    }else if(m==30){
+        c=vec3(1.,.844,.57);
+    }else if(m==31){
+        c=c*vec3(.33,.38,.53)+vec3(.24,.119,.042)*lateral;
+    }else if(m==22){
+        c=c*vec3(.91,.68,.41)+vec3(.71,.39,.13)*step(.73,panelUV.y);
     }else if(m==18){
-        float room=fract(sin(dot(floor(xyz.xz*.47)+floor(xyz.yy*.33),vec2(13.13,31.16)))*187.47);
-        c=mix(vec3(.057,.088,.16),vec3(.98,.620,.311),smoothstep(.27,.54,room));
+        // Glazing already includes the room exposure and reflection above.
+        c+=vec3(.022,.011,.005)*base.r;
     }else if(m==1||m==13){
         float grit=clamp(stone+.13,.12,.86);
         float wetness=.22+.62*film+.14*(1.-rough);

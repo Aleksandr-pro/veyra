@@ -16,7 +16,7 @@ checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
 
 [[package]]
 name = "veyra"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "glam",
  "jpeg-decoder",

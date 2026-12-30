@@ -175,6 +175,28 @@ fn main() {
             game.touch(0, 600., 300., true);
             game.touch(0, 780., 300., true);
         }
+        if mode.contains("village") || mode.contains("villa") {
+            let close = mode.contains("villa") && !mode.contains("village");
+            let z = if mode.ends_with('2') {
+                144.
+            } else if close {
+                103.
+            } else {
+                121.
+            };
+            let hit = game.world.nearest(glam::vec2(236., z));
+            let pos = hit.pos - road::right(hit.dir) * (if close { 4.1 } else { 2.5 });
+            game.car = physics::Car::on_surface(&game.world, pos, road::heading(hit.dir));
+            game.touch(41, 810., 274., true);
+            game.touch(
+                41,
+                if close { 635. } else { 702. },
+                if mode.contains("low") { 274. } else { 438. },
+                true,
+            );
+            game.key(6, true);
+            game.key(6, false);
+        }
         if mode == "profiles" {
             for _ in 0..3 {
                 game.pause();

@@ -25,6 +25,7 @@ impl WorldProgram {
         p.sampler(c"variation", 4);
         p.sampler(c"ground", 5);
         p.sampler(c"panorama", 6);
+        p.sampler(c"masonry", 7);
         Self {
             vp: p.loc(c"vp"),
             model: p.loc(c"model"),
@@ -51,7 +52,7 @@ pub struct Renderer {
     empty: u32,
     tiles: Vec<scenery::Tile>,
     noise: u32,
-    materials: [u32; 4],
+    materials: [u32; 5],
     atlas: u32,
     shadow: Target,
     view: Target,
@@ -109,7 +110,7 @@ impl Camera {
                 }
             }
         }
-        let target = base + track * 3.0 + up * (aim + g.view_pitch * 2.8);
+        let target = base + track * 3.0 + up * (aim + g.view_pitch * 2.8 + (back + 3.) * g.look_up);
         let dir = (target - pos).normalize();
         let horizon = fov.to_radians().max(2. * (0.684 / aspect).atan());
         let vp = Mat4::perspective_rh_gl(horizon, aspect, 0.102, 2400.)
@@ -206,11 +207,11 @@ impl Renderer {
             {
                 continue;
             }
-            if pass == 1 && (tile.range > 1000. || dist > tile.radius + 105.) {
+            if pass == 1 && (tile.range < 100. || tile.range > 1000. || dist > tile.radius + 105.) {
                 continue;
             }
             if depth {
-                if tile.range > 1000. || dist > tile.radius + 118. {
+                if tile.range < 100. || tile.range > 1000. || dist > tile.radius + 118. {
                     continue;
                 }
             } else {

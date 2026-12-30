@@ -51,6 +51,7 @@ pub struct Game {
     view_yaw: f32,
     view_pitch: f32,
     orbit: f32,
+    look_up: f32,
     camera: i32,
     pub paused: bool,
     clock: f32,
@@ -98,6 +99,7 @@ impl Game {
             view_yaw: yaw,
             view_pitch,
             orbit: 0.,
+            look_up: 0.,
             camera: 0,
             paused: false,
             clock: 0.,
@@ -146,6 +148,7 @@ impl Game {
         self.view_yaw = yaw;
         self.view_pitch = self.car.ride.pitch.atan();
         self.orbit = 0.;
+        self.look_up = 0.;
         self.combo = 0.;
         self.angle = 0.;
         self.effects = effects::Effects::default();
@@ -212,6 +215,8 @@ impl Game {
                 self.touches.swap_remove(i);
             } else {
                 if matches!(self.touches[i].kind, Action::Look) {
+                    self.look_up =
+                        (self.look_up + (p.y - self.touches[i].p.y) * 0.00185).clamp(-0.23, 0.46);
                     self.orbit = wrap(self.orbit + (p.x - self.touches[i].p.x) * 0.007);
                 }
                 self.touches[i].p = p;
@@ -269,6 +274,7 @@ impl Game {
         } else if hit(w - 164., 67., 47.) {
             self.camera = (self.camera + 1) % 3;
             self.orbit = 0.;
+            self.look_up = 0.;
             Action::Button
         } else if hit(w - 254., 67., 47.) {
             self.reset(0);
@@ -327,6 +333,7 @@ impl Game {
         );
         if !self.touches.iter().any(|t| matches!(t.kind, Action::Look)) {
             self.orbit *= 0.964;
+            self.look_up *= 0.964;
         }
         let angle = slip.abs().to_degrees();
         if (10.0..77.0).contains(&angle)

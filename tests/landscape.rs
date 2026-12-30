@@ -61,3 +61,31 @@ fn lighthouse_has_ground_and_open_water() {
         assert!(world.ground(origin + dir * 36.) < -1.);
     }
 }
+
+#[test]
+fn each_house_has_a_front_door_and_consistent_panes() {
+    let mut world = World::new();
+    let map = scenery::build(&mut world);
+    let mut walls = 0;
+    let mut doors = 0;
+    let mut panes = 0;
+    for block in &map.blocks {
+        for v in &block.0 {
+            match v.c[3] {
+                27 | 28 => walls += 1,
+                22 if v.p[1].is_finite() => doors += 1,
+                18 => {
+                    panes += 1;
+                    assert_eq!(v.n[1].unsigned_abs(), 127);
+                    assert_eq!(v.n[3].unsigned_abs(), 127);
+                    assert!(v.n[0] != 0 || v.n[2] != 0);
+                }
+                _ => {}
+            }
+        }
+    }
+    let houses = walls / 6;
+    assert_eq!(houses, map.tiles.iter().filter(|t| t.range == 84.).count());
+    assert!(houses >= 40 && doors >= walls && panes > walls * 12);
+    eprintln!("houses: {houses}, panes: {}", panes / 6);
+}
