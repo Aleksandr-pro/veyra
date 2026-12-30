@@ -77,12 +77,12 @@ fn collision_rejects_inward_velocity() {
 #[test]
 fn track_has_no_underwater_gaps() {
     let w = World::new();
-    for path in &w.paths {
+    for (route,path) in w.paths.iter().enumerate() {
         for pos in path {
             let p = vec2(pos.x, pos.z);
             assert!(w.terrain(p) > 2.);
             assert!(w.road_distance(p) < 0.01);
-            assert_eq!(w.terrain(p), pos.y);
+            if dirt_route(route){assert!((w.terrain(p)-pos.y).abs()<0.13);}else{assert_eq!(w.terrain(p),pos.y);}
         }
     }
     assert_eq!(w.paths[0].first(), w.paths[0].last());

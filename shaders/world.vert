@@ -5,7 +5,7 @@ layout(location=1) in vec4 normal;
 layout(location=2) in vec4 color;
 uniform mat4 vp, model;
 uniform vec4 eye;
-out vec3 xyz,n;
+out vec3 xyz,n,localPos;
 out vec4 base;
 out float lateral;
 out vec2 panelUV;
@@ -19,5 +19,5 @@ void main(){
  }
  gl_Position=vp*p;
  panelUV=normal.wy;
- lateral=normal.w; xyz=p.xyz; n=mat3(model)*normal.xyz; base=color;
+ localPos=pos; lateral=normal.w; xyz=p.xyz; n=mat3(model)*normal.xyz; base=color;
 }

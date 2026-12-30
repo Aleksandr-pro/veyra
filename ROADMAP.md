@@ -2,7 +2,12 @@
 
 ## Что можно запустить сейчас
 
-Сборка 0.4.0 включает [тестовый Android APK и отдельную Preview для безопасной проверки](releases/0.4.0/). [Контрольные суммы](releases/0.4.0/SHA256SUMS) · [Калибровка Black Panther AWD](docs/BLACK-PANTHER-PHYSICS.md) · [Driving Experience](docs/DRIVING-EXPERIENCE.md). [Управление и сборка](README.md) · [Результаты проверки](docs/VALIDATION.md).
+Сборка 0.4.1 включает [тестовый Android APK и отдельную Preview для безопасной проверки](releases/0.4.1/). [Контрольные суммы](releases/0.4.1/SHA256SUMS) · [Калибровка Black Panther AWD](docs/BLACK-PANTHER-PHYSICS.md) · [Driving Experience](docs/DRIVING-EXPERIENCE.md). [Управление и сборка](README.md) · [Результаты проверки](docs/VALIDATION.md).
+
+### 0.4.1 · Terrain Experience
+
+- Фотоматериалы, реальная геометрия грунта, рельеф, колеи, ямы, разные поверхности и переходы, адаптивное сцепление, ABS/TCS, влажные низины, частицы и загрязнение.
+- Отдельные контактные параметры, фильтр проседания, LOD земляных дорог, старый асфальт проверен регрессиями. [Методика](docs/TERRAIN-EXPERIENCE.md).
 
 ### 0.4.0 · Берёзовка
 

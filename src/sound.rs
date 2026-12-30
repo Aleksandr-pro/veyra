@@ -69,7 +69,10 @@ impl Audio {
             (car.road_noise * 255.) as u32
                 | (((car.roughness * 255.) as u32) << 8)
                 | ((wet as u32) << 16)
-                | ((cabin as u32) << 17),
+                | ((cabin as u32) << 17)
+                | (((car.stone_mix.clamp(0.,1.)*31.) as u32)<<18)
+                | (((car.mud_mix.clamp(0.,1.)*31.) as u32)<<23)
+                | (((car.water_mix.clamp(0.,1.)*15.) as u32)<<28),
             Ordering::Relaxed,
         );
         DRIVE.store(
@@ -257,6 +260,9 @@ pub struct Synth {
     side_low: f32,
     speed: f32,
     dirt: f32,
+    stone:f32,
+    mud:f32,
+    water:f32,
     wet: f32,
     skid: f32,
     gain: f32,
@@ -286,7 +292,7 @@ impl Default for Synth {
             pulse_target: 1., rpm: 930., gas: 0., pedal: 0.,
             lift: 0., cut: 0., rumble: 0., cabin: 0., cabin_filter: 0.,
             cabin_low: 0., slow: 0., body: 0., mid: 0., bright: 0.,
-            grit_low: 0., side_low: 0., speed: 0., dirt: 0., wet: 0.,
+            grit_low: 0., side_low: 0., speed: 0., dirt: 0., stone:0.,mud:0.,water:0.,wet: 0.,
             skid: 0., gain: 0., exhaust_filter: 0., pipe: [0.; PIPE], pipe_at: 0,
             tire_a: Band::default(), tire_b: Band::default(), road_band: Band::default(),
             random: 0x7fc31128, side_random: 0xe1410ab1,
@@ -318,6 +324,9 @@ impl Synth {
         let gravel = ((surface >> 8) & 255) as f32 / 255.;
         let wet = ((surface >> 16) & 1) as f32;
         let cabin = ((surface >> 17) & 1) as f32;
+        let stone=((surface>>18)&31)as f32/31.;
+        let mud=((surface>>23)&31)as f32/31.;
+        let water=((surface>>28)&15)as f32/15.;
         let drive = DRIVE.load(Ordering::Relaxed);
         let throttle = (drive & 255) as f32 / 255.;
         let cut = ((drive >> 8) & 255) as f32 / 255.;
@@ -398,6 +407,7 @@ impl Synth {
             lp(&mut self.cabin, cabin, slow_a);
             lp(&mut self.rumble, ground, slow_a);
             lp(&mut self.dirt, gravel, slow_a);
+            lp(&mut self.stone,stone,slow_a);lp(&mut self.mud,mud,slow_a);lp(&mut self.water,water,slow_a);
             lp(&mut self.wet, wet, slow_a);
             lp(&mut self.skid, skid, skid_a);
             lp(&mut self.speed, speed, speed_a);
@@ -474,11 +484,14 @@ impl Synth {
             // Gravel kicks/road irregularities are non-periodic and get denser
             // on loose surfaces. Wet asphalt adds broadband spray, not hiss
             // at a stop. Two resonant bands give scrub a broad rubber rasp.
-            if self.dirt > 0.03 && n > 1. - 2. * (self.speed * self.dirt * 2.1).min(95.) * inv_rate {
+            if self.dirt > 0.03 && n > 1. - 2. * (self.speed * (self.dirt*1.4+self.stone*3.2) * (1.-self.mud*0.35)).min(95.) * inv_rate {
                 self.grit = (self.grit + 0.48 + 0.3 * self.rumble).min(1.);
             }
             let gravel_grain = lp(&mut self.grit_low, n, grit_a);
-            rush += self.grit * rolling * self.dirt * (gravel_grain * 0.18 + (n - bright) * 0.05);
+            rush += self.grit * rolling * self.dirt * (gravel_grain * (0.18+self.stone*0.22) + (n - bright) * 0.05);
+            // Mud damps sharp grains; shallow pooled water produces an actual
+            // short broad spray layer, driven by averaged contact depth.
+            rush+=rolling*(self.mud*(body-slow)*0.17+self.water*((mid-body)*0.22+diff*0.30))*(0.45+0.55*self.speed.min(18.)/18.);
             self.grit *= grit_decay;
             let t1 = self.tire_a.tick(n, tire_a);
             let t2 = self.tire_b.tick(n, tire_b);
@@ -664,6 +677,16 @@ fn same_rpm_load_and_cabin_change_the_mix() {
         assert!(s.chunks_exact(2).any(|f| (f[0] - f[1]).abs() > 0.001),
             "stereo ambience must not be dual mono");
     }
+    car.impact=0.;car.shift_pulse=0.;car.skid=0.;
+    car.vel=glam::Vec2::new(16.,0.);
+    car.rpm=2500.;car.engine_load=0.18;car.roughness=0.7;car.road_noise=0.6;
+    let mut dry=vec![0.;24000];let mut mud=vec![0.;24000];
+    car.stone_mix=0.75;car.mud_mix=0.;car.water_mix=0.;
+    audio.update(&car,false,false,false);Synth::default().fill(&mut dry,48000.);
+    car.stone_mix=0.1;car.mud_mix=0.82;car.water_mix=0.9;
+    audio.update(&car,false,false,true);Synth::default().fill(&mut mud,48000.);
+    let difference=dry.iter().zip(&mud).map(|(a,b)|(a-b).abs()).sum::<f32>()/dry.len()as f32;
+    assert!(difference>0.002&&mud.iter().all(|v|v.is_finite()&&v.abs()<=1.));
     audio.quiet();
     v10.fill(&mut pcm, 48000.);
     assert!(pcm[24000..].iter().all(|x| x.abs() < 0.0001));

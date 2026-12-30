@@ -45,13 +45,21 @@ fn rgb(map: &Map) -> Vec<u8> {
     assert_eq!(bytes.len(), map.w as usize * map.h as usize * 3);
     bytes
 }
-pub(super) unsafe fn upload() -> [u32; 6] {
+const EARTH:[Map;6]=[
+    Map{data:include_bytes!("../assets/terrain/gravel_road_color.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/terrain/gravel_road_nrm.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/terrain/gravelly_sand_color.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/terrain/gravelly_sand_nrm.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/terrain/red_dirt_mud_01_color.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/terrain/red_dirt_mud_01_nrm.jpg"),w:768,h:768},
+];
+unsafe fn load_maps(maps:&[Map;6],panorama:bool)->[u32;6]{
     std::array::from_fn(|i| {
-        let map = &MAPS[i];
+        let map = &maps[i];
         let pixels = rgb(map);
         let t = texture();
         glTexParameteri(TEX, 0x2802, 0x2901);
-        if i != 3 {
+        if !panorama || i != 3 {
             glTexParameteri(TEX, 0x2803, 0x2901);
         }
         glTexImage2D(
@@ -70,6 +78,10 @@ pub(super) unsafe fn upload() -> [u32; 6] {
         t
     })
 }
+pub(super) unsafe fn upload()->[u32;6]{load_maps(&MAPS,true)}
+pub(super) unsafe fn upload_earth()->[u32;6]{load_maps(&EARTH,false)}
+#[test]
+fn earth_maps_decode(){for map in &EARTH{let pixels=rgb(map);assert_eq!(pixels.len(),768*768*3);}}
 #[test]
 fn material_layout_and_normal_bias() {
     for (i, m) in MAPS.iter().enumerate() {

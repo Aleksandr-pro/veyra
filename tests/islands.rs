@@ -107,11 +107,13 @@ fn dirt_network_is_continuous_and_changes_contact() {
     for i in -12..=12 {
         let d=dirt.pos+dirt.dir*i as f32*0.45+right(dirt.dir)*0.92;
         let p=paved.pos+paved.dir*i as f32*0.45+right(paved.dir)*0.92;
-        let a=w.micro_surface(p,0.92);let b=w.micro_surface(d,0.92);
+        let a=w.terrain(p)-road_y(p)+w.micro_surface(p,0.92);let b=w.terrain(d)-road_y(d)+w.micro_surface(d,0.92);
         mean_dirt+=b/25.;mean_asphalt+=a/25.;rms_dirt+=b*b/25.;rms_asphalt+=a*a/25.;
     }
     eprintln!("rut mean {mean_dirt:.4} vs {mean_asphalt:.4}, RMS {:.4} vs {:.4}",rms_dirt.sqrt(),rms_asphalt.sqrt());
-    assert!(mean_dirt<mean_asphalt-0.010&&rms_dirt>rms_asphalt*2.);
+    let center=w.road_relief(dirt.pos).height;
+    let rut=w.road_relief(dirt.pos+right(dirt.dir)*0.92).height;
+    assert!(rut<center-0.019&&rms_dirt>rms_asphalt*2.);
     // Same starting speed on the new surfaces, same brakes and tire model.
     let stop=|p:Vec2,f:Vec2| {
         let mut car=Car::on_surface(&w,p,heading(f));car.vel=f*14.;

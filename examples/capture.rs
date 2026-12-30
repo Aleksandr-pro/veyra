@@ -147,9 +147,9 @@ fn main() {
             }
             return;
         }
-        if mode=="islandtour"||mode=="dirttour" {
-            let dirt=mode=="dirttour";
-            let (x,z)=if dirt{(621.,25.)}else{(418.,175.)};
+        if mode=="islandtour"||mode=="dirttour"||mode=="wetdirttour" {
+            let dirt=mode.contains("dirt");
+            let (x,z)=if mode=="wetdirttour"{(666.,337.)}else if dirt{(621.,25.)}else{(418.,175.)};
             let nearest=game.world.nearest(glam::vec2(x,z));
             game.car=physics::Car::on_surface(&game.world,nearest.pos+road::right(nearest.dir)*if dirt{0.75}else{2.2},road::heading(nearest.dir));
             for _ in 0..180 {game.advance(physics::DT);}
@@ -168,6 +168,8 @@ fn main() {
             let mut video=std::io::BufWriter::new(std::io::stdout().lock());
             let mut pixels=vec![0u8;(w*h*4)as usize];let mut chunk=[0f32;2000];
             let mut peak=0f32;
+            let lookx=lw*0.49*unit;let looky=230.*unit;
+            game.touch(73,lookx,looky,true);
             for i in 0..216 {
                 let f=road::forward(game.car.yaw);let speed=game.car.speed();
                 let mut aim=game.world.nearest(game.car.pos+f*(7.+speed*0.35));
@@ -182,6 +184,8 @@ fn main() {
                 game.touch_move(70,wx+steer*104.*unit,wy);
                 game.touch_move(71,gx,gy+(1.-gas)*126.*unit);
                 game.touch_move(72,bx,by+(1.-brake)*99.*unit);
+                let look=road::smooth((i as f32-62.)/32.)*(1.-road::smooth((i as f32-167.)/38.))*0.92;
+                game.touch_move(73,lookx+look/0.007*unit,looky);
                 game.frame(&mut renderer,w as u32,h as u32,1./24.);
                 peak=peak.max(game.car.impact);
                 assert!(game.car.pos.is_finite() && game.world.drive_bounds(game.car.pos));
@@ -190,7 +194,7 @@ fn main() {
                 for s in chunk{audio.write_all(&s.to_le_bytes()).unwrap();}
                 if i%48==0 {eprintln!("tour frame={i} pos={:?} speed={:.1} dirt={:.2} peak={peak:.3}",game.car.pos,game.car.speed()*3.6,game.car.roughness);}
             }
-            eprintln!("Tour final {:?}, peak impact {peak:.4}",game.car.pos);
+            eprintln!("Tour final {:?}, peak impact {peak:.4}, coating {:?}, water {:.3}",game.car.pos,game.car.grime,game.car.water_mix);
             assert!(peak<0.02);
             return;
         }
@@ -311,7 +315,7 @@ fn main() {
                 game.advance(physics::DT);
             }
         }
-        if mode.starts_with("berez") || mode.starts_with("bridge") || mode.starts_with("dirt") {
+        if mode.starts_with("berez") || mode.starts_with("bridge") || mode.starts_with("dirt") || mode.starts_with("wetdirt") || mode.starts_with("wetpuddle") {
             let (x,z,orbit)=match mode {
                 "bridge"=>(283.,176.,0.0),
                 "bridgewide"=>(305.,175.,0.66),
@@ -323,12 +327,19 @@ fn main() {
                 "dirtroad"=>(667.,278.,0.0),
                 "dirtshore"=>(666.,337.,0.42),
                 "dirtforest"=>(621.,25.,-0.27),
+                "wetdirtforest"=>(621.,25.,-0.27),
+                "wetdirtshore"=>(666.,337.,0.42),
+                "dirtlow"=>(621.,25.,0.0),
+                "wetdirtlow"=>(621.,25.,0.0),
+                "wetpuddle"=>(698.,332.,0.0),
+                "wetpuddlelow"=>(698.,332.,0.0),
                 _=>(589.,175.,0.0),
             };
             let pos=glam::vec2(x,z);
             let nearest=game.world.nearest(pos);
-            game.car=physics::Car::on_surface(&game.world,nearest.pos+road::right(nearest.dir)*if mode.starts_with("dirt"){1.15}else{1.9},road::heading(nearest.dir));
+            game.car=physics::Car::on_surface(&game.world,nearest.pos+road::right(nearest.dir)*if mode.contains("dirt"){1.15}else{1.9},road::heading(nearest.dir));
             for _ in 0..180 {game.advance(physics::DT);}
+            if mode.ends_with("low") {for _ in 0..3{game.key(6,true);game.key(6,false);}}
             if orbit!=0. {
                 game.frame(&mut renderer,w as u32,h as u32,0.);
                 let unit=h as f32/720.;

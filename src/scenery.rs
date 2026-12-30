@@ -10,6 +10,8 @@ pub struct Tile {
     pub begin: i32,
     pub count: i32,
     pub range: f32,
+    pub lod:u8, // 0 ordinary; 1 dense earth; 2 coarse earth
+    pub lod_center:Vec2,
 }
 pub struct MapMesh {
     pub(crate) meadow: Vec<flora::Patch>,
@@ -21,21 +23,29 @@ struct Builder {
     cells: Vec<Mesh>,
     far: Vec<Mesh>,
     trim: Vec<Mesh>,
+    earth_high:Vec<Mesh>,
+    earth_low:Vec<Mesh>,
+}
+fn cell_index(p:Vec3)->usize {
+    let at=|v:f32,max:i32|((v/64.).floor() as i32+7).clamp(0,max)as usize;
+    at(p.x,21)+22*at(p.z,13)
 }
 impl Builder {
     fn here(&mut self, p: Vec3, fine: bool) -> &mut Mesh {
-        let at = |x:f32, max:i32| ((x/64.).floor() as i32 + 7).clamp(0,max) as usize;
-        &mut self.cells[at(p.x,21)+22*at(p.z,13)+308*fine as usize]
+        &mut self.cells[cell_index(p)+308*fine as usize]
     }
     fn pack(self, meadow: Vec<flora::Patch>) -> MapMesh {
         let mut tiles = Vec::new();
         let mut count = 0;
         let mut blocks = Vec::new();
+        let lod_base=688+self.trim.len();
         for (i, b) in self
             .cells
             .into_iter()
             .chain(self.far)
             .chain(self.trim)
+            .chain(self.earth_high)
+            .chain(self.earth_low)
             .enumerate()
         {
             if b.0.is_empty() {
@@ -47,12 +57,16 @@ impl Builder {
                 lo = lo.min(v.p.into());
                 hi = hi.max(v.p.into());
             }
+            let lod=if i<lod_base{0}else if i<lod_base+308{1}else{2};
+            let key=i.saturating_sub(lod_base)%308;
+            let lod_center=vec2(((key%22)as f32-6.5)*64.,((key/22)as f32-6.5)*64.);
             tiles.push(Tile {
                 center: (lo + hi) * 0.5,
                 radius: lo.distance(hi) * 0.5,
                 begin: count as i32,
                 count: b.0.len() as i32,
-                range: if i < 308 {
+                lod,lod_center,
+                range: if lod>0||i < 308 {
                     520.
                 } else if i < 616 {
                     152.
@@ -80,10 +94,110 @@ pub(crate) mod flora;
 mod village;
 #[path="russian.rs"]
 mod russian;
+// Dense road ribbon for the four dirt routes. Mesh and tire query share
+// World::road_relief. 0.32 m along the route and extra vertices at the two
+// wheel ruts; shoulders feather into existing grass instead of hard seams.
+fn dirt_ribbon(b:&mut Builder,w:&World,pts:&[Vec3]){
+    let offsets:[f32;19]=[-4.55,-3.85,-3.32,-2.80,-2.20,-1.60,-1.22,-0.92,-0.57,0.,
+                           0.57,0.92,1.22,1.60,2.20,2.80,3.32,3.85,4.55];
+    let mut rows:Vec<(Vec3,[Vertex;19])>=vec![];
+    let side=|i:usize|lift(right((pts[(i+1).min(pts.len()-1)]-pts[i.saturating_sub(1)]).xz().normalize()),0.);
+    for (i,seg) in pts.windows(2).enumerate(){
+        let n=(seg[0].distance(seg[1])/0.32).ceil().max(1.) as usize;
+        for j in 0..n {
+            let t=j as f32/n as f32;
+            let p=seg[0].lerp(seg[1],t);let a=side(i).lerp(side(i+1),t).normalize_or_zero();
+            let row=offsets.map(|d|{
+                let pos=(p+a*d).xz();let r=w.road_relief(pos);
+                let y=w.terrain(pos)+0.018;
+                let mut v=Vertex::new(lift(pos,y),Y,40<<24);
+                v.n[3]=(d/4.55*127.).round() as i8;
+                v.c=[(r.loose*255.) as u8,(r.pool*255.) as u8,(r.moisture*255.) as u8,40];
+                v
+            });rows.push((p,row));
+        }
+    }
+    let p=*pts.last().unwrap();let a=side(pts.len()-1);
+    rows.push((p,offsets.map(|d|{
+        let pos=(p+a*d).xz();let r=w.road_relief(pos);
+        let mut v=Vertex::new(lift(pos,w.terrain(pos)+0.018),Y,40<<24);
+        v.n[3]=(d/4.55*127.).round() as i8;v.c=[(r.loose*255.) as u8,(r.pool*255.) as u8,(r.moisture*255.) as u8,40];v
+    })));
+    // Central differences on the actual shared vertices. Normal discontinuity
+    // at tile boundaries is eliminated because neighboring rows are global.
+    let mut normals=vec![[Y;19];rows.len()];
+    for i in 0..rows.len(){for j in 0..19{
+        let at=|i:usize,j:usize|Vec3::from(rows[i].1[j].p);
+        let x=at(i,(j+1).min(18))-at(i,j.saturating_sub(1));
+        let z=at((i+1).min(rows.len()-1),j)-at(i.saturating_sub(1),j);
+        let n=x.cross(z).normalize_or_zero();
+        normals[i][j]=if n.y<0.{-n}else{n};
+    }}
+    for (i,(_,row)) in rows.iter_mut().enumerate(){for j in 0..19{
+        let n=normals[i][j];row[j].n[0]=(n.x*127.) as i8;row[j].n[1]=(n.y*127.) as i8;row[j].n[2]=(n.z*127.) as i8;
+    }}
+    let mut rng=Rng((pts.len() as u32).wrapping_mul(3727)+12837);
+    for (i,(p,_)) in rows.iter().enumerate().step_by(11){
+        let tangent=(rows[(i+1).min(rows.len()-1)].0-rows[i.saturating_sub(1)].0).xz().normalize_or_zero();
+        let side=right(tangent);
+        for sign in [-1.,1.] {
+            for _ in 0..3 {
+                let q=p.xz()+side*sign*rng.range(2.35,4.12)+tangent*rng.range(-0.95,0.95);
+                if w.gravel_at(q)<0.25{continue;}
+                let base=lift(q,w.terrain(q)+0.015);let m=b.here(base,true);
+                let radius=rng.range(0.025,0.081);let h=radius*rng.range(0.32,0.73);
+                let tip=base+Y*h+lift(forward(rng.range(0.,TAU))*radius*0.18,0.);
+                let col=ROCK|tint(0x9d927c,rng.range(0.73,1.19));
+                for j in 0..5 {
+                    let a=base+lift(forward(j as f32*TAU/5.)*radius,0.);
+                    let c=base+lift(forward((j+1)as f32*TAU/5.)*radius,0.);
+                    m.tri(a,c,tip,col);
+                }
+                if rng.next_f()>0.55 {
+                    let q=p.xz()+side*sign*rng.range(3.75,4.55)+tangent*rng.range(-0.7,0.7);
+                    let root=lift(q,w.terrain(q)+0.012);
+                    let m=b.here(root,true);
+                    for _ in 0..4 {
+                        let heading=rng.range(0.,TAU);
+                        let blade=lift(forward(heading)*0.018,0.);
+                        let lean=lift(forward(heading)*rng.range(0.025,0.10),rng.range(0.12,0.29));
+                        m.tri(root-blade,root+blade,root+lean,tint(0x74823e,rng.range(0.75,1.07)));
+                    }
+                }
+            }
+        }
+    }
+    // The two versions use the SAME tile key and shared boundary rows.
+    // The renderer selects exactly one version per tile, never both.
+    let mut begin=0;
+    while begin+1<rows.len(){
+        let key=cell_index(rows[begin].0);let mut end=begin+1;
+        while end+1<rows.len()&&cell_index(rows[end].0)==key{end+=1;}
+        let hi=&mut b.earth_high[key];
+        for i in begin..end{
+            let(a,c)=(&rows[i].1,&rows[i+1].1);
+            for j in 0..18{hi.0.extend([a[j],a[j+1],c[j+1],a[j],c[j+1],c[j]]);}
+        }
+        let lo=&mut b.earth_low[key];
+        let columns=[0,2,4,6,7,9,11,12,14,16,18];
+        let mut i=begin;
+        while i<end {
+            let next=(i+5).min(end);
+            let(a,c)=(&rows[i].1,&rows[next].1);
+            for pair in columns.windows(2){
+                let(l,r)=(pair[0],pair[1]);lo.0.extend([a[l],a[r],c[r],a[l],c[r],c[l]]);
+            }
+            i=next;
+        }
+        begin=end;
+    }
+}
 pub fn build(w: &mut World) -> MapMesh {
     let mut b = Builder {
         cells: (0..616).map(|_| Mesh::default()).collect(),
         trim: Vec::new(),
+        earth_high:(0..308).map(|_|Mesh::default()).collect(),
+        earth_low:(0..308).map(|_|Mesh::default()).collect(),
         far: (0..72).map(|_| Mesh::default()).collect(),
     };
     let mut rng = Rng(46295);
@@ -164,6 +278,7 @@ pub fn build(w: &mut World) -> MapMesh {
     drop(normals);
     for path_id in 0..w.paths.len() {
         let pts = w.paths[path_id].clone();
+        if dirt_route(path_id){dirt_ribbon(&mut b,w,&pts);continue;}
         let last = pts.len() - 1;
         let side = |i: usize| {
             let lo = if i == 0 && (path_id == 0 || path_id == 5) {

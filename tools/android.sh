@@ -56,6 +56,7 @@ awk '
 # Include third-party asset and library attribution even when the APK is shared standalone.
 mkdir -p "$tmp/credits"
 cp "$root/assets/vehicles/huracan/ATTRIBUTION.md" "$tmp/credits/Huracan-ATTRIBUTION.md"
+cp "$root/assets/terrain/ATTRIBUTION.md" "$tmp/credits/Terrain-ATTRIBUTION.md"
 cp "$root/assets/miniz-oxide-LICENSE.txt" "$tmp/credits/"
 cp "$root/assets/adler2-LICENSE.txt" "$tmp/credits/"
 manifest="$root/android/AndroidManifest.xml"

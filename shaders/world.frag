@@ -1,7 +1,7 @@
 #version 300 es
 precision highp float;
 precision highp sampler2DShadow;
-in vec3 xyz,n;
+in vec3 xyz,n,localPos;
 in vec4 base;
 in float lateral;
 in vec2 panelUV;
@@ -14,6 +14,8 @@ float frame(vec2 p,vec2 size,float aa) {
  return 1.-smoothstep(-aa,aa,max(abs(p.x)-size.x,abs(p.y)-size.y));
 }
 uniform sampler2D pavement,variation,ground,panorama;
+uniform sampler2D packedColor,packedNrm,gravelColor,gravelNrm,mudColor,mudNrm;
+uniform vec4 vehicleDirt;
 out vec4 pixel;
 uniform vec4 eye,sun,car,dynamics,cockpitLight;
 uniform mat4 light,mirroredVP;
@@ -49,7 +51,7 @@ void main(){
  bool mirrored=dynamics.w>.5;
  if(dynamics.w>1.5){
     if(xyz.y<0.)discard;
- }else if(mirrored&&(m==1||m==13||m==2||dot(clipPlane,vec4(xyz,1.))<.003))discard;
+ }else if(mirrored&&(m==1||m==13||m==2||m==40||dot(clipPlane,vec4(xyz,1.))<.003))discard;
  bool panel=m==18||m==22||m==23||m==25||(m>=27&&m<=29);
  vec3 N=normalize(panel?vec3(n.x,0.,n.z):n),V=eye.xyz-xyz;
  float dist=length(V);V/=max(dist,.01);
@@ -64,9 +66,12 @@ void main(){
  vec2 bump=vec2(0.);
  vec3 c=albedo;
  if(m==15){pixel=vec4(.027,.023,.026,base.r);return;}
+ else if(m==42){float a=1.-smoothstep(.02,1.,length(n.xy));vec3 wetColor=mix(vec3(.66,.76,.80),vec3(.42,.30,.20),base.g);pixel=vec4(wetColor,a*base.r*.68);return;}
+ else if(m==43){pixel=vec4(vec3(.44,.34,.24),base.r);return;}
+ else if(m==44){pixel=vec4(mix(vec3(.30,.22,.14),vec3(.135,.091,.064),base.g),base.r);return;}
  else if(m==16||m==41){
     float a=1.-smoothstep(.08,1.,length(n.xy));
-    if(m==41){float fluff=.62+.38*tex(n.xy*2.4+xyz.xz*.49);pixel=vec4(.63,.49,.31,a*base.r*.36*fluff);}
+    if(m==41){float fluff=.62+.38*tex(n.xy*2.4+xyz.xz*.49);vec3 dustColor=mix(vec3(.71,.59,.45),vec3(.91,.78,.60),pow(sunward,2.));pixel=vec4(dustColor,a*base.r*.54*fluff);}
     else pixel=vec4(.87,.81,.72,a*base.r*.24);
     return;
  }
@@ -84,18 +89,40 @@ void main(){
         albedo=mix(albedo,vec3(.31,.21,.118),mask.b/mask.r)*(.16+lit*1.55)*(.96+.27*n.y);
         N=normalize(vec3(n.x,.53+n.y,.32)+vec3(.81,.65,-1.13)*(lit-.53));
     }else if(m==40){
-        vec3 gravel=texture(ground,uv*.46,-.30).rgb;
-        vec3 micro=texture(pavement,uv*.20,-.30).rgb;
-        float mottling=texture(variation,uv*.085).b;
-        float trail=1.-smoothstep(.055,.215,abs(abs(lateral+.018*sin(xyz.x*.21+xyz.z*.24))-.38));
-        trail*=.72+.28*mottling;
-        float pebbles=tex(uv*3.75);
-        float fineGrain=smoothstep(.42,.71,pebbles);
-        vec3 dust=vec3(.53,.42,.285)*(.58+gravel.g*.72+micro.b*.27);
-        albedo=dust*(1.-.19*trail)*(.87+.22*fineGrain);
-        if(wet) albedo*=.70+.21*mottling;
-        rough=.94;
-        N=normalize(N+vec3(micro.r-.5,0.,.5-micro.g)*.57);
+        // Photographic CC0 albedo/normal/roughness at their physical scale.
+        // Vertex RGB is the shared soil field: loose gravel, pool, drainage.
+        vec2 st=mat2(.93,.368,-.368,.93)*uv;
+        vec3 variationField=texture(variation,uv*.048).rgb;
+        float moisture=base.b;
+        float edgeNoise=texture(variation,uv*.42).r;
+        float edge=smoothstep(.71,1.0,abs(lateral)+(variationField.r-.5)*.10+(edgeNoise-.5)*.11);
+        float trackShift=.015*sin(uv.x*.21+uv.y*.19)+.016*(variationField.r-.5);
+        float wheelTrack=(1.-smoothstep(.045,.115,abs(abs(lateral+trackShift)-.204)))*(.67+.33*variationField.b);
+        float centerGrowth=(1.-smoothstep(.0,.095,abs(lateral+trackShift)))*smoothstep(.65,.94,variationField.g)*.50;
+        float scatter=texture(variation,uv*.18).g;
+        float loose=clamp(base.r+(scatter-.5)*.31+.16*(1.-wheelTrack),0.,1.);
+        vec3 pack=texture(packedColor,st*.50).rgb;
+        vec3 grit=texture(gravelColor,st*.40).rgb;
+        vec3 mud=texture(mudColor,st*.6667).rgb;
+        vec3 np=texture(packedNrm,st*.50).rgb;
+        vec3 ng=texture(gravelNrm,st*.40).rgb;
+        vec3 nm=texture(mudNrm,st*.6667).rgb;
+        float muddy=wet?clamp((.28+.67*moisture)*(1.-loose*.45),0.,1.):.08*moisture;
+        vec3 normalTex=mix(mix(np,ng,loose),nm,muddy);
+        vec3 dirt=mix(mix(pack,grit,loose),mud,muddy);
+        // Broad soil mineral and traffic variation; fine scale comes from scans.
+        dirt*=mix(.75,1.24,variationField.b)*(1.-.22*wheelTrack);
+        vec2 turf=texture(biome,uv*.235+xyz.y*.054,-.48).gb;
+        float fertile=smoothstep(.16,.91,.6+variationField.b*.33);
+        vec3 grass=mix(vec3(.544,.421,.204)*(.33+turf.g),vec3(.253,.363,.129)*(.37+turf.r),fertile);
+        grass*=.55+.91*texture(ground,uv*.207).g;
+        dirt=mix(dirt,grass,max(edge,centerGrowth));
+        albedo=dirt;
+        rough=clamp(normalTex.b*.88+.10,.21,.99);
+        film=wet?smoothstep(.36,.75,base.g+(scatter-.5)*.12)*(1.-edge):0.;
+        bump=mat2(.93,-.368,.368,.93)*(normalTex.rg*2.-1.);
+        N=normalize(N+vec3(bump.x,0.,bump.y)*(.68-.60*film)*(1.-edge*.25));
+        if(wet)albedo*=mix(.91,.59,muddy);
     }else if(m==37){
         float band=fract(xyz.y*6.0);
         float joint=smoothstep(.0,.06,band)*smoothstep(.0,.06,1.-band);
@@ -244,6 +271,10 @@ void main(){
             c*=.77+.23*smoothstep(-.1,.62,R.y);
         }
         if(m==14)c*=vec3(.8,.065,.062);
+    }else if(m==40){
+        c+=vec3(1.,.86,.69)*pow(nh,mix(88.,20.,rough))*(.06+.14*(1.-rough))*shadeVal;
+        vec2 dr=xyz.xz-car.xy;vec2 ab=abs(vec2(dot(dr,car.zw),dot(dr,vec2(-car.w,car.z))));
+        c*=.42+.58*smoothstep(.55,1.65,length(ab*vec2(.45,.89)));
     }else if(m==1||m==13){
         c+=vec3(1.,.802,.63)*pow(nh,mix(120.,24.,rough))*(.05+.16*(1.-rough)+.052*track)*shadeVal;
         vec2 d=xyz.xz-car.xy;
@@ -325,6 +356,19 @@ void main(){
         float red=1.-smoothstep(.04,.61+abs(along+2.)*.12,abs(abs(across)-.57));
         red*=smoothstep(1.91,2.44,-along)*(1.-smoothstep(2.5,5.6,-along));
         c+=vec3(1.,.035,.012)*red*(.14+.57*dynamics.x)*(.21+grit);
+    }else if(m==40){
+        // Water collects in sampled low ruts and potholes. A flat watery
+        // micro-normal, local planar reflection when available, sky fallback.
+        vec3 flatN=normalize(mix(N,vec3(bump.x*.023,1.,bump.y*.023),film*.93));
+        vec3 refl=reflection(reflect(-V,flatN));
+        if(dynamics.z>.5){
+            vec4 q=mirroredVP*vec4(xyz,1.);
+            vec2 st=q.xy/max(q.w,.001)*.5+.5;
+            float falloff=(1.-smoothstep(16.,44.,dist))*(1.-smoothstep(.44,.51,max(abs(st.x-.5),abs(st.y-.5))));
+            refl=mix(refl,texture(mirror,clamp(st+bump*.006,0.,1.)).rgb,falloff*.78);
+        }
+        float fresnel=pow(1.-max(dot(flatN,V),0.),3.4);
+        c=mix(c*vec3(.53,.49,.56),refl*(.37+.63*fresnel),film*.94);
     }else if(m==4||m==6||m==14){
         c=c*vec3(.94,.65,.76)+vec3(.08,.065,.15)*pow(1.-abs(dot(N,V)),3.);
     }else if(m==5){
@@ -351,6 +395,20 @@ void main(){
             c+=warm*(.195*light+spec*1.27)*(1.-smoothstep(38.,485.,ds));
         }
     }
+ }
+ // Each axle / side accumulates its own dirt from wheel contacts.
+ if((m==4||m==6||m==11)&&dot(vehicleDirt,vec4(1.))>.001){
+    float axle=smoothstep(-.6,.6,localPos.z);
+    float side=smoothstep(-.22,.22,localPos.x);
+    float amount=mix(mix(vehicleDirt.x,vehicleDirt.y,side),mix(vehicleDirt.z,vehicleDirt.w,side),axle);
+    vec2 local=vec2(localPos.x*.71+localPos.z*.84,localPos.y);
+    float blot=texture(variation,local*vec2(3.3,2.8)).b*.56+tex(local*12.2)*.44;
+    float droplets=smoothstep(.51-amount*.17,.71-amount*.16,blot);
+    float low=1.-smoothstep(.32,.90,localPos.y);
+    float stain=clamp(amount*(.22+.78*droplets)*low*1.52,0.,.91);
+    vec3 brown=wet?vec3(.24,.17,.115):vec3(.53,.416,.28);
+    brown*=.55+.45*max(.15,dot(N,L));
+    c=mix(c,brown,stain);
  }
  // Bounced daylight through the actual windshield lifts nearby black
  // upholstery without replacing the author's graphite material colors.

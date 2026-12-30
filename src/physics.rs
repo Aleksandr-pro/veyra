@@ -1,6 +1,6 @@
 // Four contact patches, planar chassis, SI units. Tire forces respond to wheel speed,
 // local lateral slip and load. Residual grip is shared by longitudinal/lateral forces.
-use crate::{road::*, suspension::Suspension};
+use crate::{road::*, suspension::Suspension, terrain::Surface};
 use glam::{vec2, Vec2};
 #[path = "contact.rs"]
 mod contact;
@@ -71,6 +71,9 @@ pub struct Wheel {
     pub slip: f32,
     pub load: f32,
     pub rubber: f32,
+    pub surface:Surface,
+    pub coating:f32,
+    pub sinkage:f32,
 }
 #[derive(Clone)]
 pub struct Car {
@@ -91,6 +94,11 @@ pub struct Car {
     pub engine_load: f32,
     pub road_noise: f32,
     pub roughness: f32,
+    pub soil_mix:f32,
+    pub stone_mix:f32,
+    pub mud_mix:f32,
+    pub water_mix:f32,
+    pub grime:[f32;4],
     pub shift_pulse: f32,
     pub brake: f32,
     /// Normalized extra boost (not a claim of measured pressure).
@@ -129,6 +137,7 @@ impl Car {
             engine_load: 0.,
             road_noise: 0.,
             roughness: 0.,
+            soil_mix:0.,stone_mix:0.,mud_mix:0.,water_mix:0.,grime:[0.;4],
             shift_pulse: 0.,
             brake: 0.,
             boost: 0.,
@@ -146,11 +155,13 @@ impl Car {
     pub fn on_surface(world: &World, pos: Vec2, yaw: f32) -> Self {
         let mut c = Self::new(pos, yaw);
         let f = forward(yaw);
-        c.ride.initialize(AXLES.map(|(x, y)| {
-            let p = pos + right(f) * x + f * y;
-            let d = world.road_distance(p);
-            world.terrain_at(p, d) + world.micro_surface(p, d)
-        }));
+        let surface_heights=std::array::from_fn(|i|{
+            let(x,y)=AXLES[i];let p=pos+right(f)*x+f*y;let d=world.road_distance(p);
+            let surface=world.surface_at(p,d);let sink=surface.sinkage(3750.);
+            c.wheels[i].surface=surface;c.wheels[i].sinkage=sink;
+            world.terrain_at(p,d)+world.micro_surface(p,d)-sink
+        });
+        c.ride.initialize(surface_heights);
         c
     }
     /// Bench-only naturally aspirated reference for comparison on the same track.
@@ -347,26 +358,36 @@ impl Car {
         let coupling = 7. + 22. * smooth(speed / 10.);
         let front_diff = ((self.wheels[0].omega - self.wheels[1].omega) * 5.).clamp(-200., 200.);
         let diff = ((self.wheels[2].omega - self.wheels[3].omega) * coupling).clamp(-680., 680.);
-        let patches = AXLES.map(|(x, y)| {
+        let patches = std::array::from_fn::<_,4,_>(|i| {
+            let (x,y)=AXLES[i];
             let p = self.pos + r * x + f * y;
             let d = world.road_distance(p);
             let micro = world.micro_surface(p, d);
-            (
-                world.terrain_at(p, d) + micro,
-                world.roughness_at(p,d),
-                micro,
-            )
+            let surface=world.surface_at(p,d);
+            // A soft patch settles over time; no instantaneous load-to-height
+            // feedback that could excite the stiff suspension at 120 Hz.
+            let sink=self.wheels[i].sinkage+(surface.sinkage(self.ride.loads[i])-self.wheels[i].sinkage)*0.085;
+            (world.terrain_at(p,d)+micro-sink,surface,micro,sink)
         });
         let ground = patches.map(|p| p.0);
         self.ride.step(ground, self.accel, speed);
         let mut level = 0.;
         let mut dirt = 0.;
+        let (mut soil,mut stone,mut mud,mut water)=(0.,0.,0.,0.);
         for (i, patch) in patches.iter().enumerate() {
             let weight = 0.25 * smooth(self.ride.loads[i] / 1600.);
-            dirt += patch.1 * weight;
-            level += weight * (patch.2.abs() * 92. + 0.085 + 0.32 * patch.1);
+            let surface=patch.1;
+            dirt+=surface.roughness*weight;
+            soil+=surface.soil*weight;stone+=surface.loose*weight;
+            mud+=surface.mud*weight;water+=smooth(surface.water/0.02)*weight;
+            level += weight * (patch.2.abs() * 92. + 0.085 + 0.32 * surface.roughness+0.22*surface.corrugation);
+            let spray=(surface.dust*0.24+surface.mud*0.66+surface.water*8.)*smooth(speed/9.);
+            let wash=if world.wet{0.014*(1.-surface.soil)*smooth(speed/20.)}else{0.002};
+            self.grime[i]=(self.grime[i]+DT*(spray*(1.-self.grime[i])*0.092-wash*self.grime[i])).clamp(0.,1.);
         }
         self.roughness += (dirt - self.roughness) * 0.13;
+        self.soil_mix+=(soil-self.soil_mix)*0.12;self.stone_mix+=(stone-self.stone_mix)*0.12;
+        self.mud_mix+=(mud-self.mud_mix)*0.12;self.water_mix+=(water-self.water_mix)*0.20;
         self.road_noise += (level.min(1.) * smooth(speed / 8.) - self.road_noise) * 0.23;
         // EPA stock road-load C=0.3653 N/(m/s)^2; the front/rear aero
         // package is an estimate for the widebody, not a measured CFD value.
@@ -379,14 +400,14 @@ impl Car {
         for (i, w) in self.wheels.iter_mut().enumerate() {
             let (x, y) = AXLES[i];
             let front = i < 2;
-            let dirt = patches[i].1;
+            let surface=patches[i].1;
             let load = self.ride.loads[i];
             let rain = if world.wet {
-                0.82 - 0.08 * smooth(speed / 42.)
+                0.82 - 0.08 * smooth(speed / 42.)-surface.rain
             } else {
                 1.
             };
-            let mu = ((if self.stock_reference { 1.16 } else { 1.22 }) - 0.59 * dirt)
+            let mu = ((if self.stock_reference { 1.16 } else { 1.22 }) - surface.mu_loss)
                 * (1. - 0.07 * (load / 3750. - 1.))
                 * if front {
                     1.
@@ -408,7 +429,7 @@ impl Car {
             let denom = longitudinal.abs().max(3.2);
             let hand = cmd.hand && !front;
             let braking = self.brake * if front { 2690. } else { 1530. };
-            let drag = load * (0.013 + 0.114 * dirt) * longitudinal.clamp(-1., 1.);
+            let drag=load*(surface.rolling+surface.water*0.23*smooth(speed/15.))*longitudinal.clamp(-1.,1.);
             let axle_share = if front {
                 self.front_share
             } else {
@@ -429,9 +450,9 @@ impl Car {
             // Combined-slip force ellipse. Longitudinal force has a real
             // peak and then falls during excessive slip, rather than an
             // infinite plateau. The wet/dirt/load factors remain per tire.
-            let lat_raw = -cap * (1.46 * (9.8 * slip_angle).atan()).sin();
+            let lat_raw = -cap * (1.46 * (surface.lateral * slip_angle).atan()).sin();
             let force_at = |slip: f32| {
-                let fx = cap * (1.64 * (12.5 * slip).atan()).sin();
+                let fx = cap * (1.64 * (surface.longitudinal * slip).atan()).sin();
                 let limit = (cap / vec2(fx, lat_raw).length().max(1.)).min(1.);
                 (fx * limit, lat_raw * limit)
             };
@@ -442,7 +463,7 @@ impl Car {
             } else {
                 longitudinal.signum()
             };
-            let allowed = if cmd.drift && !front { 0.50 } else { 0.105 };
+            let allowed = if cmd.drift && !front { 0.50 } else { surface.tcs };
             let desired_omega = (longitudinal + direction * denom * allowed) / radius;
             let road_at_target = force_at(direction * allowed).0;
             let drive_limit = ((desired_omega - w.omega) * direction * inertia / DT
@@ -457,10 +478,16 @@ impl Car {
             // ABS predicts slip after the available friction has reacted.
             // Its 11% target is independent of the numerical tire stiffness.
             let free_drive = w.omega + DT * drive / inertia;
-            let usable_brake = if braking > 0. && longitudinal.abs() > 1.7 && !hand && cap > 1. {
+            let usable_brake = if braking>0.&&longitudinal.abs()>1.7&&!hand
+                &&surface.soil+surface.grass>0.10&&load<650. {
+                // Wheel speed is not artificially clamped. Release the ABS
+                // hydraulic pressure during lift-off, so the tire can regain
+                // contact without a full-lock brake torque while airborne.
+                0.
+            } else if braking > 0. && longitudinal.abs() > 1.7 && !hand && cap > 1. {
                 let sign = longitudinal.signum();
-                let goal = (longitudinal.abs() - 0.11 * denom).max(0.) / radius;
-                let road = force_at(-sign * 0.11).0.abs() * radius;
+                let goal = (longitudinal.abs() - surface.abs * denom).max(0.) / radius;
+                let road = force_at(-sign * surface.abs).0.abs() * radius;
                 braking.min(((free_drive * sign - goal) * inertia / DT + road).max(0.))
             } else {
                 braking
@@ -506,6 +533,9 @@ impl Car {
             w.angle = wrap(w.angle + w.omega * radius / RADIUS * DT);
             w.slip = wheel_slip;
             w.load = load;
+            w.surface=surface;
+            w.sinkage=patches[i].3;
+            w.coating=self.grime[i];
             w.rubber = ((slip_angle.abs() - 0.092) * 3.1
                 + (wheel_slip.abs() - 0.13).max(0.) * 1.25)
                 .clamp(0., 1.)

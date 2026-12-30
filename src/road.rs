@@ -1,5 +1,6 @@
 // World coordinates in metres. A heading of zero points down -Z.
 use glam::{vec2, vec3, Vec2, Vec3, Vec3Swizzles};
+use crate::terrain::{self,Surface,Relief};
 
 pub fn lift(v: Vec2, h: f32) -> Vec3 {
     vec3(v.x, h, v.y)
@@ -163,6 +164,7 @@ struct Segment {
     dir: Vec2,
     len: f32,
     route: usize,
+    station: f32,
 }
 #[derive(Clone, Copy)]
 pub struct Obstacle {
@@ -233,6 +235,7 @@ impl World {
         let mut segments = vec![];
         let mut buckets = vec![vec![]; SIZE_X * SIZE_Z];
         for (route, path) in paths.iter().enumerate() {
+            let mut station=0.;
             for s in path.windows(2) {
                 let d = (s[1] - s[0]).xz();
                 let p = (s[1] + s[0]).xz() * 0.5;
@@ -246,8 +249,9 @@ impl World {
                     b: s[1],
                     len: d.length(),
                     dir: d.normalize(),
-                    route,
+                    route,station,
                 });
+                station+=d.length();
             }
         }
         let mut world = Self {
@@ -267,7 +271,7 @@ impl World {
                 let p = grid_point(i);
                 let d = world.road_distance(p);
                 // Embed the road without pushing the rest of the landscape down.
-                world.landform(p, d) - 0.105 * (1. - smooth((d - 8.) / 5.))
+                world.landform(p, d) - 0.105 * (1. - smooth((d - 8.) / 5.)) - 0.115*world.gravel_at(p)
             })
             .collect();
         world
@@ -341,32 +345,55 @@ impl World {
         let broad = (p.x * 0.73 + p.y * 0.92).sin() * (p.x * 0.86 - p.y * 0.55).cos();
         let fine = (p.x * 3.1 + p.y * 1.68).sin() * (p.y * 2.37 - p.x * 1.21).cos();
         let rib = (p.x * 4.1 - p.y * 4.8).cos();
-        let rut=self.gravel_at(p)*(-0.022*(1.-smooth((d-0.92).abs()/0.29))
-            +0.009*(p.x*1.28+p.y*0.83).sin());
+        let rut=0.;
         (0.0038 + rough * 0.024) * broad + (0.0016 + rough * 0.013) * fine + edge * 0.0045 * rib+rut
     }
-    // Distance to paved and unpaved routes in the same spatial bucket.
-    fn surface_distances(&self,p:Vec2)->(f32,f32) {
+    fn soil_location(&self,p:Vec2)->(f32,f32,f32,f32,usize) {
         let mut road:f32=10000.;let mut dirt:f32=10000.;
+        let(mut lateral,mut along,mut route)=(0.,0.,6);
         for &i in &self.buckets[idx(p)] {
             let s=&self.segments[i];let r=p-s.a.xz();
-            let ds=(r-s.dir*r.dot(s.dir).clamp(0.,s.len)).length_squared();
-            if dirt_route(s.route){dirt=dirt.min(ds);}else{road=road.min(ds);}
+            let t=r.dot(s.dir).clamp(0.,s.len);
+            let delta=r-s.dir*t;let ds=delta.length_squared();
+            if dirt_route(s.route) {
+                if ds<dirt {dirt=ds;lateral=delta.dot(right(s.dir));along=s.station+t;route=s.route;}
+            }else{road=road.min(ds);}
         }
-        (road.sqrt(),dirt.sqrt())
+        (road.sqrt(),dirt.sqrt(),lateral,along,route)
+    }
+    fn surface_distances(&self,p:Vec2)->(f32,f32) {
+        let (road,dirt,_,_,_)=self.soil_location(p);(road,dirt)
     }
     pub fn gravel_at(&self,p:Vec2)->f32 {
         if self.flat_test||p.x<500. {return 0.;}
         let (road,dirt)=self.surface_distances(p);
         smooth((road-dirt)/5.)*(1.-smooth((dirt-DIRT_WIDTH)/1.8))
     }
-    pub fn roughness_at(&self,p:Vec2,d:f32)->f32 {
+    pub fn road_relief(&self,p:Vec2)->Relief {
+        if self.flat_test||p.x<500. {return Relief::default();}
+        let (road,dirt,lateral,along,route)=self.soil_location(p);
+        let blend=smooth((road-dirt)/5.)*(1.-smooth((dirt-DIRT_WIDTH)/1.8));
+        terrain::relief(p,lateral,along,route,blend)
+    }
+    pub fn surface_at(&self,p:Vec2,d:f32)->Surface {
         let offroad=smooth((d-WIDTH)/1.7);
-        if self.flat_test || p.x<500. { return offroad; }
-        let (road,dirt)=self.surface_distances(p);
-        let gravel=smooth((road-dirt)/5.);
-        let dirt_offroad=smooth((dirt-DIRT_WIDTH)/1.7);
-        offroad.max(gravel*(0.62+0.38*dirt_offroad))
+        if self.flat_test{return Surface::legacy(0.);}
+        if p.x<500. {
+            // Off the old asphalt the same grass/soft soil model applies.
+            // The calibrated road surface remains bit-for-bit unchanged.
+            if offroad==0.{return Surface::legacy(0.);}
+            let moisture=0.5+0.5*(p.x*0.064+p.y*0.047).sin()*(p.y*0.071-p.x*0.035).cos();
+            return Surface::soil(0.,offroad,Relief{moisture,..Default::default()},self.wet);
+        }
+        let (road,dirt,lateral,along,route)=self.soil_location(p);
+        let junction=smooth((road-dirt)/5.);
+        let dirt_blend=junction*(1.-smooth((dirt-DIRT_WIDTH)/1.8));
+        let grass=offroad.max(junction*smooth((dirt-DIRT_WIDTH)/1.7));
+        let relief=terrain::relief(p,lateral,along,route,dirt_blend);
+        Surface::soil(dirt_blend,grass,relief,self.wet)
+    }
+    pub fn roughness_at(&self,p:Vec2,d:f32)->f32 {
+        self.surface_at(p,d).roughness
     }
     pub(crate) fn plant_clearance(&self,p:Vec2,d:f32)->f32 {
         if p.x<500. {return d;}
@@ -387,16 +414,27 @@ impl World {
         self.terrain_at(p, self.road_distance(p))
     }
     pub fn terrain_at(&self, p: Vec2, d: f32) -> f32 {
-        if self.flat_test { return 6.; }
-        if d <= 6.8 {
-            return road_y(p);
+        if self.flat_test {return 6.;}
+        // Dirt has narrower, naturally sloping shoulders. Only apply this
+        // where a dirt route actually dominates; paved junctions stay level.
+        if p.x>=500. && d<10. {
+            let (road,dirt,lateral,along,route)=self.soil_location(p);
+            let dominant=smooth((road-dirt)/5.);
+            if dominant>0.0001 {
+                let blend=dominant*(1.-smooth((dirt-DIRT_WIDTH)/1.8));
+                let relief=terrain::relief(p,lateral,along,route,blend);
+                let verge=dominant*smooth((dirt-DIRT_WIDTH-0.25)/1.42);
+                let normal=smooth((d-6.8)/1.3);
+                let edge=normal.max(verge);
+                let h=road_y(p)+relief.height;
+                return h+(self.ground(p)-h)*edge;
+            }
         }
-        let ground = self.ground(p);
-        if d >= 8.1 {
-            return ground;
-        }
-        let road = road_y(p);
-        road + (ground - road) * smooth((d - 6.8) / 1.3)
+        if d<=6.8 {return road_y(p);}
+        let ground=self.ground(p);
+        if d>=8.1{return ground;}
+        let road=road_y(p);
+        road+(ground-road)*smooth((d-6.8)/1.3)
     }
     pub fn ground(&self, p: Vec2) -> f32 {
         if self.flat_test { return 6.; }

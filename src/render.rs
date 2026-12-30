@@ -29,6 +29,8 @@ impl WorldProgram {
         p.sampler(c"masonry", 7);
         p.sampler(c"biome", 8);
         p.sampler(c"foliage", 9);
+        for (name,unit) in [(c"packedColor",10),(c"packedNrm",11),(c"gravelColor",12),
+            (c"gravelNrm",13),(c"mudColor",14),(c"mudNrm",15)]{p.sampler(name,unit);}
         Self {
             vp: p.loc(c"vp"),
             model: p.loc(c"model"),
@@ -60,6 +62,7 @@ pub struct Renderer {
     tiles: Vec<scenery::Tile>,
     noise: u32,
     materials: [u32; 6],
+    earth_materials:[u32;6],
     foliage: u32,
     meadow: Vec<scenery::flora::Patch>,
     visible: Vec<Vertex>,
@@ -274,6 +277,7 @@ impl Renderer {
                 tiles: vec![],
                 noise,
                 materials: crate::materials::upload(),
+                earth_materials:crate::materials::upload_earth(),
                 foliage: crate::foliage::upload(),
                 meadow: vec![],
                 visible: vec![],
@@ -358,6 +362,11 @@ impl Renderer {
         let limit = (vertical * (1. + aspect * aspect).sqrt()).atan();
         let (s, c) = limit.sin_cos();
         for tile in &self.tiles {
+            if tile.lod!=0 {
+                let radius=[92.,128.,164.][self.quality.clamp(0,2)as usize];
+                let near=tile.lod_center.distance(glam::vec2(cam.pos.x,cam.pos.z))<radius;
+                if (tile.lod==1)!=near{continue;}
+            }
             let delta = tile.center - cam.pos;
             let dist = delta.length();
             if pass == 2 && tile.range < 1000. && (dist > tile.radius + 316. || tile.range < 160.) {
@@ -498,6 +507,7 @@ impl Renderer {
             for (i, &t) in self.materials.iter().enumerate() {
                 bind(3 + i as u32, t);
             }
+            for (i,&t) in self.earth_materials.iter().enumerate(){bind(10+i as u32,t);}
             bind(0, self.noise);
             bind(1, self.shadow.depth);
             self.scene.p.bind();
@@ -544,11 +554,13 @@ impl Renderer {
                 vec(self.scene.eye, eye);
                 vec(self.scene.dyns, dyns);
                 vec(self.scene.cockpit_light, Vec4::ZERO);
+                vec(self.scene.p.loc(c"vehicleDirt"),Vec4::ZERO);
                 if pass != 2 {
                     mat(self.scene.model, cam.body);
                     let inside = pass == 0 && g.camera == 2;
                     let shell = if inside { &self.cockpit } else { &self.body };
                     if inside { vec(self.scene.cockpit_light, Vec4::X); }
+                    else {vec(self.scene.p.loc(c"vehicleDirt"),Vec4::from_array(g.car.grime));}
                     shell.all();
                     self.triangles += shell.count as usize / 3;
                     self.draws += 1;
@@ -571,6 +583,7 @@ impl Renderer {
                             * Mat4::from_rotation_y(steer);
                         let mirror = Mat4::from_scale(vec3(x.signum(), 1., 1.));
                         mat(self.scene.model, hub * Mat4::from_rotation_x(-g.car.wheels[i].angle) * mirror);
+                        vec(self.scene.p.loc(c"vehicleDirt"),Vec4::splat(g.car.wheels[i].coating));
                         self.tire.all();
                         // Brake calipers steer with the wheel carrier, but do not roll.
                         mat(self.scene.model, hub * mirror);
@@ -580,6 +593,7 @@ impl Renderer {
                     }
                 }
                 mat(self.scene.model, Mat4::IDENTITY);
+                vec(self.scene.p.loc(c"vehicleDirt"),Vec4::ZERO);
 
                 self.draw_map(camera, aspect, false, pass);
                 if pass == 0 {
