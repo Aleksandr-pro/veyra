@@ -355,63 +355,35 @@ impl Hud {
         self.label("НАЗАД", back, 20., 0xff192630);
     }
     fn route_map(&mut self, g: &Game) {
-        let mid = g.layout * 0.5;
-        let origin = mid + vec2(172., 1.);
-        let project = |p: Vec2| origin + p * 0.928;
-        self.rect(mid, g.layout, 0xff123549);
-        let left = mid.x - 135.;
-        let bank = |z: f32| {
-            let mut x = 274.;
-            while x > 110. && g.world.terrain(vec2(x, z)) <= 0. {
-                x -= 2.;
-            }
-            project(vec2(x, z))
-        };
-        let mut a = bank(-368.);
-        for i in -45..=46 {
-            let b = bank(i as f32 * 8.);
-            self.quad(vec2(left, a.y), a, b, vec2(left, b.y), 0xff273f3e);
-            for t in [8., 20., 38.] {
-                self.line(a + vec2(t, 0.), b + vec2(t, 0.), 1.1, 0x326de0e1);
-            }
-            self.line(a, b, 2.5, 0xff56aaa4);
-            a = b;
-        }
-        let island = project(vec2(307., -35.));
-        self.disk(island, 19., 0xff35615d);
-        self.arc(island, 22., 1.2, 0., TAU, 0xaa78e2d2);
-        self.disk(island, 4., ACCENT);
-        for j in -6..=6 {
-            let t = j as f32 * 52.;
-            self.line(
-                origin + vec2(t, -337.),
-                origin + vec2(t, 337.),
-                0.85,
-                0x12ffffff,
-            );
-            self.line(
-                vec2(left, origin.y + t),
-                vec2(g.layout.x, origin.y + t),
-                0.85,
-                0x12ffffff,
-            );
-        }
-        for (peak, size) in [
-            (vec2(-104., -49.), vec2(14.4, 20.)),
-            (vec2(57., 88.), vec2(9.3, 14.)),
-            (vec2(-107., 217.), vec2(10.3, 7.)),
-        ] {
-            for r in 1..11 {
-                let at = |i: i32| {
-                    let a = i as f32 / 64. * TAU;
-                    let d = (1. + 0.11 * (a * 3.).sin() + 0.065 * (a * 7.).cos()) * r as f32;
-                    project(peak + forward(a) * size * d)
-                };
-                for j in 0..64 {
-                    self.line(at(j), at(j + 1), 0.96, 0x224ec292);
+        let mid=g.layout*0.5;
+        let (c, origin, scale)=crate::map_layout(g.layout);
+        let project=|p:Vec2|origin+p*scale;
+        let left=c.x*2.;
+        self.rect(mid,g.layout,0xff123549);
+        // Draw the actual connected terrain, not a decorative island marker.
+        // Horizontal strips follow the world height field including the channel.
+        for z in (-384..408).step_by(6) {
+            let mut begin=None;
+            for x in (-408..=888).step_by(6) {
+                let land=g.world.ground(vec2(x as f32,z as f32))>0.45;
+                if land && begin.is_none() {begin=Some(x);}
+                if (!land||x==888)&&begin.is_some(){
+                    let a=project(vec2(begin.take().unwrap() as f32,z as f32));
+                    let b=project(vec2(x as f32,z as f32+6.));
+                    self.rect((a+b)*0.5,(b-a).max(Vec2::splat(1.)),0xff355854);
                 }
             }
         }
+        // Subtle map grid within the chart area.
+        for x in (-400..=800).step_by(100) {
+            self.line(project(vec2(x as f32,-370.)),project(vec2(x as f32,370.)),0.75,0x12ffffff);
+        }
+        for z in (-300..=300).step_by(100) {
+            self.line(project(vec2(-400.,z as f32)),project(vec2(870.,z as f32)),0.75,0x12ffffff);
+        }
+        self.label("COSTA LUCE",project(vec2(-50.,-340.)),13.,SOFT);
+        self.label("БЕРЁЗОВКА",project(vec2(665.,-32.)),16.,WHITE);
+        self.label("МОСТ",project(vec2(388.,145.)),13.,ACCENT);
         let north = vec2(g.layout.x - 60., 66.);
         self.label("N", north - vec2(0., 21.), 15., WHITE);
         self.tri(
@@ -421,11 +393,11 @@ impl Hud {
             WHITE,
         );
         let scale = vec2(g.layout.x - 99., g.layout.y - 43.);
-        self.line(scale - vec2(46.4, 0.), scale + vec2(46.4, 0.), 2., WHITE);
+        self.line(scale - vec2(50.*crate::map_layout(g.layout).2, 0.), scale + vec2(50.*crate::map_layout(g.layout).2, 0.), 2., WHITE);
         self.label("100 М", scale - vec2(0., 17.), 13., WHITE);
         self.rect(vec2(left * 0.5, mid.y), vec2(left, g.layout.y), 0xff101d27);
         let pad = project(PLAZA);
-        self.disk(pad, 43., 0xff405a5d);
+        self.disk(pad, 49.*crate::map_layout(g.layout).2, 0xff405a5d);
         for (i, route) in g.world.paths.iter().enumerate() {
             let mut a = project(route[0].xz());
             for p in route.iter().skip(1).step_by(2) {
@@ -433,32 +405,26 @@ impl Hud {
                 self.line(
                     a,
                     b,
-                    if i == 0 { 5. } else { 3.2 },
-                    if i == 0 { 0xffe5e7db } else { 0xff88aeb4 },
+                    if i == 0 || i == BRIDGE_ROUTE { 4. } else { 2.6 },
+                    if i == BRIDGE_ROUTE { 0xffffab68 } else if i == 0 {0xffe5e7db} else if dirt_route(i){0xffd6ad73}else{0xff88c4b5},
                 );
                 a = b;
             }
         }
-        let c = mid - vec2(325., 0.);
-        self.text("COSTA LUCE", c - vec2(0., 235.), 38., WHITE, true, -0.7);
-        self.label("БЫСТРЫЙ ПЕРЕЕЗД", c - vec2(0., 173.), 15., ACCENT);
-        for (i, name) in ["ПОБЕРЕЖЬЕ", "ДРИФТ-ПАРК", "ПЕРЕВАЛ"].iter().enumerate()
+        self.text("VEYRA", c - vec2(0., 265.), 37., WHITE, true, -0.7);
+        self.label("БЫСТРЫЙ ПЕРЕЕЗД", c - vec2(0., 209.), 15., ACCENT);
+        for (i, name) in ["ПОБЕРЕЖЬЕ", "ДРИФТ-ПАРК", "ПЕРЕВАЛ", "БЕРЁЗОВКА"].iter().enumerate()
         {
-            let p = c + vec2(0., -80. + i as f32 * 86.);
+            let p = c + vec2(0., -125. + i as f32 * 78.);
             self.pill(p, 303., 65., 0xff263947);
             self.disk(p - vec2(117., 0.), 22., ORANGE);
             let num = (i + 1).to_string();
             self.text(&num, p - vec2(117., 0.), 19., WHITE, true, 0.);
             self.label(name, p + vec2(16., 0.), 18., WHITE);
-            let mut pin = project(crate::PINS[i]);
-            if pin.distance(project(g.car.pos)) < 33. {
-                let q = pin;
-                pin.x -= 42.;
-                self.line(q, pin, 1.5, ORANGE);
-            }
-            self.disk(pin, 20., 0xff101a1e);
-            self.disk(pin, 16., ORANGE);
-            self.text(&num, pin, 18., WHITE, true, 0.);
+            let pin = project(crate::PINS[i]);
+            self.disk(pin, 15., 0xff101a1e);
+            self.disk(pin, 12., ORANGE);
+            self.text(&num, pin, 15., WHITE, true, 0.);
         }
         let p = project(g.car.pos);
         let d = forward(g.car.yaw);
@@ -477,6 +443,10 @@ impl Hud {
         );
         self.pill(c + vec2(0., 235.), 303., 61., WHITE);
         self.label("ЗА РУЛЬ", c + vec2(0., 235.), 18., 0xff192630);
+        self.line(c+vec2(-132.,298.),c+vec2(-104.,298.),3.,0xffe5e7db);
+        self.label("АСФАЛЬТ",c+vec2(-57.,298.),11.,SOFT);
+        self.line(c+vec2(28.,298.),c+vec2(55.,298.),3.,0xffd6ad73);
+        self.label("ГРУНТ",c+vec2(99.,298.),11.,SOFT);
     }
     fn menu(&mut self, g: &Game, res: (i32, i32)) {
         let center = g.layout * 0.5;

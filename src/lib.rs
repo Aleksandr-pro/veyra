@@ -45,7 +45,15 @@ struct Touch {
     kind: Action,
 }
 
-const PINS: [Vec2; 3] = [START, PLAZA, Vec2::new(-249., -154.)];
+const PINS: [Vec2; 4] = [START, PLAZA, Vec2::new(-249., -154.), VILLAGE_PIN];
+// Same fitting transform for the visual map and touch hit testing.
+fn map_layout(layout:Vec2)->(Vec2,Vec2,f32) {
+    let side=if layout.x<1200.{330.}else{380.};
+    let c=vec2(side*0.5,layout.y*0.5);
+    let scale=((layout.x-side-46.)/1300.).min((layout.y-70.)/816.);
+    let origin=vec2(side+(layout.x-side)*0.5-230.*scale,layout.y*0.5);
+    (c,origin,scale)
+}
 pub struct Game {
     map_open: bool,
     controls_open: bool,
@@ -152,6 +160,10 @@ impl Game {
             3 => {
                 let q = self.world.nearest(vec2(-249., -154.));
                 (q.pos, heading(q.dir))
+            }
+            4 => {
+                let q=self.world.nearest(VILLAGE_PIN);
+                (q.pos+right(q.dir)*2.5,heading(q.dir))
             }
             _ => {
                 let q = self.world.nearest(self.car.pos);
@@ -320,16 +332,15 @@ impl Game {
         let (w, h) = (self.layout.x, self.layout.y);
         let hit = |x, y, r: f32| p.distance_squared(vec2(x, y)) < r * r;
         let kind = if self.map_open {
-            let mid = self.layout * 0.5;
-            let c = mid - vec2(325., 0.);
+            let (c,origin,scale) = map_layout(self.layout);
             let d = p - c;
             if d.x.abs() < 164. && (d.y - 235.).abs() < 43. {
                 self.pause();
             } else {
                 for (i, pin) in PINS.iter().enumerate() {
-                    let icon = mid + vec2(172., 1.) + *pin * 0.928;
-                    if (d.x.abs() < 164. && (d.y + 80. - 86. * i as f32).abs() < 39.)
-                        || p.distance(icon) < 36.
+                    let icon = origin + *pin * scale;
+                    if (d.x.abs() < 164. && (d.y + 125. - 78. * i as f32).abs() < 34.)
+                        || p.distance(icon) < 20.
                     {
                         self.reset(i as i32 + 1);
                         break;
@@ -543,7 +554,7 @@ impl Game {
                 self.angle = 0.;
             }
         }
-        if self.world.terrain(self.car.pos) < 0.72 || self.car.pos.abs().max_element() > 381. {
+        if self.world.terrain(self.car.pos) < 0.72 || !self.world.drive_bounds(self.car.pos) {
             self.reset(0);
         }
     }

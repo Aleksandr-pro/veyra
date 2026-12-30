@@ -3,7 +3,7 @@ precision highp float;
 in vec3 xyz;
 in vec2 swell;
 in vec4 projected;
-uniform vec4 eye,sun,params;
+uniform vec4 eye,sun,params,bedOffset;
 uniform sampler2D waves,depthMap,surfaceView,skyMap;
 out vec4 pixel;
 void main(){
@@ -11,7 +11,7 @@ void main(){
  float dist=length(V);
  V/=max(.01,dist);
  vec2 q=xyz.xz;
- vec2 uv=q*params.z+params.w;
+ vec2 uv=(q+bedOffset.xy)*params.zw;
  float shore=textureLod(depthMap,uv,0.).r;
  float depth=mix(6.,6.-shore*12.+xyz.y,1.-smoothstep(.486,.499,max(abs(uv.x-.5),abs(uv.y-.5))));
  vec2 time=vec2(eye.w*.032,eye.w*.012);

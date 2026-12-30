@@ -147,6 +147,53 @@ fn main() {
             }
             return;
         }
+        if mode=="islandtour"||mode=="dirttour" {
+            let dirt=mode=="dirttour";
+            let (x,z)=if dirt{(621.,25.)}else{(418.,175.)};
+            let nearest=game.world.nearest(glam::vec2(x,z));
+            game.car=physics::Car::on_surface(&game.world,nearest.pos+road::right(nearest.dir)*if dirt{0.75}else{2.2},road::heading(nearest.dir));
+            for _ in 0..180 {game.advance(physics::DT);}
+            game.frame(&mut renderer,w as u32,h as u32,0.);
+            let unit=(h as f32/720.).min(w as f32/1040.);
+            let lw=w as f32/unit;let lh=h as f32/unit;
+            let wx=178.*unit;let wy=(lh-144.)*unit;
+            let gx=(lw-91.)*unit;let gy=(lh-143.)*unit;
+            let bx=(lw-231.)*unit;let by=(lh-110.)*unit;
+            game.touch(70,wx,wy,true);
+            game.touch(71,gx,gy,true);
+            game.touch(72,bx,by,true);
+            game.touch_move(72,bx,by+99.*unit);
+            let mut mix=sound::Synth::default();
+            let mut audio=std::io::BufWriter::new(std::fs::File::create("synth.f32").unwrap());
+            let mut video=std::io::BufWriter::new(std::io::stdout().lock());
+            let mut pixels=vec![0u8;(w*h*4)as usize];let mut chunk=[0f32;2000];
+            let mut peak=0f32;
+            for i in 0..216 {
+                let f=road::forward(game.car.yaw);let speed=game.car.speed();
+                let mut aim=game.world.nearest(game.car.pos+f*(7.+speed*0.35));
+                if aim.dir.dot(f)<0. {aim.dir=-aim.dir;}
+                let offset=if dirt{0.65}else{2.1};
+                let dir=(aim.pos+road::right(aim.dir)*offset-game.car.pos).normalize_or_zero();
+                let steer=(f.perp_dot(dir)*2.0-game.car.spin*0.14).clamp(-1.,1.);
+                let target=if dirt{13.0}else{24.0};
+                let error=target-speed;
+                let gas=(0.14+error*0.19).clamp(0.,1.);
+                let brake=(-error*0.15).clamp(0.,0.65);
+                game.touch_move(70,wx+steer*104.*unit,wy);
+                game.touch_move(71,gx,gy+(1.-gas)*126.*unit);
+                game.touch_move(72,bx,by+(1.-brake)*99.*unit);
+                game.frame(&mut renderer,w as u32,h as u32,1./24.);
+                peak=peak.max(game.car.impact);
+                assert!(game.car.pos.is_finite() && game.world.drive_bounds(game.car.pos));
+                glReadPixels(0,0,w,h,0x1908,0x1401,pixels.as_mut_ptr());assert_eq!(glGetError(),0);
+                video.write_all(&pixels).unwrap();mix.fill(&mut chunk,48000.);
+                for s in chunk{audio.write_all(&s.to_le_bytes()).unwrap();}
+                if i%48==0 {eprintln!("tour frame={i} pos={:?} speed={:.1} dirt={:.2} peak={peak:.3}",game.car.pos,game.car.speed()*3.6,game.car.roughness);}
+            }
+            eprintln!("Tour final {:?}, peak impact {peak:.4}",game.car.pos);
+            assert!(peak<0.02);
+            return;
+        }
         if mode == "film" || mode == "pulse" {
             let mut mix = sound::Synth::default();
             let mut audio = std::io::BufWriter::new(std::fs::File::create("synth.f32").unwrap());
@@ -262,6 +309,32 @@ fn main() {
                     game.key(2, false);
                 }
                 game.advance(physics::DT);
+            }
+        }
+        if mode.starts_with("berez") || mode.starts_with("bridge") || mode.starts_with("dirt") {
+            let (x,z,orbit)=match mode {
+                "bridge"=>(283.,176.,0.0),
+                "bridgewide"=>(305.,175.,0.66),
+                "bridgeexit"=>(515.,175.,0.0),
+                "berezleft"=>(617.,175.,-1.12),
+                "berezright"=>(642.,175.,1.12),
+                "berezshop"=>(708.,175.,-0.94),
+                "berezgrove"=>(626.,80.,0.62),
+                "dirtroad"=>(667.,278.,0.0),
+                "dirtshore"=>(666.,337.,0.42),
+                "dirtforest"=>(621.,25.,-0.27),
+                _=>(589.,175.,0.0),
+            };
+            let pos=glam::vec2(x,z);
+            let nearest=game.world.nearest(pos);
+            game.car=physics::Car::on_surface(&game.world,nearest.pos+road::right(nearest.dir)*if mode.starts_with("dirt"){1.15}else{1.9},road::heading(nearest.dir));
+            for _ in 0..180 {game.advance(physics::DT);}
+            if orbit!=0. {
+                game.frame(&mut renderer,w as u32,h as u32,0.);
+                let unit=h as f32/720.;
+                game.touch(91,720.*unit,280.*unit,true);
+                game.touch_move(91,(720.+orbit/0.007)*unit,280.*unit);
+                game.touch(91,(720.+orbit/0.007)*unit,280.*unit,false);
             }
         }
         if mode == "map" {

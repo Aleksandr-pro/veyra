@@ -75,6 +75,32 @@ const RIDGE: &[(f32, f32)] = &[
     (24., -84.),
 ];
 const SOUTH: &[(f32, f32)] = &[(-272., 112.), (-186., 78.), (-112., 60.), (-70., 46.)];
+pub const VILLAGE_PIN: Vec2 = Vec2::new(632., 175.);
+pub const ISLAND_CENTER: Vec2 = Vec2::new(658., 175.);
+pub const BRIDGE_ROUTE: usize = 4;
+pub const BRIDGE_START: f32 = 273.;
+pub const BRIDGE_END: f32 = 532.;
+const BRIDGE: &[(f32,f32)] = &[(236.,152.),(257.,158.),(280.,175.),(340.,175.),(450.,175.),(515.,175.),(560.,175.)];
+const VILLAGE_NORTH: &[(f32,f32)] = &[(560.,175.),(594.,175.),(652.,175.),(706.,175.),(748.,175.),(752.,122.),(703.,81.),(634.,77.),(577.,117.)];
+const VILLAGE_SOUTH: &[(f32,f32)] = &[(560.,175.),(564.,225.),(603.,263.),(666.,278.),(721.,254.),(748.,215.),(748.,175.)];
+// Unpaved forest and coastal lanes. The shared end nodes are deliberate,
+// so every route connects to the existing drivable network.
+const NORTH_FOREST:&[(f32,f32)]=&[(577.,117.),(553.,85.),(571.,43.),(621.,25.),(682.,30.),(741.,48.),(784.,89.),(752.,122.)];
+const SOUTH_SHORE:&[(f32,f32)]=&[(564.,225.),(515.,246.),(543.,296.),(596.,325.),(665.,337.),(727.,316.),(787.,269.),(786.,225.),(748.,215.)];
+const EAST_WOODS:&[(f32,f32)]=&[(752.,122.),(794.,145.),(817.,182.),(795.,211.),(786.,225.)];
+pub const DIRT_WIDTH:f32=3.15;
+pub fn dirt_route(route:usize)->bool { route>=6 }
+pub fn bridge_span(p: Vec2) -> bool {
+    (BRIDGE_START..=BRIDGE_END).contains(&p.x) && (p.y-175.).abs()<28.
+}
+pub fn island_radius(p: Vec2) -> f32 {
+    let q=(p-ISLAND_CENTER)/vec2(if p.x<ISLAND_CENTER.x{187.}else{215.},206.);
+    q.length() + 0.027*(p.x*0.049+p.y*0.031).sin()+0.014*(p.y*0.09-p.x*0.04).cos()
+}
+fn island_hills(p: Vec2) -> f32 {
+    7.8 + 1.1*((p.x-658.)*0.025).sin() + 1.25*((p.y-175.)*0.028).cos()
+       + 1.5*smooth((110.-p.y)/62.) + 0.7*((p.x+p.y)*0.027).sin()
+}
 pub fn coast(z: f32) -> f32 {
     233. + 15. * (z * 0.009).sin() - 10. * (-z / 250.).clamp(0., 1.) + 3. * (z * 0.031).sin()
 }
@@ -86,6 +112,12 @@ pub fn hills(p: Vec2) -> f32 {
         + ridge * (37. + 9. * (z * 0.013 + x * 0.009).cos() + 8. * (x * 0.016).sin())
 }
 pub fn road_y(p: Vec2) -> f32 {
+    if p.x>250. {
+        let old=hills(p);
+        let bridge=9.6+1.3*smooth((p.x-310.)/70.)-1.3*smooth((p.x-440.)/75.);
+        let approach=old+(bridge-old)*smooth((p.x-250.)/35.);
+        return approach+(island_hills(p)-approach)*smooth((p.x-510.)/50.);
+    }
     let a = smooth((p.distance(PLAZA) - 52.) / 55.);
     6.0 + (hills(p) - 6.) * a
 }
@@ -153,22 +185,23 @@ pub(crate) struct Barrier {
     pub radius: f32,
     pub kind: Material,
 }
-const SIZE: usize = 40;
-fn cell(x: f32) -> usize {
-    ((x / 24.).floor() as i32 + 20).clamp(0, 39) as usize
-}
+const SIZE_X: usize = 64;
+const SIZE_Z: usize = 40;
+fn cell(x:f32, size:usize)->usize { ((x/24.).floor() as i32+20).clamp(0,size as i32-1) as usize }
 fn idx(p: Vec2) -> usize {
-    cell(p.x) + cell(p.y) * SIZE
+    cell(p.x,SIZE_X) + cell(p.y,SIZE_Z) * SIZE_X
 }
 // Ground vertices, off-road suspension and prop footings share the same triangles.
-pub(crate) const GRID: usize = 288;
+pub(crate) const GRID_Z: usize = 288;
+pub(crate) const GRID_X: usize = 448;
 pub(crate) const STEP: f32 = 3.;
-pub(crate) const HALF: f32 = GRID as f32 * STEP * 0.5;
+pub(crate) const HALF: f32 = GRID_Z as f32 * STEP * 0.5;
 pub(crate) fn grid_point(i: usize) -> Vec2 {
-    vec2((i % GRID) as f32, (i / GRID) as f32) * STEP - Vec2::splat(HALF)
+    vec2((i % GRID_X) as f32, (i / GRID_X) as f32) * STEP - Vec2::splat(HALF)
 }
 pub struct World {
     pub(crate) bed: Vec<f32>,
+    clearings: Vec<Vec<Obstacle>>,
     pub wet: bool,
     flat_test: bool,
     pub lamps: Vec<Vec3>,
@@ -190,16 +223,22 @@ impl World {
             sample(PASS, false),
             sample(RIDGE, false),
             sample(SOUTH, false),
+            sample(BRIDGE, false),
+            sample(VILLAGE_NORTH,true),
+            sample(VILLAGE_SOUTH,false),
+            sample(NORTH_FOREST,false),
+            sample(SOUTH_SHORE,false),
+            sample(EAST_WOODS,false),
         ];
         let mut segments = vec![];
-        let mut buckets = vec![vec![]; SIZE * SIZE];
+        let mut buckets = vec![vec![]; SIZE_X * SIZE_Z];
         for (route, path) in paths.iter().enumerate() {
             for s in path.windows(2) {
                 let d = (s[1] - s[0]).xz();
                 let p = (s[1] + s[0]).xz() * 0.5;
-                for x in cell(p.x - 27.)..=cell(p.x + 27.) {
-                    for z in cell(p.y - 27.)..=cell(p.y + 27.) {
-                        buckets[x + SIZE * z].push(segments.len());
+                for x in cell(p.x - 27.,SIZE_X)..=cell(p.x + 27.,SIZE_X) {
+                    for z in cell(p.y - 27.,SIZE_Z)..=cell(p.y + 27.,SIZE_Z) {
+                        buckets[x + SIZE_X * z].push(segments.len());
                     }
                 }
                 segments.push(Segment {
@@ -213,16 +252,17 @@ impl World {
         }
         let mut world = Self {
             bed: Vec::new(),
+            clearings:vec![vec![];SIZE_X*SIZE_Z],
             wet: false,
             flat_test: false,
             lamps: Vec::new(),
             paths,
             segments,
             buckets,
-            solids: vec![vec![]; SIZE * SIZE],
-            barriers: vec![vec![]; SIZE * SIZE],
+            solids: vec![vec![]; SIZE_X * SIZE_Z],
+            barriers: vec![vec![]; SIZE_X * SIZE_Z],
         };
-        world.bed = (0..GRID * GRID)
+        world.bed = (0..GRID_X * GRID_Z)
             .map(|i| {
                 let p = grid_point(i);
                 let d = world.road_distance(p);
@@ -296,12 +336,52 @@ impl World {
     // of frame time. Both axles encounter the same ripples at the same place.
     pub fn micro_surface(&self, p: Vec2, d: f32) -> f32 {
         if self.flat_test { return 0.; }
-        let rough = smooth((d - WIDTH) / 1.7);
+        let rough = self.roughness_at(p,d);
         let edge = smooth((d - WIDTH + 0.48) / 0.29) * (1. - smooth((d - WIDTH - 0.26) / 0.44));
         let broad = (p.x * 0.73 + p.y * 0.92).sin() * (p.x * 0.86 - p.y * 0.55).cos();
         let fine = (p.x * 3.1 + p.y * 1.68).sin() * (p.y * 2.37 - p.x * 1.21).cos();
         let rib = (p.x * 4.1 - p.y * 4.8).cos();
-        (0.0038 + rough * 0.024) * broad + (0.0016 + rough * 0.013) * fine + edge * 0.0045 * rib
+        let rut=self.gravel_at(p)*(-0.022*(1.-smooth((d-0.92).abs()/0.29))
+            +0.009*(p.x*1.28+p.y*0.83).sin());
+        (0.0038 + rough * 0.024) * broad + (0.0016 + rough * 0.013) * fine + edge * 0.0045 * rib+rut
+    }
+    // Distance to paved and unpaved routes in the same spatial bucket.
+    fn surface_distances(&self,p:Vec2)->(f32,f32) {
+        let mut road:f32=10000.;let mut dirt:f32=10000.;
+        for &i in &self.buckets[idx(p)] {
+            let s=&self.segments[i];let r=p-s.a.xz();
+            let ds=(r-s.dir*r.dot(s.dir).clamp(0.,s.len)).length_squared();
+            if dirt_route(s.route){dirt=dirt.min(ds);}else{road=road.min(ds);}
+        }
+        (road.sqrt(),dirt.sqrt())
+    }
+    pub fn gravel_at(&self,p:Vec2)->f32 {
+        if self.flat_test||p.x<500. {return 0.;}
+        let (road,dirt)=self.surface_distances(p);
+        smooth((road-dirt)/5.)*(1.-smooth((dirt-DIRT_WIDTH)/1.8))
+    }
+    pub fn roughness_at(&self,p:Vec2,d:f32)->f32 {
+        let offroad=smooth((d-WIDTH)/1.7);
+        if self.flat_test || p.x<500. { return offroad; }
+        let (road,dirt)=self.surface_distances(p);
+        let gravel=smooth((road-dirt)/5.);
+        let dirt_offroad=smooth((dirt-DIRT_WIDTH)/1.7);
+        offroad.max(gravel*(0.62+0.38*dirt_offroad))
+    }
+    pub(crate) fn plant_clearance(&self,p:Vec2,d:f32)->f32 {
+        if p.x<500. {return d;}
+        let (road,dirt)=self.surface_distances(p);
+        road.min(dirt+WIDTH-DIRT_WIDTH)
+    }
+    pub(crate) fn clear_grass(&mut self,p:Vec2,r:f32) {
+        for x in cell(p.x-r,SIZE_X)..=cell(p.x+r,SIZE_X) {
+            for z in cell(p.y-r,SIZE_Z)..=cell(p.y+r,SIZE_Z) {
+                self.clearings[x+z*SIZE_X].push(Obstacle{center:p,radius:r});
+            }
+        }
+    }
+    pub(crate) fn is_cleared(&self,p:Vec2)->bool {
+        p.x>500. && self.clearings[idx(p)].iter().any(|o|p.distance_squared(o.center)<o.radius*o.radius)
     }
     pub fn terrain(&self, p: Vec2) -> f32 {
         self.terrain_at(p, self.road_distance(p))
@@ -320,19 +400,32 @@ impl World {
     }
     pub fn ground(&self, p: Vec2) -> f32 {
         if self.flat_test { return 6.; }
-        let q = ((p + Vec2::splat(HALF)) / STEP).clamp(Vec2::ZERO, Vec2::splat((GRID - 1) as f32));
-        let i = (q.x as usize).min(GRID - 2);
-        let j = (q.y as usize).min(GRID - 2);
-        let k = i + j * GRID;
+        let q = ((p + Vec2::splat(HALF)) / STEP).clamp(Vec2::ZERO, vec2((GRID_X-1) as f32,(GRID_Z-1) as f32));
+        let i = (q.x as usize).min(GRID_X - 2);
+        let j = (q.y as usize).min(GRID_Z - 2);
+        let k = i + j * GRID_X;
         let x = q.x - i as f32;
         let z = q.y - j as f32;
         let a = self.bed[k];
-        let b = self.bed[k + GRID];
-        let c = self.bed[k + GRID + 1];
+        let b = self.bed[k + GRID_X];
+        let c = self.bed[k + GRID_X + 1];
         let d = self.bed[k + 1];
         a * (1. - x.max(z)) + c * x.min(z) + b * (z - x).max(0.) + d * (x - z).max(0.)
     }
     fn landform(&self, p: Vec2, d: f32) -> f32 {
+        if bridge_span(p) && p.x < 505. {
+            // The heightfield stays BELOW the water under the engineered deck.
+            // Tire contact is separately supplied by terrain_at on the deck.
+            let shore=smooth((p.x-273.)/15.);
+            return -6.+(road_y(p)+6.)*(1.-shore)*smooth((15.-d)/7.);
+        }
+        if p.x>390. {
+            let r=island_radius(p);
+            let land=island_hills(p)+smooth((d-9.)/22.)*(1.1+0.9*(p.x*0.073+p.y*0.055).sin());
+            let sea=smooth((r-0.80)/0.25);
+            if d<8. && !bridge_span(p) { return road_y(p); }
+            return land*(1.-sea)-6.*sea;
+        }
         if d < 8. {
             return road_y(p);
         }
@@ -373,9 +466,9 @@ impl World {
     // Camera and planting clearance can use the old cheap circular proxies.
     pub(crate) fn reserve(&mut self, p: Vec2, r: f32) {
         let pad = r + 4.;
-        for x in cell(p.x - pad)..=cell(p.x + pad) {
-            for z in cell(p.y - pad)..=cell(p.y + pad) {
-                self.solids[x + SIZE * z].push(Obstacle {
+        for x in cell(p.x - pad,SIZE_X)..=cell(p.x + pad,SIZE_X) {
+            for z in cell(p.y - pad,SIZE_Z)..=cell(p.y + pad,SIZE_Z) {
+                self.solids[x + SIZE_X * z].push(Obstacle {
                     center: p,
                     radius: r,
                 });
@@ -386,9 +479,9 @@ impl World {
     pub fn barrier(&mut self, a: Vec2, b: Vec2, radius: f32, kind: Material) {
         let lo = a.min(b) - (radius + 3.);
         let hi = a.max(b) + (radius + 3.);
-        for x in cell(lo.x)..=cell(hi.x) {
-            for z in cell(lo.y)..=cell(hi.y) {
-                self.barriers[x + SIZE * z].push(Barrier { a, b, radius, kind });
+        for x in cell(lo.x,SIZE_X)..=cell(hi.x,SIZE_X) {
+            for z in cell(lo.y,SIZE_Z)..=cell(hi.y,SIZE_Z) {
+                self.barriers[x + SIZE_X * z].push(Barrier { a, b, radius, kind });
             }
         }
     }
@@ -403,6 +496,9 @@ impl World {
     }
     pub fn nearby(&self, p: Vec2) -> &[Obstacle] {
         &self.solids[idx(p)]
+    }
+    pub fn drive_bounds(&self,p:Vec2)->bool {
+        p.x>=-381. && p.x<=897. && if p.x>500.{(-381.0..=420.0).contains(&p.y)}else{p.y.abs()<=381.}
     }
     pub fn start(&self) -> (Vec2, f32) {
         let hit = self.nearest(START);

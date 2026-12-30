@@ -64,7 +64,12 @@ void main(){
  vec2 bump=vec2(0.);
  vec3 c=albedo;
  if(m==15){pixel=vec4(.027,.023,.026,base.r);return;}
- else if(m==16){float a=1.-smoothstep(.08,1.,length(n.xy));pixel=vec4(.87,.81,.72,a*base.r*.24);return;}
+ else if(m==16||m==41){
+    float a=1.-smoothstep(.08,1.,length(n.xy));
+    if(m==41){float fluff=.62+.38*tex(n.xy*2.4+xyz.xz*.49);pixel=vec4(.63,.49,.31,a*base.r*.36*fluff);}
+    else pixel=vec4(.87,.81,.72,a*base.r*.24);
+    return;
+ }
  else if(m==7||m==8){
     c=(m==7?vec3(1.,.125,.05)+vec3(.31,.45,.31)*dynamics.x:albedo);
  }else{
@@ -78,6 +83,35 @@ void main(){
         float lit=mask.g/mask.r;
         albedo=mix(albedo,vec3(.31,.21,.118),mask.b/mask.r)*(.16+lit*1.55)*(.96+.27*n.y);
         N=normalize(vec3(n.x,.53+n.y,.32)+vec3(.81,.65,-1.13)*(lit-.53));
+    }else if(m==40){
+        vec3 gravel=texture(ground,uv*.46,-.30).rgb;
+        vec3 micro=texture(pavement,uv*.20,-.30).rgb;
+        float mottling=texture(variation,uv*.085).b;
+        float trail=1.-smoothstep(.055,.215,abs(abs(lateral+.018*sin(xyz.x*.21+xyz.z*.24))-.38));
+        trail*=.72+.28*mottling;
+        float pebbles=tex(uv*3.75);
+        float fineGrain=smoothstep(.42,.71,pebbles);
+        vec3 dust=vec3(.53,.42,.285)*(.58+gravel.g*.72+micro.b*.27);
+        albedo=dust*(1.-.19*trail)*(.87+.22*fineGrain);
+        if(wet) albedo*=.70+.21*mottling;
+        rough=.94;
+        N=normalize(N+vec3(micro.r-.5,0.,.5-micro.g)*.57);
+    }else if(m==37){
+        float band=fract(xyz.y*6.0);
+        float joint=smoothstep(.0,.06,band)*smoothstep(.0,.06,1.-band);
+        float fiber=tex(vec2(dot(uv,vec2(.67,.81))*2.9,xyz.y*.19));
+        albedo*=(.73+.35*joint)*(.75+.45*fiber);
+        N=normalize(N+vec3(0.,(band-.5)*.22,0.));
+    }else if(m==38){
+        vec2 st=vec2(dot(uv,vec2(.73,.58))*3.1,xyz.y*.91);
+        float mark=tex(st*.58)*.46+tex(st*vec2(2.,.27))*.54;
+        float scar=smoothstep(.54,.75,mark+sin(xyz.y*8.+uv.x*3.)*.12);
+        albedo=mix(albedo*.92,vec3(.13,.12,.105),scar*.91);
+    }else if(m==39){
+        vec2 axis=abs(N.x)>abs(N.z)?vec2(0.,1.):vec2(1.,0.);
+        float seam=abs(fract(dot(uv,axis)*3.2)-.5);
+        albedo*=.74+.26*smoothstep(.04,.19,seam)+.12*tex(uv*.72);
+        rough=.61;
     }else if(m==36){
         vec2 st=vec2(dot(uv,vec2(.81,.73))*.68,-xyz.y*.255);
         float bark=texture(biome,st,-.35).r;
@@ -117,6 +151,7 @@ void main(){
         N=normalize(N+vec3(bump.x,0.,bump.y)*(.76-.64*film));
     }else if(m==2||m==10){
         float mountain=smoothstep(520.,600.,length(xyz.xz));
+        if(xyz.x>420.&&xyz.x<890.&&abs(xyz.z-175.)<200.)mountain=0.;
         vec2 t=uv+xyz.y*vec2(.37,.91);
         vec2 side=vec2(dot(uv,vec2(.72,.68)),-xyz.y);
         float rock=texture(variation,side*mix(.115,.0065,mountain)).b;

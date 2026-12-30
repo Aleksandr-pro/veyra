@@ -24,8 +24,8 @@ struct Builder {
 }
 impl Builder {
     fn here(&mut self, p: Vec3, fine: bool) -> &mut Mesh {
-        let at = |x: f32| ((x / 64.).floor() as i32 + 7).clamp(0, 13) as usize;
-        &mut self.cells[at(p.x) + 14 * at(p.z) + 196 * fine as usize]
+        let at = |x:f32, max:i32| ((x/64.).floor() as i32 + 7).clamp(0,max) as usize;
+        &mut self.cells[at(p.x,21)+22*at(p.z,13)+308*fine as usize]
     }
     fn pack(self, meadow: Vec<flora::Patch>) -> MapMesh {
         let mut tiles = Vec::new();
@@ -52,11 +52,11 @@ impl Builder {
                 radius: lo.distance(hi) * 0.5,
                 begin: count as i32,
                 count: b.0.len() as i32,
-                range: if i < 196 {
+                range: if i < 308 {
                     520.
-                } else if i < 392 {
+                } else if i < 616 {
                     152.
-                } else if i < 464 {
+                } else if i < 688 {
                     2700.
                 } else {
                     84.
@@ -78,9 +78,11 @@ impl Builder {
 pub(crate) mod flora;
 #[path = "village.rs"]
 mod village;
+#[path="russian.rs"]
+mod russian;
 pub fn build(w: &mut World) -> MapMesh {
     let mut b = Builder {
-        cells: (0..392).map(|_| Mesh::default()).collect(),
+        cells: (0..616).map(|_| Mesh::default()).collect(),
         trim: Vec::new(),
         far: (0..72).map(|_| Mesh::default()).collect(),
     };
@@ -104,7 +106,7 @@ pub fn build(w: &mut World) -> MapMesh {
             let t = k as f32 / 6.;
             let rough = 0.049 * (v.x * 43. + t * 9.).sin() * (v.y * 42. - t * 4.).cos();
             lift(
-                v * (radius + (t + rough) * 138.),
+                v * (radius + (t + rough) * 138. + 440.*smooth((v.x-0.38)/0.42)),
                 peak * (t + rough * 0.73) - 12.,
             )
         };
@@ -129,23 +131,23 @@ pub fn build(w: &mut World) -> MapMesh {
             }
         }
     }
-    let normals: Vec<_> = (0..GRID * GRID)
+    let normals: Vec<_> = (0..GRID_X * GRID_Z)
         .map(|i| {
-            if i < GRID || i >= GRID * (GRID - 1) || i % GRID == 0 || i % GRID == GRID - 1 {
+            if i < GRID_X || i >= GRID_X * (GRID_Z - 1) || i % GRID_X == 0 || i % GRID_X == GRID_X - 1 {
                 return Y;
             }
             vec3(
                 w.bed[i - 1] - w.bed[i + 1],
                 2. * STEP,
-                w.bed[i - GRID] - w.bed[i + GRID],
+                w.bed[i - GRID_X] - w.bed[i + GRID_X],
             )
             .normalize()
         })
         .collect();
-    for k in 0..GRID - 1 {
-        for i in 0..GRID - 1 {
-            let j = k * GRID + i;
-            let corners = [j, j + GRID, j + GRID + 1, j + 1];
+    for k in 0..GRID_Z - 1 {
+        for i in 0..GRID_X - 1 {
+            let j = k * GRID_X + i;
+            let corners = [j, j + GRID_X, j + GRID_X + 1, j + 1];
             let pts = corners.map(|n| lift(grid_point(n), w.bed[n]));
             if pts.iter().all(|p| p.y < -1.) {
                 continue;
@@ -164,12 +166,12 @@ pub fn build(w: &mut World) -> MapMesh {
         let pts = w.paths[path_id].clone();
         let last = pts.len() - 1;
         let side = |i: usize| {
-            let lo = if i == 0 && path_id == 0 {
+            let lo = if i == 0 && (path_id == 0 || path_id == 5) {
                 last - 1
             } else {
                 i.saturating_sub(1)
             };
-            let hi = if i == last && path_id == 0 {
+            let hi = if i == last && (path_id == 0 || path_id == 5) {
                 1
             } else {
                 (i + 1).min(last)
@@ -183,10 +185,18 @@ pub fn build(w: &mut World) -> MapMesh {
             let c = side(i + 1);
             let road_point = |v: Vec3| lift(v.xz(), road_y(v.xz()));
             let strip = |m: &mut Mesh, l: f32, r: f32, h: f32, col: u32| {
-                let pos = |point: Vec3| road_point(point) + h * Y;
+                let pos = |point: Vec3| {
+                    let ground=road_point(point);
+                    let rut=if dirt_route(path_id) {
+                        -0.022*(1.-smooth(((point-p).xz().dot(a.xz()).abs().min((point-q).xz().dot(c.xz()).abs())-0.92).abs()/0.29))
+                    }else{0.};
+                    ground+(h+rut)*Y
+                };
                 // Subdivide the asphalt cross section to follow the wheel contact surface.
-                if r - l > 9. {
-                    for (x, y) in [(l, l * 0.5), (l * 0.5, 0.), (0., r * 0.5), (r * 0.5, r)] {
+                if r-l>6. {
+                    let edges=if dirt_route(path_id){vec![l,-1.24,-0.92,-0.62,0.,0.62,0.92,1.24,r]}else{vec![l,l*0.5,0.,r*0.5,r]};
+                    for pair in edges.windows(2) {
+                        let (x,y)=(pair[0],pair[1]);
                         let start = m.0.len();
                         m.quad(
                             pos(p + x * a),
@@ -215,21 +225,29 @@ pub fn build(w: &mut World) -> MapMesh {
             });
             let open = p.xz().distance(PLAZA) < PLAZA_R + 6.;
             let m = b.here(p, false);
+            let dirt=dirt_route(path_id);
+            let width=if dirt{DIRT_WIDTH-0.20}else{WIDTH+0.20};
+            let level=if path_id<4 {0.022-path_id as f32*0.004} else if dirt{0.018}else{0.031};
             strip(
                 m,
-                -WIDTH - 0.55,
-                WIDTH + 0.55,
-                0.022 - path_id as f32 * 0.004,
-                ROAD | 0x474851,
+                -width - 0.35,
+                width + 0.35,
+                level,
+                if dirt{(40<<24)|0xb5a17c}else{ROAD | 0x474851},
             );
+            let on_bridge=path_id==BRIDGE_ROUTE && bridge_span(p.xz());
+            if on_bridge {
+                russian::bridge_segment(m,w,p,q,a,c,i);
+                continue;
+            }
             for s in [-1., 1.] {
-                let verge = |v: Vec3| lift(v.xz(), w.ground(v.xz()) - 0.032);
-                let h = 0.022 - path_id as f32 * 0.004;
-                let v = road_point(p + a * (WIDTH + 0.55) * s) + Y * h;
-                let u = road_point(q + c * (WIDTH + 0.55) * s) + Y * h;
-                let outer = verge(p + a * (WIDTH + 1.97) * s);
-                let next = verge(q + c * (WIDTH + 1.97) * s);
-                m.quad(v, u, next, outer, ROCK | 0x9a886f);
+                let verge = |v: Vec3| lift(v.xz(), if dirt{w.terrain(v.xz())-0.06}else{w.ground(v.xz())-0.032});
+                let h=level;
+                let v = road_point(p + a * (width + 0.35) * s) + Y * h;
+                let u = road_point(q + c * (width + 0.35) * s) + Y * h;
+                let outer = verge(p + a * (width + 1.77) * s);
+                let next = verge(q + c * (width + 1.77) * s);
+                m.quad(v, u, next, outer, if dirt{(40<<24)|0xb5a17c}else{ROCK | 0x9a886f});
                 m.quad(v, u, u - Y * 0.54, v - Y * 0.54, 0x524e49);
             }
             // Wrap the seaward rail around the drift pad, keeping both
@@ -238,7 +256,7 @@ pub fn build(w: &mut World) -> MapMesh {
             if (other || open) && !pad_rail {
                 continue;
             }
-            if !pad_rail {
+            if !pad_rail && path_id < BRIDGE_ROUTE {
                 strip(m, -0.153, -0.042, 0.048, STRIPE | 0xffd581);
                 if i % 4 < 2 {
                     strip(m, 0.058, 0.168, 0.049, STRIPE | 0xffd581);
@@ -248,7 +266,7 @@ pub fn build(w: &mut World) -> MapMesh {
                 if pad_rail && s < 0. {
                     continue;
                 }
-                if !pad_rail {
+                if !pad_rail && path_id <= BRIDGE_ROUTE {
                     strip(
                         m,
                         (WIDTH - 0.35) * s,
@@ -326,7 +344,7 @@ pub fn build(w: &mut World) -> MapMesh {
                     w.barrier(edge.xz(), next.xz(), 0.31, Material::Rail);
                     w.reserve(edge.xz(), 0.31);
                     w.reserve(edge.lerp(next, 0.5).xz(), 0.31);
-                } else if i % 4 == 0 {
+                } else if i % 4 == 0 && path_id <= BRIDGE_ROUTE {
                     m.block(edge, vec3(0.14, 1.6, 0.14), 0xe0d8be);
                     m.block(edge + Y * 0.63, vec3(0.15, 0.17, 0.15), 0x2d3136);
                     m.block(edge + Y * 0.64, vec3(0.16, 0.085, 0.16), 0xf1783e);
@@ -452,6 +470,7 @@ pub fn build(w: &mut World) -> MapMesh {
         }
     }
     flora::populate(&mut b, w, &houses);
+    russian::build(&mut b,w,&mut houses);
     // A striped lighthouse on a separate rocky skerry.
     let base = vec3(307., 0., -35.);
     let m = b.here(base, false);
@@ -509,7 +528,7 @@ pub fn build(w: &mut World) -> MapMesh {
     m.pipe(base + Y * 30.1, base + Y * 31.8, 2.55, 0.12, 0xb3341d, 12);
     for _ in 0..18 {
         let p = vec3(rng.range(302., 543.), 0., rng.range(-308., 350.));
-        if p.xz().distance(base.xz()) < 30. {
+        if p.xz().distance(base.xz()) < 30. || bridge_span(p.xz()) || w.ground(p.xz()) > -1. {
             continue;
         }
         let m = b.here(p, false);

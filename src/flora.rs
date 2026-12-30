@@ -44,7 +44,7 @@ fn spray(m: &mut Mesh, center: Vec3, r: f32, h: f32, theta: f32, color: u32) {
         );
     }
 }
-fn tree(b: &mut Builder, w: &mut World, p: Vec2, kind: usize, rng: &mut Rng) {
+pub(super) fn tree(b: &mut Builder, w: &mut World, p: Vec2, kind: usize, rng: &mut Rng) {
     let h = [9.2, 12.4, 11., 5.8, 14.][kind] * rng.range(0.75, 1.23);
     let radius = [0.32, 0.29, 0.16, 0.25, 0.24][kind] * rng.range(0.86, 1.18);
     let angle = rng.range(0., TAU);
@@ -267,7 +267,7 @@ pub(super) fn meadow(w: &World, houses: &[Vec2]) -> Vec<Patch> {
     let mut rng = Rng(7348);
     let mut patches = vec![];
     for z in -23..23 {
-        for x in -25..17 {
+        for x in (-25..17).chain(27..56) {
             let origin = vec2(x as f32, z as f32) * 16.;
             let sites: Vec<_> = houses
                 .iter()
@@ -282,10 +282,10 @@ pub(super) fn meadow(w: &World, houses: &[Vec2]) -> Vec<Patch> {
                         + vec2(rng.next_f(), rng.next_f()))
                         * 0.8;
                 let y = w.ground(p);
-                if y < 1.32 || promenade(p) {
+                if y < 1.32 || promenade(p) || w.is_cleared(p) {
                     continue;
                 }
-                let d = w.road_distance(p);
+                let d = w.plant_clearance(p,w.road_distance(p));
                 if d < 8.68 {
                     continue;
                 }
@@ -362,7 +362,7 @@ fn rooted_grass_outside_roads_and_buildings() {
             let p = root.xz();
             assert!(root.distance(patch.center) < patch.radius);
             assert!((w.ground(p) - root.y - 0.048).abs() < 0.0001);
-            assert!(w.road_distance(p) >= 8.68 && root.y >= 1.27 && !promenade(p));
+            assert!(w.plant_clearance(p,w.road_distance(p)) >= 8.68 && root.y >= 1.27 && !promenade(p));
             assert!(w
                 .nearby(p)
                 .iter()

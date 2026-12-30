@@ -353,7 +353,7 @@ impl Car {
             let micro = world.micro_surface(p, d);
             (
                 world.terrain_at(p, d) + micro,
-                smooth((d - WIDTH) / 1.7),
+                world.roughness_at(p,d),
                 micro,
             )
         });

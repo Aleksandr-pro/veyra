@@ -14,7 +14,8 @@ fn surface() -> Mesh {
         .into_iter()
         .chain((-20..10).map(|i| i as f32 * 18.))
         .chain((30..=62).map(|i| i as f32 * 6.))
-        .chain([396., 432., 480., 1900.])
+        .chain((66..=150).map(|i| i as f32 * 6.))
+        .chain([960., 1900.])
         .collect();
     let zs: Vec<_> = [-1900., -480., -432.]
         .into_iter()
@@ -109,7 +110,7 @@ impl Sea {
     ) {
         if self.bed == 0 {
             let heights: Vec<_> = world.bed.iter().map(|h| ((h + 6.) * 21.25) as u8).collect();
-            self.bed = mono(GRID as i32, GRID as i32, &heights, false);
+            self.bed = mono(GRID_X as i32, GRID_Z as i32, &heights, false);
         }
         bind(0, self.waves);
         bind(1, self.bed);
@@ -123,10 +124,11 @@ impl Sea {
             glam::vec4(
                 world.wet as u8 as f32,
                 reflection.is_some() as u8 as f32,
-                1. / (STEP * GRID as f32),
-                (HALF + STEP * 0.5) / (STEP * GRID as f32),
+                1. / (STEP * GRID_X as f32),
+                1. / (STEP * GRID_Z as f32),
             ),
         );
+        vec(self.program.loc(c"bedOffset"), glam::vec4(HALF+STEP*0.5,HALF+STEP*0.5,0.,0.));
         self.mesh.all();
     }
 }
