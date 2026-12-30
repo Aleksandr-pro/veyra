@@ -2,7 +2,12 @@
 
 ## Что можно запустить сейчас
 
-Сборка 0.4.2 включает [тестовый Android APK и отдельную Preview для безопасной проверки](releases/0.4.2/). [Контрольные суммы](releases/0.4.2/SHA256SUMS) · [Калибровка Black Panther AWD](docs/BLACK-PANTHER-PHYSICS.md) · [Driving Experience](docs/DRIVING-EXPERIENCE.md). [Управление и сборка](README.md) · [Результаты проверки](docs/VALIDATION.md).
+Сборка 0.5.0 включает [тестовый Android APK и отдельную Preview для безопасной проверки](releases/0.5.0/). [Контрольные суммы](releases/0.5.0/SHA256SUMS) · [Калибровка Black Panther AWD](docs/BLACK-PANTHER-PHYSICS.md) · [Driving Experience](docs/DRIVING-EXPERIENCE.md). [Управление и сборка](README.md) · [Результаты проверки](docs/VALIDATION.md).
+
+### 0.5.0 · My Garage
+
+- Физически доступный частный гараж с четырьмя местами и автоматически открывающимися воротами, локальным освещением и детальной мастерской. Пятая точка карты для быстрого переезда.
+- Фундамент для последующего автопарка: в этом выпуске одна управляемая машина, без покупки и тюнинга. [Методика](docs/MY-GARAGE.md).
 
 ### 0.4.2 · Rural Architecture
 

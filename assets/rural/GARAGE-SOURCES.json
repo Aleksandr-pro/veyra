@@ -1,0 +1,21 @@
+{
+  "asset": "garage_floor",
+  "author": "Jenelle van Heerden",
+  "license": "CC0 1.0",
+  "source": "https://polyhaven.com/a/garage_floor",
+  "dimensions_mm": 1886.4402770996094,
+  "files": {
+    "Diffuse": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/garage_floor/garage_floor_diff_1k.jpg",
+      "sha256": "607215a049fc9d71db123008532de8fa4307fe8c3b4aa50a5151b66f4fcd1a9c"
+    },
+    "nor_gl": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/garage_floor/garage_floor_nor_gl_1k.jpg",
+      "sha256": "b70c201303d5e12ae2d4d73b1865484ea50a0543411bc95755fccbd03237482e"
+    },
+    "Rough": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/garage_floor/garage_floor_rough_1k.jpg",
+      "sha256": "1978e8fc3106a1efb2ffa125e82f5f4d43548c8ff1dea89773e54be04e1c616c"
+    }
+  }
+}

@@ -4,6 +4,7 @@ pub use controls::ControlPreferences;
 mod effects;
 mod feedback;
 mod foliage;
+pub mod garage;
 mod gl;
 mod hud;
 mod huracan;
@@ -46,7 +47,7 @@ struct Touch {
     kind: Action,
 }
 
-const PINS: [Vec2; 4] = [START, PLAZA, Vec2::new(-249., -154.), VILLAGE_PIN];
+const PINS: [Vec2; 5] = [START, PLAZA, Vec2::new(-249., -154.), VILLAGE_PIN, garage::PIN];
 // Same fitting transform for the visual map and touch hit testing.
 fn map_layout(layout:Vec2)->(Vec2,Vec2,f32) {
     let side=if layout.x<1200.{330.}else{380.};
@@ -166,6 +167,7 @@ impl Game {
                 let q=self.world.nearest(VILLAGE_PIN);
                 (q.pos+right(q.dir)*2.5,heading(q.dir))
             }
+            5 => (garage::SPAWN, -std::f32::consts::FRAC_PI_2),
             _ => {
                 let q = self.world.nearest(self.car.pos);
                 (
@@ -181,6 +183,7 @@ impl Game {
         };
         self.cancel_input();
         self.car = Car::on_surface(&self.world, p, yaw);
+        self.world.garage_open=if garage::wants_open(p){1.}else{0.};
         self.view_yaw = yaw;
         self.view_pitch = self.car.ride.pitch.atan();
         self.orbit = 0.;
@@ -335,12 +338,12 @@ impl Game {
         let kind = if self.map_open {
             let (c,origin,scale) = map_layout(self.layout);
             let d = p - c;
-            if d.x.abs() < 164. && (d.y - 235.).abs() < 43. {
+            if d.x.abs() < 164. && (d.y - 235.).abs() < 29. {
                 self.pause();
             } else {
                 for (i, pin) in PINS.iter().enumerate() {
                     let icon = origin + *pin * scale;
-                    if (d.x.abs() < 164. && (d.y + 125. - 78. * i as f32).abs() < 34.)
+                    if (d.x.abs() < 164. && (d.y - if i==4 {177.}else{-125.+78.*i as f32}).abs() < if i==4{27.}else{34.})
                         || p.distance(icon) < 20.
                     {
                         self.reset(i as i32 + 1);
@@ -509,6 +512,7 @@ impl Game {
             }
         }
         self.car.set_steering_assist(self.assisted_steering);
+        self.world.garage_open=garage::step_gate(self.world.garage_open,self.car.pos,DT);
         self.car.step(&self.world, self.input);
         self.clock += DT;
         self.motion.step(&self.car, self.clock, self.vibration);

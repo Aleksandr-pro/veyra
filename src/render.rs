@@ -1,5 +1,5 @@
 use crate::{huracan, gl::*, mesh::*, physics::*, road::*, scenery, Game};
-use glam::{vec2, vec3, vec4, Mat4, Vec3, Vec4};
+use glam::{vec2, vec3, vec4, Mat4, Vec3, Vec4, Vec3Swizzles};
 const TRI: &str = include_str!("../shaders/triangle.vert");
 const SUN: Vec3 = Vec3::new(0.367, 0.125, -0.922);
 struct WorldProgram {
@@ -50,6 +50,9 @@ pub struct Renderer {
     ui: Program,
     depth: Program,
     map: Buffer,
+    garage_doors:Buffer,
+    garage_door_draw:f32,
+    garage_door_shadow:f32,
     body: Buffer,
     cockpit: Buffer,
     steering: Buffer,
@@ -266,6 +269,9 @@ impl Renderer {
                 ui,
                 depth,
                 map: Buffer::new(false),
+                garage_doors:Buffer::new(false),
+                garage_door_draw:-1.,
+                garage_door_shadow:-1.,
                 body,
                 cockpit,
                 steering,
@@ -435,6 +441,14 @@ impl Renderer {
             self.res = (w, h);
             let cam = Camera::from(g, aspect);
             let sun = SUN.normalize();
+            let gate_open=g.world.garage_open;
+            if (self.garage_door_draw-gate_open).abs()>0.006||gate_open==0.&&self.garage_door_draw!=0.||gate_open==1.&&self.garage_door_draw!=1. {
+                self.garage_doors.set(&crate::garage::doors(gate_open).0,true);
+                self.garage_door_draw=gate_open;
+            }
+            let door_in_view=cam.pos.distance(lift(crate::garage::CENTER,crate::garage::floor()))<530.;
+            let gate_shadow_changed=cam.pos.distance(lift(crate::garage::CENTER,crate::garage::floor()))<100.
+                && (self.garage_door_shadow-gate_open).abs()>0.12;
             self.draws = 0;
             self.triangles = 0;
             glEnable(DEPTH);
@@ -442,7 +456,7 @@ impl Renderer {
             glDepthMask(1);
             glDisable(BLEND);
             bind(9, self.foliage);
-            if self.quality != quality || self.shadow_pos.distance(cam.pos) > 8. {
+            if self.quality != quality || self.shadow_pos.distance(cam.pos) > 8. || gate_shadow_changed {
                 self.quality = quality;
                 let size = [512, 1024, 1536][quality as usize];
                 self.shadow.resize(size, size);
@@ -455,9 +469,11 @@ impl Renderer {
                 self.depth.bind();
                 mat(self.depth.loc(c"light"), self.light);
                 self.draw_map(&cam, aspect, true, 0);
+                if door_in_view {self.garage_doors.all(); self.draws+=1;self.triangles+=self.garage_doors.count as usize/3;}
+                self.garage_door_shadow=gate_open;
             }
             let wet = g.world.wet;
-            let reflected = wet && quality > 0;
+            let reflected = wet && quality > 0 && !crate::garage::inside(g.car.pos);
             // Keep the road and sea reflection planes independent. Inland and Eco
             // use the sky panorama instead of a second off-screen scene.
             let coast_view =
@@ -528,6 +544,7 @@ impl Renderer {
             vec(self.scene.p.loc(c"clipPlane"), plane);
             glUniform4fv(self.scene.p.loc(c"lamps[0]"), 4, lamps.as_ptr().cast());
             vec(self.scene.sun, l);
+            vec(self.scene.p.loc(c"garageInfo"),vec4(crate::garage::CENTER.x,crate::garage::floor(),crate::garage::CENTER.y,gate_open));
             let car = vec4(g.car.pos.x, g.car.pos.y, f.x, f.y);
             vec(self.scene.car, car);
             for pass in [2, 1, 0] {
@@ -608,6 +625,9 @@ impl Renderer {
                 vec(self.scene.p.loc(c"vehicleDirt"),Vec4::ZERO);
 
                 self.draw_map(camera, aspect, false, pass);
+                if door_in_view && self.garage_doors.count>0 {
+                    self.garage_doors.all();self.draws+=1;self.triangles+=self.garage_doors.count as usize/3;
+                }
                 if pass == 0 {
                     self.draw_grass(camera, aspect, eye, wet, car, &lamps);
                 }
@@ -653,7 +673,7 @@ impl Renderer {
             );
             let spot = cam.vp * sun.extend(0.);
             let sun_uv = vec2(spot.x, spot.y) / spot.w.max(0.001) * 0.5 + 0.5;
-            let visible = smooth((spot.w - 0.42) * 4.)
+            let visible = (if crate::garage::inside(cam.pos.xz()){0.}else{1.}) * smooth((spot.w - 0.42) * 4.)
                 * smooth((1.08 - sun_uv.x) * 6.)
                 * smooth((sun_uv.x + 0.08) * 6.)
                 * smooth((1.07 - sun_uv.y) * 5.);

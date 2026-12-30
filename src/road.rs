@@ -205,6 +205,7 @@ pub struct World {
     pub(crate) bed: Vec<f32>,
     clearings: Vec<Vec<Obstacle>>,
     pub wet: bool,
+    pub garage_open:f32,
     flat_test: bool,
     pub lamps: Vec<Vec3>,
     pub paths: Vec<Vec<Vec3>>,
@@ -258,6 +259,7 @@ impl World {
             bed: Vec::new(),
             clearings:vec![vec![];SIZE_X*SIZE_Z],
             wet: false,
+            garage_open:0.,
             flat_test: false,
             lamps: Vec::new(),
             paths,
@@ -271,7 +273,7 @@ impl World {
                 let p = grid_point(i);
                 let d = world.road_distance(p);
                 // Embed the road without pushing the rest of the landscape down.
-                world.landform(p, d) - 0.105 * (1. - smooth((d - 8.) / 5.)) - 0.115*world.gravel_at(p)
+                crate::garage::grade(p,world.landform(p, d) - 0.105 * (1. - smooth((d - 8.) / 5.)) - 0.115*world.gravel_at(p))
             })
             .collect();
         world
@@ -340,6 +342,7 @@ impl World {
     // of frame time. Both axles encounter the same ripples at the same place.
     pub fn micro_surface(&self, p: Vec2, d: f32) -> f32 {
         if self.flat_test { return 0.; }
+        if crate::garage::paved_at(p,d){return 0.0009*(p.x*2.7).sin()*(p.y*3.1).cos();}
         let rough = self.roughness_at(p,d);
         let edge = smooth((d - WIDTH + 0.48) / 0.29) * (1. - smooth((d - WIDTH - 0.26) / 0.44));
         let broad = (p.x * 0.73 + p.y * 0.92).sin() * (p.x * 0.86 - p.y * 0.55).cos();
@@ -378,6 +381,7 @@ impl World {
     pub fn surface_at(&self,p:Vec2,d:f32)->Surface {
         let offroad=smooth((d-WIDTH)/1.7);
         if self.flat_test{return Surface::legacy(0.);}
+        if crate::garage::paved_at(p,d){return Surface::legacy(0.);}
         if p.x<500. {
             // Off the old asphalt the same grass/soft soil model applies.
             // The calibrated road surface remains bit-for-bit unchanged.
@@ -415,6 +419,7 @@ impl World {
     }
     pub fn terrain_at(&self, p: Vec2, d: f32) -> f32 {
         if self.flat_test {return 6.;}
+        if crate::garage::paved_at(p,d){return crate::garage::apron_height(p);}
         // Dirt has narrower, naturally sloping shoulders. Only apply this
         // where a dirt route actually dominates; paved junctions stay level.
         if p.x>=500. && d<10. {

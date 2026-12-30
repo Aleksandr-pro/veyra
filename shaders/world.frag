@@ -17,7 +17,7 @@ uniform sampler2D pavement,variation,ground,panorama;
 uniform highp sampler2DArray earthColor,earthNrm,ruralColor,ruralNrm;
 uniform vec4 vehicleDirt;
 out vec4 pixel;
-uniform vec4 eye,sun,car,dynamics,cockpitLight;
+uniform vec4 eye,sun,car,dynamics,cockpitLight,garageInfo;
 uniform mat4 light,mirroredVP;
 uniform vec4 clipPlane, lamps[4];
 uniform sampler2D mirror;
@@ -123,6 +123,18 @@ void main(){
         bump=mat2(.93,-.368,.368,.93)*(normalTex.rg*2.-1.);
         N=normalize(N+vec3(bump.x,0.,bump.y)*(.68-.60*film)*(1.-edge*.25));
         if(wet)albedo*=mix(.91,.59,muddy);
+    }else if(m==56){
+        // Real garage concrete photograph: surface scuffs, stains and normal
+        // detail. The same material is used on the graded outdoor apron.
+        vec2 st=(abs(N.y)>.6?xyz.xz:vec2(abs(N.x)>abs(N.z)?xyz.z:xyz.x,xyz.y))*.5301;
+        vec3 scan=texture(ruralColor,vec3(st,6.)).rgb;
+        vec3 norm=texture(ruralNrm,vec3(st,6.)).rgb;
+        albedo=mix(albedo,scan*.96,.69)*(.87+.22*texture(variation,xyz.xz*.08).r);
+        vec3 T=normalize(abs(N.x)<.65?vec3(1.,0.,0.)-N*N.x:vec3(0.,0.,1.)-N*N.z);
+        N=normalize(N+(T*(norm.r*2.-1.)+cross(N,T)*(norm.g*2.-1.))*.28);
+        rough=clamp(norm.b,.48,.96);
+    }else if(m==57){
+        albedo*=.89+.11*tex(xyz.xz*2.8);rough=.84;
     }else if((m>=45&&m<=50)||m==54){
         float layer=m==54?1.:float(m-45);
         // For walls use tangent along the wall and vertical physical scale.
@@ -315,6 +327,11 @@ void main(){
             c*=.77+.23*smoothstep(-.1,.62,R.y);
         }
         if(m==14)c*=vec3(.8,.065,.062);
+    }else if(m==56){
+        vec2 dr=xyz.xz-car.xy;
+        vec2 ab=abs(vec2(dot(dr,car.zw),dot(dr,vec2(-car.w,car.z))));
+        if(N.y>.65)c*=.43+.57*smoothstep(.55,1.52,length(ab*vec2(.48,.91)));
+        c+=vec3(.7,.74,.77)*pow(nh,19.)*(1.-rough)*.10*shadeVal;
     }else if(m==47||m==48||m==51){
         c+=vec3(.98,.90,.79)*pow(nh,mix(115.,19.,rough))*(.08+.20*(1.-rough))*shadeVal;
         if(m==51)c+=reflection(reflect(-V,N))*.19*pow(1.-nv,2.);
@@ -450,6 +467,52 @@ void main(){
         }
     }
  }
+ // Interior light is spatially localized: no sun panorama reflection
+ // under the roof. Two linear fixtures per bay, diffuse/bounce and elongated
+ // specular highlights on polished car paint and tools.
+ vec3 gp=xyz-garageInfo.xyz;
+ bool garageRoom=abs(gp.x)<6.87&&abs(gp.z)<8.65&&gp.y>-.02&&gp.y<5.63;
+ if(garageRoom){
+    float bay=clamp(floor((gp.z+8.8)/4.4),0.,3.);
+    float rowZ=-6.6+bay*4.4;
+    vec3 fill=vec3(.16,.178,.195);
+    vec3 highlight=vec3(0.);
+    for(int k=0;k<2;k++){
+        float fx=k==0?-3.:3.6;
+        vec3 offset=vec3(clamp(gp.x,fx-1.78,fx+1.78),3.84,rowZ)-gp;
+        float ds=dot(offset,offset);
+        vec3 ld=offset*inversesqrt(max(ds,.015));
+        float spread=1./(1.+.145*ds);
+        float lambert=max(dot(N,ld),.09);
+        fill+=vec3(.91,.96,1.)*spread*(.28+.93*lambert);
+        highlight+=vec3(.91,.95,1.)*pow(max(dot(normalize(ld+V),N),0.),m==4?42.:m==6?74.:m==56?12.:27.)*spread;
+    }
+    float spill=garageInfo.w*exp(-(6.93-gp.x)*.23);
+    fill+=vec3(1.,.85,.68)*spill*.53;
+    // Concrete remains tactile; chrome and car clearcoat reflect the strips.
+    vec3 interior=albedo*fill;
+    if(m==4||m==5||m==6||m==14){
+        float fres=pow(1.-abs(dot(N,V)),3.);
+        interior=albedo*(fill*.67+vec3(.14,.17,.19))+highlight*(m==6?.9:.57)+vec3(.09,.11,.13)*fres;
+        if(m==5)interior=interior*.58+highlight*.35;
+        if(m==14)interior*=vec3(.8,.065,.062);
+    }else if(m==56) interior+=highlight*.065*(1.-rough*.5);
+    else if(m==7||m==8)interior=c;
+    else interior+=highlight*.055;
+    // Contact shadows under the parked car and beside the wall. This replaces
+    // the broad outdoor fake shadow with a tighter low-altitude floor term.
+    if(m==56&&N.y>.65){
+        vec2 rel=xyz.xz-car.xy;
+        vec2 ab=abs(vec2(dot(rel,car.zw),dot(rel,vec2(-car.w,car.z))));
+        float under=length(ab*vec2(.47,.97));
+        interior*=.39+.61*smoothstep(.56,1.48,under);
+        float wall=min(7.-abs(gp.x),8.8-abs(gp.z));
+        interior*=.73+.27*smoothstep(.02,1.10,wall);
+    }
+    c=mix(interior,c,clamp(spill*.13,0.,.13));
+    air*=.16;
+ }
+ if(m==58)c=albedo*1.75;
  // Each axle / side accumulates its own dirt from wheel contacts.
  if((m==4||m==6||m==11)&&dot(vehicleDirt,vec4(1.))>.001){
     float axle=smoothstep(-.6,.6,localPos.z);

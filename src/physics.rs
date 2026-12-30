@@ -228,7 +228,7 @@ impl Car {
             u,
             speed,
             sideslip,
-            world.wet,
+            world.wet && !crate::garage::inside(self.pos),
             self.steering_assist,
         );
         self.steer = approach(
@@ -382,7 +382,7 @@ impl Car {
             mud+=surface.mud*weight;water+=smooth(surface.water/0.02)*weight;
             level += weight * (patch.2.abs() * 92. + 0.085 + 0.32 * surface.roughness+0.22*surface.corrugation);
             let spray=(surface.dust*0.24+surface.mud*0.66+surface.water*8.)*smooth(speed/9.);
-            let wash=if world.wet{0.014*(1.-surface.soil)*smooth(speed/20.)}else{0.002};
+            let wash=if world.wet && !crate::garage::inside(self.pos){0.014*(1.-surface.soil)*smooth(speed/20.)}else{0.002};
             self.grime[i]=(self.grime[i]+DT*(spray*(1.-self.grime[i])*0.092-wash*self.grime[i])).clamp(0.,1.);
         }
         self.roughness += (dirt - self.roughness) * 0.13;
@@ -402,7 +402,7 @@ impl Car {
             let front = i < 2;
             let surface=patches[i].1;
             let load = self.ride.loads[i];
-            let rain = if world.wet {
+            let rain = if world.wet && !crate::garage::inside(self.pos+r*x+f*y) {
                 0.82 - 0.08 * smooth(speed / 42.)-surface.rain
             } else {
                 1.

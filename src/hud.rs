@@ -118,6 +118,8 @@ impl Hud {
             self.disk(center + pad, 7.9, ORANGE);
             self.arc(center + pad, 11., 1.4, 0., TAU, ACCENT);
         }
+        let garage=local(crate::garage::PIN);
+        if garage.length()<66. {self.disk(center+garage,8.,ACCENT);self.rect(center+garage,vec2(9.,7.),0xff172431);}
         for i in 0..36 {
             let u = forward(i as f32 * TAU / 36.);
             self.line(
@@ -413,10 +415,10 @@ impl Hud {
         }
         self.text("VEYRA", c - vec2(0., 265.), 37., WHITE, true, -0.7);
         self.label("БЫСТРЫЙ ПЕРЕЕЗД", c - vec2(0., 209.), 15., ACCENT);
-        for (i, name) in ["ПОБЕРЕЖЬЕ", "ДРИФТ-ПАРК", "ПЕРЕВАЛ", "БЕРЁЗОВКА"].iter().enumerate()
+        for (i, name) in ["ПОБЕРЕЖЬЕ", "ДРИФТ-ПАРК", "ПЕРЕВАЛ", "БЕРЁЗОВКА", "МОЙ ГАРАЖ"].iter().enumerate()
         {
-            let p = c + vec2(0., -125. + i as f32 * 78.);
-            self.pill(p, 303., 65., 0xff263947);
+            let p = c + vec2(0., if i==4{177.}else{-125.+i as f32*78.});
+            self.pill(p, 303., if i==4{53.}else{65.}, 0xff263947);
             self.disk(p - vec2(117., 0.), 22., ORANGE);
             let num = (i + 1).to_string();
             self.text(&num, p - vec2(117., 0.), 19., WHITE, true, 0.);
@@ -534,6 +536,15 @@ impl Hud {
         }
         let (w, h) = (g.layout.x, g.layout.y);
         self.map(g);
+        if crate::garage::near(g.car.pos) {
+            let p=vec2(w*0.5,45.);
+            self.pill(p,290.,39.,0xd71b2931);
+            let text=if let Some(bay)=crate::garage::bay(g.car.pos){format!("ГАРАЖ / МЕСТО {:02}",bay+1)}
+                else if !crate::garage::wants_open(g.car.pos) {"МОЙ ГАРАЖ / ПОДЪЕЗЖАЙ".into()}
+                else if g.world.garage_open<0.64 {"ГАРАЖ / ВОРОТА ОТКРЫВАЮТСЯ".into()}
+                else {"МОЙ ГАРАЖ / 4 МЕСТА".into()};
+            self.label(&text,p,14.,ACCENT);
+        }
         let p = vec2(w - 74., 67.);
         self.button(p, 34., false);
         for s in [-1., 1.] {

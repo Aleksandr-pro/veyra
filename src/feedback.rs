@@ -173,12 +173,13 @@ impl Motion {
             let flat = p.xz();
             let ground = world.terrain(flat);
             let previous = (i - 1) as f32 / count as f32;
+            if crate::garage::inside(flat)&&p.y>crate::garage::floor()+3.55-margin{return previous;}
             if p.y < ground + 0.48 + margin {
                 return previous;
             }
             // Physical barrier capsules distinguish tall trunks/lampposts from
             // short rails (their circular scenery reserves alone cannot).
-            for b in world.barriers(flat) {
+            for b in world.barriers(flat).iter().chain(crate::garage::gate_barrier(world.garage_open,flat).iter()) {
                 let top = match b.kind {
                     Material::Wood => 12.,
                     Material::Post => 4.2,
@@ -278,6 +279,7 @@ impl Motion {
         // into the roof. The rise is continuous and vanishes as the boom opens.
         pos.y += (1. - smooth(fraction / 0.55)) * 1.03;
         pos.y = pos.y.max(world.terrain(pos.xz()) + 0.72);
+        if crate::garage::inside(pos.xz()) {pos.y=pos.y.min(crate::garage::floor()+3.32);}
         (pos, target, fov)
     }
 

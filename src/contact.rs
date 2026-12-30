@@ -121,7 +121,7 @@ impl Car {
             for _ in 0..4 {
                 let mut worst = None;
                 let mut depth = 0.;
-                for b in world.barriers(self.pos) {
+                for b in world.barriers(self.pos).iter().chain(crate::garage::gate_barrier(world.garage_open,self.pos).iter()) {
                     if let Some(hit) = contact(self.pos, f, b) {
                         if hit.depth > depth {
                             depth = hit.depth;

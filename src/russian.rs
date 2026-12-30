@@ -388,7 +388,7 @@ pub(super) fn build(b:&mut Builder,w:&mut World,houses:&mut Vec<Vec2>){
         wall_box(w,p,X,Z,5.5,3.75); houses.push(p);
         gravel_path(b,w,p+Vec2::Y*4.9,vec2(p.x,167.8),2.8);
     }
-    let p=vec2(546.,200.);
+    let p=vec2(534.,224.);
     if w.road_distance(p)>10. && w.ground(p)>2. {
         let o=lift(p,w.ground(p));let m=b.here(o,false);
         m.pipe(o-Y*0.12,o+Y*0.67,0.93,0.93,CEMENT|0x9d9180,14);

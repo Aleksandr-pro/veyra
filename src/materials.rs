@@ -53,7 +53,7 @@ const EARTH:[Map;6]=[
     Map{data:include_bytes!("../assets/terrain/red_dirt_mud_01_color.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/terrain/red_dirt_mud_01_nrm.jpg"),w:768,h:768},
 ];
-const RURAL:[Map;12]=[
+const RURAL:[Map;14]=[
     Map{data:include_bytes!("../assets/rural/weathered_planks_color.jpg"),w:640,h:640},
     Map{data:include_bytes!("../assets/rural/weathered_planks_nrm.jpg"),w:640,h:640},
     Map{data:include_bytes!("../assets/rural/distressed_painted_planks_color.jpg"),w:640,h:640},
@@ -66,6 +66,8 @@ const RURAL:[Map;12]=[
     Map{data:include_bytes!("../assets/rural/brick_wall_02_nrm.jpg"),w:640,h:640},
     Map{data:include_bytes!("../assets/rural/farm_furrows_color.jpg"),w:640,h:640},
     Map{data:include_bytes!("../assets/rural/farm_furrows_nrm.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/rural/garage_floor_color.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/rural/garage_floor_nrm.jpg"),w:640,h:640},
 ];
 // Layered color and normal/roughness arrays preserve exact texel sampling
 // without an atlas seam or adding texture units beyond GLES3's minimum.

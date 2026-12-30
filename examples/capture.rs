@@ -147,6 +147,45 @@ fn main() {
             }
             return;
         }
+        if mode=="mygaragetour" {
+            // Real game controls: approach closed shutters, wait for the
+            // automatic gate, enter a marked bay and stop under the lights.
+            let p=glam::vec2(559.0,garage::BAY_Z[1]);
+            game.car=physics::Car::on_surface(&game.world,p,-std::f32::consts::FRAC_PI_2);
+            game.world.garage_open=0.;
+            for _ in 0..120 {game.advance(physics::DT);}
+            game.frame(&mut renderer,w as u32,h as u32,0.);
+            let unit=(h as f32/720.).min(w as f32/1040.);
+            let lw=w as f32/unit;let lh=h as f32/unit;
+            let gx=(lw-91.)*unit;let gy=(lh-143.)*unit;
+            let bx=(lw-231.)*unit;let by=(lh-110.)*unit;
+            game.touch(71,gx,gy,true);game.touch_move(71,gx,gy+126.*unit);
+            game.touch(72,bx,by,true);game.touch_move(72,bx,by+99.*unit);
+            let mut mix=sound::Synth::default();
+            let mut audio=std::io::BufWriter::new(std::fs::File::create("synth.f32").unwrap());
+            let mut video=std::io::BufWriter::new(std::io::stdout().lock());
+            let mut pixels=vec![0u8;(w*h*4)as usize];let mut chunk=[0f32;2000];
+            let mut peak=0f32;let mut stopped=false;
+            for i in 0..240 {
+                let dist=(game.car.pos.x-538.4).max(0.);
+                let target=(dist*1.3).min(3.3);
+                let speed=game.car.speed();let error=target-speed;
+                let gas=if stopped||dist<0.3{0.}else{(0.08+error*0.20).clamp(0.,0.55)};
+                let brake=if stopped{0.}else{(-error*0.28).clamp(0.,0.65)};
+                if dist<0.42&&speed<0.35 {stopped=true;game.touch(71,gx,gy,false);game.touch(72,bx,by,false);}
+                if !stopped {game.touch_move(71,gx,gy+(1.-gas)*126.*unit);game.touch_move(72,bx,by+(1.-brake)*99.*unit);}
+                if i==205{for _ in 0..3{game.key(6,true);game.key(6,false);}}
+                game.frame(&mut renderer,w as u32,h as u32,1./24.);
+                peak=peak.max(game.car.impact);
+                glReadPixels(0,0,w,h,0x1908,0x1401,pixels.as_mut_ptr());assert_eq!(glGetError(),0);
+                video.write_all(&pixels).unwrap();mix.fill(&mut chunk,48000.);
+                for s in chunk {audio.write_all(&s.to_le_bytes()).unwrap();}
+                if i%24==0{eprintln!("garage frame={i} pos={:?} speed={:.2} open={:.3} impact={:.4}",game.car.pos,game.car.speed()*3.6,game.world.garage_open,peak);}
+            }
+            eprintln!("garage final {:?}, peak {peak:.4}, gate {:.3}, speed {:.3}",game.car.pos,game.world.garage_open,game.car.speed());
+            assert!(garage::inside(game.car.pos)&&peak<0.02);
+            return;
+        }
         if mode=="islandtour"||mode=="dirttour"||mode=="wetdirttour"||mode=="villagetour" {
             let dirt=mode.contains("dirt");
             let (x,z)=if mode=="villagetour"{(580.,175.)}else if mode=="wetdirttour"{(666.,337.)}else if dirt{(621.,25.)}else{(418.,175.)};
@@ -347,6 +386,23 @@ fn main() {
                 game.touch_move(91,(720.+orbit/0.007)*unit,280.*unit);
                 game.touch(91,(720.+orbit/0.007)*unit,280.*unit,false);
             }
+        }
+        if mode.starts_with("mygarage-") {
+            let (x,z,yaw,view)=match mode {
+                "mygarage-closed"=>(562.,205.,-std::f32::consts::FRAC_PI_2,3),
+                "mygarage-open"=>(553.7,205.,-std::f32::consts::FRAC_PI_2,0),
+                "mygarage-angle"=>(554.,213.,-1.12,0),
+                "mygarage-inside"=>(537.9,207.2,-std::f32::consts::FRAC_PI_2,0),
+                "mygarage-workshop"=>(539.,212.,0.,3),
+                "mygarage-bench"=>(535.4,202.8,-std::f32::consts::FRAC_PI_2,3),
+                "mygarage-evening"=>(539.3,207.2,-std::f32::consts::FRAC_PI_2,0),
+                "mygarage-exit"=>(535.5,198.4,std::f32::consts::FRAC_PI_2,3),
+                _=>(553.,205.,-std::f32::consts::FRAC_PI_2,0),
+            };
+            if mode=="mygarage-evening" {game.world.wet=true;}
+            game.car=physics::Car::on_surface(&game.world,glam::vec2(x,z),yaw);
+            for _ in 0..260 {game.advance(physics::DT);}
+            for _ in 0..view{game.key(6,true);game.key(6,false);}
         }
         if mode.starts_with("izba")||mode.starts_with("yard")||mode.starts_with("garage-detail")||mode.starts_with("shop-detail")||mode.starts_with("wetizba") {
             // A real parked car approaching the individual lots, not a

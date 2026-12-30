@@ -12,3 +12,5 @@ Original 1K JPEG color, OpenGL-normal and roughness photographs from the officia
 [Poly Haven licence](https://polyhaven.com/license) · [Creative Commons CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
 
 The Russian architecture is original procedural 3D geometry; the Suzdal wooden architecture museums were visual references, not a source of copied models.
+
+0.5.0 addition: [Garage Floor](https://polyhaven.com/a/garage_floor) — Jenelle van Heerden, CC0 1.0, 1.886 m. Original diffuse, OpenGL normal and roughness images and SHA-256 are recorded in GARAGE-SOURCES.json, packed/resized to 640×640.
