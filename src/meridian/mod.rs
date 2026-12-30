@@ -1,6 +1,7 @@
 //! Meridian. Distances are metres. The approach is anchored at MAIN[8].
 //! Addresses are shared by streaming, collision generation and the road atlas.
 mod architecture;
+mod warehouse;
 mod stream_mesh;
 mod facades;
 #[allow(dead_code)]
@@ -27,6 +28,10 @@ pub fn parked_preview(index:usize)->(Vec2,f32){
     let cars=street::parking(&site(1,2));
     let car=*cars.iter().find(|c|c.id%3==index%3).unwrap_or(&cars[index%cars.len()]);
     (car.pos,car.yaw)
+}
+pub fn warehouse_preview(index:usize,close:bool)->(Vec2,f32){
+    let (i,j)=[(-6,-1),(-5,-3),(-7,-4),(-4,-5)][index%4];
+    architecture::warehouse_view(&site(i,j),close)
 }
 const ORIGIN: Vec2 = Vec2::new(100., -2304.);
 const BLOCK: Vec2 = Vec2::new(144., 128.);

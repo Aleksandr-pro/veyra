@@ -25,6 +25,15 @@ void main(){
  }
 
  if(matID==171||matID==172)facadeSeed=floor(norm.w*127.+.5);
+ // Warehouse face orientation is packed in the existing spare normal byte.
+ // Stable world metric UVs remain continuous over the actual steel seams.
+ if((matID>=173&&matID<=177)||matID==181){
+    facadeSeed=floor(norm.w*127.+.5);
+    bool axis=facadeSeed==1.||facadeSeed==3.;
+    facadeUV=facadeSeed>=3.? (axis?pos.xz:pos.zx):vec2(axis?pos.x:pos.z,pos.y-6.18);
+    if(matID==181)vehicleUV=col.rg;
+ }
+
  if(matID>=153&&matID<=155){
     vec3 e=floor(col.rgb*255.+.5);
     vehicleUV=(e.rg*16.+vec2(floor(e.b/16.),mod(e.b,16.)))/4095.;

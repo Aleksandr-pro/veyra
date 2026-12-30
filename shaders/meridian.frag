@@ -12,8 +12,9 @@ flat in highp float facadeSeed;
 uniform vec4 carPaint;
 out vec4 pixel;
 uniform vec4 eye,sun,car,clipPlane,lamps[4],dyn,weather;
+uniform vec4 dockLamps[8];
 uniform mat4 light,mirroredVP;
-uniform sampler2D grain,mirror,pavement,variation,groundMap,panorama,masonry,foliage,streetSigns,canopyAtlas;
+uniform sampler2D grain,mirror,pavement,variation,groundMap,panorama,masonry,foliage,streetSigns,canopyAtlas,warehouseRelief;
 uniform sampler2DArray scans,normalMap,trafficAtlas;
 uniform sampler2DShadow shade;
 float hash(vec2 p){
@@ -338,6 +339,105 @@ void main(){
         albedo*=1.-glassMask*.94;
         rough=mix(rough,.18,glassMask);
     }
+ }else if((m>=173&&m<=176)||m==181){
+    // Industrial scanned PBR: physically sized steel rolls, sectional
+    // shutter and precast concrete. No change to the main city materials.
+    float layer=m==173?16.:(m==174?17.:(m==175?2.:(m==181?6.:18.)));
+    float scale=m==173?1.80:(m==174?1.90:(m==175?2.20:(m==181?2.0:2.71)));
+    vec2 coord=facadeUV/scale;
+    bool xAxis=facadeSeed==1.||facadeSeed==3.;
+    vec3 tangent=xAxis?vec3(1.,0.,0.):vec3(0.,0.,1.);
+    tangent=normalize(tangent-N*dot(tangent,N)+vec3(.000001));
+    vec3 bitangent=normalize(cross(N,tangent));
+    vec3 desired=facadeSeed>=3.?(xAxis?vec3(0.,0.,1.):vec3(1.,0.,0.)):vec3(0.,1.,0.);
+    if(dot(bitangent,desired)<0.)bitangent=-bitangent;
+    vec2 ddx=dFdx(coord),ddy=dFdy(coord);
+    // Short two-step parallax only at useful viewing distances. Geometry
+    // still provides the real recesses and folded sheet joint silhouette.
+    float detailed=1.-smoothstep(22.,58.,dist);
+    if(m!=175&&m!=181&&detailed>.001){
+        float facing=max(.20,abs(dot(N,V)));
+        vec2 slope=vec2(dot(V,tangent),dot(V,bitangent))/facing;
+        float amp=(m==173?.020:(m==174?.013:.007))*detailed/scale;
+        vec3 relief=textureGrad(warehouseRelief,coord,ddx,ddy).rgb;
+        float height=m==173?relief.r:(m==174?relief.g:relief.b);
+        vec2 next=coord-slope*amp*(height-.5);
+        relief=textureGrad(warehouseRelief,next,ddx,ddy).rgb;
+        float nextH=m==173?relief.r:(m==174?relief.g:relief.b);
+        coord-=slope*amp*((height+nextH)*.5-.5);
+    }
+    vec3 sampleC=textureGrad(scans,vec3(coord,layer),ddx,ddy).rgb;
+    vec3 bump=textureGrad(normalMap,vec3(coord,layer),ddx,ddy).rgb;
+    float luminance=dot(sampleC,vec3(.22,.68,.10));
+    float stain=texture(variation,vec2(facadeUV.x*.075,facadeUV.y*.13)).r;
+    float weathering=texture(variation,vec2(facadeUV.x*.41,facadeUV.y*.038)).b;
+    if(m==176||m==181){
+        albedo=mix(sampleC,m==181?vec3(.60,.61,.59):base,.28)*(.88+.22*stain);
+        if(m==176)albedo*=1.-.21*(1.-smoothstep(.12,1.12,xyz.y-6.18))*(.45+.55*weathering);
+        else{
+            albedo*=.80+.20*texture(variation,facadeUV*.14).r;
+            vec2 joint=abs(fract(facadeUV/vec2(5.2,4.8))-.5);
+            float seam=max(mark(joint.x,.006,.004+fp/5.2),mark(joint.y,.006,.004+fp/4.8));
+            albedo*=1.-seam*.17;
+            film=wet*(.18+.32*weathering);
+            // Painted truck guide lines are evaluated on the slab itself.
+            // The same antialiasing approach as the existing road markings
+            // avoids depth conflict or glitter at shallow camera angles.
+            float bayCount=max(1.,floor(base.b*255.+.5));
+            float pitch=(facadeSeed==3.?96.:80.)/bayCount;
+            float u=(fract(vehicleUV.x*bayCount)-.5)*pitch;
+            float t=vehicleUV.y*11.;
+            float aa=clamp(max(fwidth(vehicleUV.x)*bayCount*pitch,fwidth(t))*.58,.008,.28);
+            float outer=mark(abs(u)-2.82,.0475,aa)*step(.65,t)*step(t,9.55);
+            float stop=mark(t-9.495,.055,aa)*step(abs(u),2.82);
+            float guide=mark(abs(u)-2.42,.045,aa)*step(.68,t)*step(t,1.92);
+            float ink=max(max(outer,stop),guide);
+            float worn=.68+.32*texture(variation,facadeUV*.84).r;
+            albedo=mix(albedo,vec3(.82,.65,.21)*worn,ink);
+        }
+        metal=.015;rough=clamp(bump.b,.51,.97);
+    }else{
+        albedo=base*(.47+1.03*luminance)*(.85+.30*stain);
+        albedo+=.30*(sampleC-vec3(luminance));
+        if(m==174)albedo=mix(albedo,sampleC*.83,.22);
+        if(m==175)albedo=mix(albedo,sampleC*.72,.24);
+        // Oxidation and dusty rain runs vary across the actual panels;
+        // colors remain mostly intact, not a uniformly rusty building.
+        float rust=smoothstep(.64,.9,weathering)*smoothstep(.2,.72,stain);
+        albedo=mix(albedo,vec3(.37,.21,.12),rust*(m==174?.27:.14));
+        rough=clamp(bump.b,.24,.89);
+        metal=m==175?.58:(m==174?.28:.12);
+    }
+    vec2 bumpXY=(bump.xy*2.-1.)*(m==181?.28:(m==176?.55:(m==175?.35:.68)));
+    N=normalize(N+tangent*bumpXY.x+bitangent*bumpXY.y);
+    ao=.89+.11*stain;
+    albedo*=1.-wet*(m==176||m==181?.18:.10);
+    rough=mix(rough,m==176||m==181?.58:.27,wet*(m==175?.69:.35));
+    // Subtle warm bounce underneath the actual dock-mounted strip fixture.
+    if(m==174){
+        float lamp=dusk*(smoothstep(2.8,5.05,xyz.y-6.18))*0.18;
+        emission+=albedo*vec3(1.,.76,.42)*lamp;
+    }
+ }else if(m==177){
+    float facing=clamp(abs(dot(N,V)),0.,1.);
+    float fres=pow(1.-facing,4.);
+    vec3 reflectSky=env(reflect(-V,N),day,gold,over);
+    float grime=texture(variation,facadeUV*vec2(.22,.95)).r;
+    albedo=mix(base*.50,base*.88,grime);
+    rough=.19+.11*grime;metal=.08;
+    emission=mix(reflectSky*.53,reflectSky*.91,fres)*(.40+.60*day);
+    // Translucent industrial glazing: warm occupancy behind the privacy
+    // panels, never open see-through geometry or a full rendered interior.
+    emission+=vec3(.36,.245,.105)*dusk*(.24+.62*grime);
+ }else if(m==178){
+    float dirt=texture(variation,wall*.49).r;
+    albedo=base*(.82+.28*dirt);
+    rough=mix(.46,.29,wet*.55);metal=.28;
+ }else if(m==179){
+    rough=.54;metal=.02;emission=base*.035*dusk;
+ }else if(m==180){
+    albedo=base*(.72+.30*texture(grain,wall*3.8).r);
+    metal=.0;rough=.92;
  }else if(m>=165&&m<=167){
     float layer=m==165?13.:(m==166?14.:15.);
     vec2 coord=wall/(m==165?1.80:2.06);
@@ -630,6 +730,16 @@ void main(){
     float along=dot(rel,car.zw),across=abs(dot(rel,vec2(-car.w,car.z)));
     float beams=smoothstep(1.,3.,along)*(1.-smoothstep(7.,38.,along))*(1.-smoothstep(1.+along*.21,2.9+along*.26,across));
     c+=max(tunnel,dusk)*beams*vec3(.51,.57,.65)*(.27+albedo)*step(xyz.y,18.);
+ }
+ if(m>=173&&m<=181&&dusk>.015&&dist<130.){
+    for(int i=0;i<8;i++){
+        vec3 q=dockLamps[i].xyz-xyz;
+        float r2=dot(q,q),r=sqrt(max(.001,r2));
+        float cone=smoothstep(.12,.62,q.y/r);
+        float fall=(1.-smoothstep(8.,16.,r))*min(1.,10./(r2+1.5));
+        float facing=max(0.,dot(N,q)/r);
+        c+=vec3(1.,.82,.57)*albedo*(dockLamps[i].w*dusk*fall*cone*facing*4.8*(1.-smoothstep(105.,130.,dist)));
+    }
  }
  if(film>.002&&dyn.w<.5){
     vec3 r=reflect(-V,N);

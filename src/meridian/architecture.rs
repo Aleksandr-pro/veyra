@@ -474,98 +474,52 @@ fn tower(m: &mut Mesh, l: Lot, lod: u8, base: f32, _glass: u32, accent: u32) {
     }
 }
 
-fn freight(m: &mut Mesh, l: Lot, lod: u8) {
-    let p = l.p;
-    let x = l.x * l.w;
-    let z = l.z * l.d;
-    let col = if l.seed % 3 == 0 {
-        BRICK_WALL | 0x95513c
-    } else {
-        SHEET | 0x789099
-    };
-    let lift = Y * (8. + (l.seed % 7) as f32);
-    let ridge = lift + Y * 4.;
-    for sign in [-1., 1.] {
-        let a = p + x * sign;
-        panel(m, a + lift * 0.5, z * sign, lift * 0.5, col);
-        m.tri(a + lift - z, a + lift + z, a + ridge, col);
-        let front = p + z * sign;
-        panel(m, front + lift * 0.5, x * sign, lift * 0.5, col);
-        m.quad(
-            front + lift - x,
-            front + lift + x,
-            p + ridge + x,
-            p + ridge - x,
-            ROOF,
-        );
-        if lod == 0 {
-            continue;
-        }
-        let n = l.z * sign;
-        panel(m,front+n*0.018+Y*0.73,x,Y*0.73,facades::CAST|0x9e9a92);
-        if lod==2{
-            for side in [-1.,1.]{
-                let at=front+x*side*0.965+n*0.14;
-                m.pipe(at+Y*0.20,at+lift-Y*0.24,0.085,0.085,ALU,6);
-                for j in 1..4{m.pipe(at+Y*(lift.y*j as f32/4.)-Y*0.023,at+Y*(lift.y*j as f32/4.)+Y*0.023,0.103,0.103,FRAME,6);}
-            }
-        }
-        panel(
-            m,
-            front + lift - Y * 0.57 + n * 0.08,
-            x,
-            Y * 0.48,
-            METAL | 0xd56734,
-        );
-        let bays = (l.w / 5.).floor() as i32;
-        for i in 0..bays {
-            let door = front + x * ((i as f32 + 0.5) * 2. / bays as f32 - 1.);
-            panel(
-                m,
-                door + n * 0.095 + Y * 2.7,
-                l.x * 3.4,
-                Y * 2.7,
-                SHEET | 0x2e414d,
-            );
-            if lod == 2 {
-                m.obb(
-                    door + Y * 5.55 + n * 0.92,
-                    l.x * 7.46,
-                    Y * 0.25,
-                    n * 2.12,
-                    FRAME,
-                );
-                panel(
-                    m,
-                    door + Y * 5.55 + n * 2.015,
-                    l.x * 1.65,
-                    Y * 0.082,
-                    LIT | 0xffc279,
-                );
-                for s in [-1., 1.] {
-                    m.obb(
-                        door + l.x * (s * 3.49) + Y * 2.66 + n * 0.13,
-                        l.x * 0.25,
-                        Y * 5.32,
-                        n * 0.42,
-                        METAL | 0xf2a840,
-                    );
+fn freight(m:&mut Mesh,l:Lot,lod:u8){
+    warehouse::build(m,l.p,l.x,l.z,l.w,l.d,l.seed,lod);
+}
+pub(super) fn warehouse_view(site:&Site,close:bool)->(Vec2,f32){
+    let mut result=None;
+    parcels(site,|l|{
+        if result.is_some(){return;}
+        let front=l.p+l.z*l.d;
+        let dist=if close{12.5}else{(if l.z.x.abs()>0.5{72.}else{64.})-(front.xz()-site.center).dot(l.z.xz())+1.2};
+        let at=front+l.z*dist+l.x*if close{-l.w*0.35}else{-l.w*0.60};
+        let look=front+l.x*if close{-l.w*0.20}else{l.w*0.11};
+        result=Some((at.xz(),heading((look-at).xz().normalize())));
+    });
+    result.expect("port warehouse parcel")
+}
+
+pub(super) fn freight_lamps(site:&Site,out:&mut Vec<(Vec3,Vec3)>){
+    if site.district!=District::Port{return;}
+    parcels(site,|l|warehouse::fixtures(l.p,l.x,l.z,l.w,l.d,out));
+}
+
+#[cfg(test)]
+mod warehouse_port_tests{
+    use super::*;
+    #[test]
+    fn all_port_parcels_keep_mobile_tiers_and_fixture_positions(){
+        let mut buildings=0;
+        let mut max=[0usize;3];
+        let mut lamps=Vec::new();
+        for id in 0..196{
+            let s=address(id);
+            if s.district!=District::Port{continue;}
+            parcels(&s,|lot|{
+                buildings+=1;
+                for lod in 0..=2{
+                    let mut m=Mesh::default();freight(&mut m,lot,lod as u8);
+                    max[lod]=max[lod].max(m.0.len());
+                    assert!(m.0.iter().any(|v|v.c[3]==181));
                 }
-            }
+            });
+            freight_lamps(&s,&mut lamps);
         }
-    }
-    if l.seed % 3 != 0 {
-        for k in 0..2 {
-            let a = p + x * 0.69 + l.x * (k as f32 * 4. - 2.) + lift;
-            let b = a + Y * (17. + (l.seed % 23) as f32);
-            m.pipe(a, b, 1.72, 1.11, FRAME, if lod == 0 { 5 } else { 10 });
-            if lod > 0 {
-                for j in 0..3 {
-                    let o = b - Y * (1. + j as f32 * 3.2);
-                    m.pipe(o, o - Y * 1.47, 1.34, 1.43, METAL | 0xf4ad7f, 9);
-                }
-                m.block(b, Vec3::splat(0.62), LIT | 0xff4131);
-            }
-        }
+        assert!(buildings>=48&&buildings<=60);
+        assert!(max[0]<max[1]&&max[1]<max[2]&&max[2]<60000);
+        assert!(lamps.len()>buildings*8);
+        assert!(lamps.iter().all(|(p,n)|p.is_finite()&&n.is_finite()&&(n.length()-1.).abs()<0.001&&p.y>10.));
+        eprintln!("Port: {buildings} warehouse lots, max per lot {:?} vertices, {} fixture positions",max,lamps.len());
     }
 }

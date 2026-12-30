@@ -78,7 +78,7 @@ const EARTH:[Map;30]=[
     Map{data:include_bytes!("../assets/winter/snow_03_color.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/winter/snow_03_nrm.jpg"),w:768,h:768},
 ];
-const RURAL:[Map;32]=[
+const RURAL:[Map;38]=[
     Map{data:include_bytes!("../assets/rural/weathered_planks_color.jpg"),w:640,h:640},
     Map{data:include_bytes!("../assets/rural/weathered_planks_nrm.jpg"),w:640,h:640},
     Map{data:include_bytes!("../assets/rural/distressed_painted_planks_color.jpg"),w:640,h:640},
@@ -111,6 +111,12 @@ const RURAL:[Map;32]=[
     Map{data:include_bytes!("../assets/meridian/facade_cladding_normal_rough.jpg"),w:640,h:640},
     Map{data:include_bytes!("../assets/meridian/facade_dark_tile_color.jpg"),w:640,h:640},
     Map{data:include_bytes!("../assets/meridian/facade_dark_tile_normal_rough.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/meridian/warehouse_siding_color.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/meridian/warehouse_siding_normal_rough.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/meridian/warehouse_shutter_color.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/meridian/warehouse_shutter_normal_rough.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/meridian/warehouse_concrete_color.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/meridian/warehouse_concrete_normal_rough.jpg"),w:640,h:640},
 ];
 // Layered color and normal/roughness arrays preserve exact texel sampling
 // without an atlas seam or adding texture units beyond GLES3's minimum.
@@ -207,5 +213,16 @@ fn material_layout_and_normal_bias() {
                 assert!((124..=130).contains(&(sum / (p.len() as u64 / 3))));
             }
         }
+    }
+}
+
+#[test]
+fn warehouse_relief_preserves_three_nonconstant_height_scans(){
+    let m=Map{data:include_bytes!("../assets/meridian/warehouse_relief.jpg"),w:640,h:640};
+    let p=rgb(&m);
+    for c in 0..3{
+        let lo=*p[c..].iter().step_by(3).min().unwrap();
+        let hi=*p[c..].iter().step_by(3).max().unwrap();
+        assert!(hi-lo>40,"warehouse height channel {c} is not useful");
     }
 }

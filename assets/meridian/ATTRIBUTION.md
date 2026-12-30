@@ -23,3 +23,10 @@ Three original CC0 scanned exterior surfaces by Charlotte Baglioni / Poly Haven:
 - [Exterior Wall Cladding 03](https://polyhaven.com/a/exterior_wall_cladding_03) — facade cladding at 2 m scale.
 - [Concrete Tile Facade](https://polyhaven.com/a/concrete_tile_facade) — dark tile finish at 2.1 m scale.
 Original 1K diffuse, OpenGL normal, roughness and AO were resampled into existing 640² mobile texture-array layers. AO softly packed into diffuse; normal XY and roughness in RGB. [CC0 license](https://polyhaven.com/license). The facade/entry/balcony geometry, room shading and window patterns are original native procedural architecture.
+
+## Port warehouses (0.8.7)
+Original native warehouse geometry and stencil lettering, no third-party building model or commercial logo. Three CC0 photo-scanned surfaces:
+- [Corrugated Iron 04](https://polyhaven.com/a/corrugated_iron_04) — Charlotte Baglioni / Poly Haven; 1.80 m repeat.
+- [Rusty Metal Shutter](https://polyhaven.com/a/rusty_metal_shutter) — Charlotte Baglioni / Poly Haven; 1.90 m repeat.
+- [Concrete Wall 008](https://polyhaven.com/a/concrete_wall_008) — Charlotte Baglioni (photography), Dario Barresi (processing) / Poly Haven; 2.71 m repeat.
+Original 1K diffuse, AO, normal GL, roughness and displacement maps. The mobile packer resamples the diffuse and normal/roughness pairs to 640² and packs the three displacement maps into one RGB texture. Existing corrugated roof scan reused. [Poly Haven CC0 license](https://polyhaven.com/license). See `tools/pack_warehouse_materials.py`.

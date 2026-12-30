@@ -24,10 +24,12 @@ pub(crate) struct Metro {
     shader: Program,
     sign_atlas:u32,
     canopy_atlas:u32,
+    warehouse_relief:u32,
     studs: Buffer,
     vehicles: [[IndexedBuffer;3];3],
     traffic_atlas:u32,
     parked:Vec<street::Parked>,
+    dock_lamps:Vec<(Vec3,Vec3)>,
     contact:Buffer,
     pub shadow_sun: Vec3,
     pub bytes: usize,
@@ -70,6 +72,7 @@ impl Metro {
             (c"streetSigns",14),
             (c"canopyAtlas",15),
             (c"trafficAtlas",8),
+            (c"warehouseRelief",10),
         ] {
             shader.sampler(name, unit);
         }
@@ -86,6 +89,15 @@ impl Metro {
         let rgba:Vec<u8>=color.chunks_exact(3).zip(alpha.chunks_exact(3)).flat_map(|(c,a)|[c[0],c[1],c[2],a[0]]).collect();
         glTexParameteri(TEX,0x2802,0x812F);glTexParameteri(TEX,0x2803,0x812F);
         glTexImage2D(TEX,0,0x8058,1024,1024,0,0x1908,0x1401,rgba.as_ptr().cast());
+        glGenerateMipmap(TEX);glTexParameteri(TEX,0x2801,0x2703);
+        // Separately bound 2D relief on a unit whose array target remains
+        // available for the old-world earth materials. Only warehouse
+        // fragments sample it; all original texture layers are unchanged.
+        let warehouse_relief=texture();
+        let relief=jpeg_decoder::Decoder::new(&include_bytes!("../../assets/meridian/warehouse_relief.jpg")[..]).decode().expect("Warehouse relief RGB");
+        assert_eq!(relief.len(),640*640*3);
+        glTexParameteri(TEX,0x2802,0x2901);glTexParameteri(TEX,0x2803,0x2901);
+        glTexImage2D(TEX,0,0x8051,640,640,0,0x1907,0x1401,relief.as_ptr().cast());
         glGenerateMipmap(TEX);glTexParameteri(TEX,0x2801,0x2703);
         let mut studs = Buffer::new(false);
         let mut detail = Mesh::default();
@@ -108,9 +120,11 @@ impl Metro {
         let mut contact=Buffer::new(false);
         contact.set(&automobiles::contact_mesh().0,false);
         let parked=(0..196).flat_map(|i|street::parking(&address(i))).collect();
+        let mut dock_lamps=Vec::new();for i in 0..196{architecture::freight_lamps(&address(i),&mut dock_lamps);}
+
         let car_bytes=vehicles.iter().flatten().map(IndexedBuffer::bytes).sum::<usize>()+contact.count as usize*20;
         Self {
-            vehicles,parked,contact,sign_atlas,canopy_atlas,traffic_atlas,
+            vehicles,parked,contact,sign_atlas,canopy_atlas,traffic_atlas,warehouse_relief,dock_lamps,
             cells: (0..SECTORS)
                 .map(|_| Cell {
                     mesh: None,
@@ -294,6 +308,7 @@ impl Metro {
         let p = &self.shader;
         p.bind();
         bind(14,self.sign_atlas);
+        bind(10,self.warehouse_relief);
         bind_array(8,self.traffic_atlas);
         self.bind_canopy();
         mat(p.loc(c"vp"), vp);
@@ -307,6 +322,27 @@ impl Metro {
         vec(p.loc(c"dyn"), dynamics);
         vec(p.loc(c"instance"), Vec4::ZERO);
         glUniform4fv(p.loc(c"lamps[0]"), 4, lamps.as_ptr().cast());
+        // The actual fixture positions are shared with warehouse geometry.
+        // Select a fixed number of nearest lights, only around the port.
+        let mut dock=[Vec4::ZERO;8];
+        if weather.x<0.99||weather.y>0.01||weather.z>0.01{
+            if eye.x< -185.&&eye.z< -1950.{
+                let mut distances=[120.*120.;8];
+                let f=Frustum::from_matrix(vp);
+                for &(pos,n) in &self.dock_lamps{
+                    // Only fixtures that could illuminate the current view
+                    // and whose emitting face is not on the far side of
+                    // the enclosing building compete for the light budget.
+                    if !f.sphere(pos,17.)||(eye.xz()-pos.xz()).dot(n.xz())< -10.{continue;}
+                    let d=pos.xz().distance_squared(eye.xz());
+                    let i=distances.partition_point(|&v|v<d);
+                    if i<8{for j in (i+1..8).rev(){distances[j]=distances[j-1];dock[j]=dock[j-1];}
+                        distances[i]=d;dock[i]=pos.extend((1.-((d.sqrt()-85.)/35.).clamp(0.,1.)) .max(0.));}
+                }
+            }
+        }
+        glUniform4fv(p.loc(c"dockLamps[0]"),8,dock.as_ptr().cast());
+
         let (mut calls, mut tris) = self.draw(vp, eye, pass, (pass==1).then_some(plane));
         let frustum=Frustum::from_matrix(vp);
         let mut groups:[[Vec<(Vec4,Vec4)>;3];automobiles::MODELS]=std::array::from_fn(|_|std::array::from_fn(|_|Vec::new()));
