@@ -8,17 +8,26 @@ uniform vec4 trafficPose[24],trafficMotion[24],wheelGeom;
 out vec3 xyz,n,base;
 flat out highp int matID;
 flat out vec4 vehicleSignal;
+out vec2 vehicleUV;
+out vec3 vehicleLocal;
 void main(){
  xyz=pos;
  n=norm.xyz;
  matID=int(col.a*255.+.5);vehicleSignal=vec4(0.);
+ vehicleUV=vec2(0.);vehicleLocal=pos;
+ if(matID>=153&&matID<=155){
+    vec3 e=floor(col.rgb*255.+.5);
+    vehicleUV=(e.rg*16.+vec2(floor(e.b/16.),mod(e.b,16.)))/4095.;
+ }
+
  if(instance.x>1.5){
    vec4 pose=trafficPose[gl_InstanceID],motion=trafficMotion[gl_InstanceID];
    vehicleSignal=motion;
-   if(matID>=145&&matID<=147&&abs(motion.x)>.00001){
-       float ax=sign(pos.z)*wheelGeom.x;
+   if(((matID>=145&&matID<=147)||matID==154)&&abs(motion.x)>.00001){
+       float ax=pos.z>=0.?wheelGeom.x:wheelGeom.z;
+       float hy=pos.z>=0.?wheelGeom.y:wheelGeom.w;
        float a=motion.x;mat2 roll=mat2(cos(a),sin(a),-sin(a),cos(a));
-       xyz.yz=roll*(pos.yz-vec2(wheelGeom.y,ax))+vec2(wheelGeom.y,ax);
+       xyz.yz=roll*(pos.yz-vec2(hy,ax))+vec2(hy,ax);
        n.yz=roll*n.yz;
    }
    float s=sin(pose.z),c=cos(pose.z);

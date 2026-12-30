@@ -22,7 +22,8 @@ pub(crate) struct Metro {
     sign_atlas:u32,
     canopy_atlas:u32,
     studs: Buffer,
-    vehicles: [[Buffer;3];automobiles::MODELS],
+    vehicles: [[Buffer;3];3],
+    traffic_atlas:u32,
     parked:Vec<street::Parked>,
     contact:Buffer,
     pub shadow_sun: Vec3,
@@ -64,6 +65,7 @@ impl Metro {
             (c"normalMap", 13),
             (c"streetSigns",14),
             (c"canopyAtlas",15),
+            (c"trafficAtlas",8),
         ] {
             shader.sampler(name, unit);
         }
@@ -94,8 +96,9 @@ impl Metro {
             (119 << 24) | 0xffbb4c,
         );
         studs.set(&detail.0, false);
+        let traffic_atlas=traffic_models::atlas();
         let vehicles=std::array::from_fn(|id|std::array::from_fn(|lod|{
-            let mut v=Buffer::new(false);let m=automobiles::mesh(id,lod as u8);
+            let mut v=Buffer::new(false);let m=traffic_models::mesh(id,lod);
             v.set(&m.0,false);v
         }));
         let mut contact=Buffer::new(false);
@@ -103,7 +106,7 @@ impl Metro {
         let parked=(0..196).flat_map(|i|street::parking(&address(i))).collect();
         let car_bytes=vehicles.iter().flatten().map(|v:&Buffer|v.count as usize*20).sum::<usize>()+contact.count as usize*20;
         Self {
-            vehicles,parked,contact,sign_atlas,canopy_atlas,
+            vehicles,parked,contact,sign_atlas,canopy_atlas,traffic_atlas,
             cells: (0..SECTORS)
                 .map(|_| Cell {
                     mesh: None,
@@ -283,6 +286,7 @@ impl Metro {
         let p = &self.shader;
         p.bind();
         bind(14,self.sign_atlas);
+        bind_array(8,self.traffic_atlas);
         self.bind_canopy();
         mat(p.loc(c"vp"), vp);
         mat(p.loc(c"light"), light);
@@ -302,7 +306,7 @@ impl Metro {
         let mut submit=|pos:Vec2,yaw:f32,id:usize,motion:Vec4|{
             let d=pos.distance(eye.xz());
             if d>if pass==0{335.}else{210.} || !frustum.sphere(lift(pos,6.95),2.83){return}
-            let lod=if pass==0&&d<45.{2}else if d<128.{1}else{0};
+            let lod=if pass==0&&d<33.{2}else if d<108.{1}else{0};
             let pose=vec4(pos.x,pos.y,yaw,0.);
             let mut motion=motion;if lod==0{motion.x=0.;}
             groups[id][lod].push((pose,motion));
@@ -321,9 +325,12 @@ impl Metro {
         }
         for (id,family) in groups.iter().enumerate(){
             let b=automobiles::body(id);
-            vec(p.loc(c"wheelGeom"),vec4(b.axle,b.radius,0.,0.));
+            let w=traffic_models::wheel(id);
+            vec(p.loc(c"wheelGeom"),vec4(w[0],w[1],w[2],w[3]));
+            let color=b.color;
+            vec(p.loc(c"carPaint"),vec4(((color>>16)&255) as f32/255.,((color>>8)&255) as f32/255.,(color&255) as f32/255.,if id%3==2{1.}else{0.}));
             for (lod,instances) in family.iter().enumerate(){
-                let(a,b)=draw_batch(p,&self.vehicles[id][lod],instances);
+                let(a,b)=draw_batch(p,&self.vehicles[id%3][lod],instances);
                 calls+=a;tris+=b;
             }
         }
@@ -335,10 +342,10 @@ impl Metro {
     pub unsafe fn parked_shadows(&self,p:&Program,vp:Mat4,eye:Vec3)->(usize,usize){
         if !self.active{return (0,0)}
         let f=Frustum::from_matrix(vp);
-        let mut groups:[Vec<Vec4>;automobiles::MODELS]=std::array::from_fn(|_|Vec::new());
+        let mut groups:[Vec<Vec4>;3]=std::array::from_fn(|_|Vec::new());
         for a in &self.parked{
             if a.pos.distance_squared(eye.xz())<108.*108.&&f.sphere(lift(a.pos,6.95),2.83){
-                groups[a.id].push(vec4(a.pos.x,a.pos.y,a.yaw,0.));
+                groups[a.id%3].push(vec4(a.pos.x,a.pos.y,a.yaw,0.));
             }
         }
         glUniform1i(p.loc(c"trafficBatch"),1);

@@ -1,10 +1,10 @@
 # VEYRA · Meridian
 
-**0.8.3 Preview · Меридиан — Traffic Detail** · Android 8+, ARM64, OpenGL ES 3.0
+**0.8.4 Preview · Меридиан — Traffic Art** · Android 8+, ARM64, OpenGL ES 3.0
 
-[Скачать 0.8.3 APK](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.8.3-preview/VEYRA-0.8.3-preview-arm64.apk) · [Трафик](docs/MERIDIAN-TRAFFIC.md) · [Озеленение](docs/MERIDIAN-GREENERY.md) · [Детализация улиц](docs/MERIDIAN-STREET.md) · [Карта и маршруты](docs/MERIDIAN.md) · [Предыдущая 0.8.2](https://github.com/Aleksandr-pro/veyra/releases/tag/veyra-v0.8.2-preview)
+[Скачать 0.8.4 APK](https://github.com/Aleksandr-pro/veyra/releases/download/veyra-v0.8.4-preview/VEYRA-0.8.4-preview-arm64.apk) · [Модели трафика](docs/MERIDIAN-TRAFFIC-ART.md) · [Движок трафика](docs/MERIDIAN-TRAFFIC.md) · [Озеленение](docs/MERIDIAN-GREENERY.md) · [Детализация улиц](docs/MERIDIAN-STREET.md) · [Карта и маршруты](docs/MERIDIAN.md) · [Предыдущая 0.8.3](https://github.com/Aleksandr-pro/veyra/releases/tag/veyra-v0.8.3-preview)
 
-Открой карту и нажми **9 МЕРИДИАН** или поезжай по мосту на север от Costa Luce. В меню паузы кнопка **ГОРОД** переключает время и погоду. Версия устанавливается отдельно. Ветка разработки `world/meridian-traffic-detail`.
+Открой карту и нажми **9 МЕРИДИАН** или поезжай по мосту на север от Costa Luce. В меню паузы кнопка **ГОРОД** переключает время и погоду. Версия устанавливается отдельно. Ветка разработки `world/meridian-traffic-assets`.
 
 ![Меридиан в дождь](docs/meridian/rain.jpg)
 
@@ -87,7 +87,7 @@
 
 [Стеллажи и коробки](docs/workshop-storage.jpg) · [Верстак](docs/workshop-bench.jpg) · [Четыре рабочих зоны](docs/workshop-overview.jpg) · [Прозрачное остекление](docs/garage-glass-inside.jpg) · [Карта](docs/my-garage-map.jpg)
 
-Для Android 8.0 и новее, ARM64 и OpenGL ES 3.0 скачай APK и открой его в «Загрузках». **VEYRA 0.8.3 Preview** — отдельный пакет, устанавливаемый рядом со старой версией. Обычный APK обновляется при совпадении подписи. Игра нативная, без браузера.
+Для Android 8.0 и новее, ARM64 и OpenGL ES 3.0 скачай APK и открой его в «Загрузках». **VEYRA 0.8.4 Preview** — отдельный пакет, устанавливаемый рядом со старой версией. Обычный APK обновляется при совпадении подписи. Игра нативная, без браузера.
 
 ### 0.5.2 · Workshop Detail
 

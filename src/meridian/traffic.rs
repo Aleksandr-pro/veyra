@@ -113,9 +113,10 @@ impl Traffic {
                 driver.speed = driver.speed.min(gap.max(0.) / dt);
                 driver.distance = (d + driver.speed * dt) % len;
                 let id=(i+route*4)%automobiles::MODELS;
-                let circumference=TAU*automobiles::body(id).radius;
+                let radius=traffic_models::wheel(id)[4];
+                let circumference=TAU*radius;
                 driver.travel=(driver.travel+driver.speed*dt).rem_euclid(circumference);
-                let angle=driver.travel/automobiles::body(id).radius;
+                let angle=driver.travel/radius;
                 let brake=((previous-driver.speed)/dt/4.).clamp(0.,1.).max(if driver.speed<0.12{0.85}else{0.});
                 if delta.length_squared() > 330. * 330. {
                     continue;

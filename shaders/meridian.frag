@@ -5,11 +5,14 @@ precision highp sampler2DArray;
 in vec3 xyz,n,base;
 flat in highp int matID;
 flat in vec4 vehicleSignal;
+in vec2 vehicleUV;
+in vec3 vehicleLocal;
+uniform vec4 carPaint;
 out vec4 pixel;
 uniform vec4 eye,sun,car,clipPlane,lamps[4],dyn,weather;
 uniform mat4 light,mirroredVP;
 uniform sampler2D grain,mirror,pavement,variation,groundMap,panorama,masonry,foliage,streetSigns,canopyAtlas;
-uniform sampler2DArray scans,normalMap;
+uniform sampler2DArray scans,normalMap,trafficAtlas;
 uniform sampler2DShadow shade;
 float hash(vec2 p){
  vec3 q=fract(vec3(p.xyx)*vec3(.1031,.11369,.13787));
@@ -171,11 +174,60 @@ void main(){
  }else if(m==140){
     albedo*=.75+.25*texture(variation,uv*.44).g;
     N=normalize(N+vec3(0.,1.4,0.));rough=.9;metal=0.;
+ }else if(m>=153&&m<=155){
+    // Original artist-authored optical, trim, panel and wheel maps. UVs
+    // are reconstructed at the vertices with 12-bit precision.
+    vec4 texel=texture(trafficAtlas,vec3(vehicleUV,carPaint.w));
+    float paint=m==153?texel.a:0.;
+    float value=dot(texel.rgb,vec3(.22,.68,.10));
+    float neutral=carPaint.w>.5?.85:.49;
+    vec3 pigmented=carPaint.rgb*clamp(value/neutral,.45,1.36);
+    albedo=mix(texel.rgb,pigmented,paint*.96);
+    rough=m==154?mix(.88,.30,smoothstep(.14,.48,value)):mix(.72,.17,paint);
+    metal=m==154?.35*smoothstep(.23,.53,value):.08*paint;
+    if(m!=154){
+        vec3 r=reflect(-V,N);vec3 coating=env(r,day,gold,over);
+        float fres=pow(1.-abs(dot(N,V)),3.);
+        coating=mix(coating,vec3(.10,.115,.13)*(.22+.78*day),smoothstep(.0,.57,-r.y));
+        coatColor=coating;
+        coatWeight=(.12+.42*fres)*paint;
+        // Lamps are part of the original optical textures. Emission is
+        // restricted to lens colours, bumper heights and actual car state.
+        float front=step(1.66,vehicleLocal.z)*step(.37,vehicleLocal.y)*step(vehicleLocal.y,1.05);
+        float rear=step(1.66,-vehicleLocal.z)*step(.36,vehicleLocal.y)*step(vehicleLocal.y,1.15);
+        float white=smoothstep(.46,.79,value)*(1.-paint)*step(.30,abs(vehicleLocal.x));
+        float red=smoothstep(.10,.28,texel.r-max(texel.g,texel.b))*smoothstep(.22,.58,texel.r);
+        float running=vehicleSignal.z;
+        emission+=texel.rgb*front*white*running*(.18+1.4*dusk);
+        emission+=vec3(1.,.08,.025)*rear*red*running*(.15+.85*dusk+2.2*vehicleSignal.y);
+        // The compact SUV's original lamp atlas contains the projector rings.
+        // Make them visibly glass-coated even when parked, without replacing
+        // the artist's optical artwork by flat paint.
+        float opt=step(.595,vehicleUV.x)*step(vehicleUV.x,.770)*step(.163,vehicleUV.y)*step(vehicleUV.y,.25);
+        if(carPaint.w>.5&&m==155&&front>.5&&opt>.5){
+            float ring=smoothstep(.23,.67,value);
+            albedo=texel.rgb*.71;
+            emission+=texel.rgb*(.21+.28*ring+.75*ring*running*dusk);
+            rough=.16;metal=.05;
+            coatColor=coating;coatWeight=.07+.12*fres;
+        }
+    }
+ }else if(m==156){
+    // Clear optical element on the wagon's original lens surface.
+    vec2 l=vec2(abs(vehicleLocal.x),vehicleLocal.y);
+    vec2 p=(l-vec2(.565,.647))/vec2(.075,.042);
+    vec2 q=(l-vec2(.724,.647))/vec2(.076,.042);
+    float ring=max(1.-smoothstep(.12,.25,abs(length(p)-.82)),1.-smoothstep(.12,.25,abs(length(q)-.82)));
+    float cup=max(1.-smoothstep(.48,.95,length(p)),1.-smoothstep(.48,.95,length(q)));
+    float flutes=(.78+.22*sin(l.x*215.))*smoothstep(.60,.69,l.y);
+    albedo=mix(vec3(.10,.14,.19),vec3(.64,.73,.80),clamp(ring*.84+cup*.23+flutes*.13,0.,1.));
+    emission=albedo*(.12+.50*ring+vehicleSignal.z*(.24+1.7*dusk)*max(cup,ring));
+    rough=.18;metal=.28;
  }else if(m==141){
     // Pigmented base plus smooth, view-dependent clearcoat. Mottled
     // road grime is restrained to rocker panels and lower bumpers.
     float dirt=(1.-smoothstep(6.22,6.68,xyz.y))*.13;
-    albedo=base*(.90-.27*dirt)+vec3(.11,.09,.064)*dirt;
+    albedo=carPaint.rgb*(.90-.27*dirt)+vec3(.11,.09,.064)*dirt;
     float fres=pow(1.-max(0.,dot(N,V)),4.);
     vec3 coating=env(reflect(-V,N),day,gold,over);
     vec3 R=reflect(-V,N);

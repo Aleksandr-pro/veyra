@@ -512,6 +512,7 @@ impl Hud {
             13.,
             SOFT,
         );
+        self.label("ТРАФИК: MIPA111 / ANSERKON / MK2DESIGN / CC BY",center-vec2(0.,174.),10.,SOFT);
         let controls = vec2(g.layout.x - 120., 80.);
         self.pill(controls, 206., 48., 0xdb283947);
         self.label("УПРАВЛЕНИЕ", controls, 15., WHITE);

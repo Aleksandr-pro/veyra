@@ -1,6 +1,7 @@
 //! Meridian. Distances are metres. The approach is anchored at MAIN[8].
 //! Addresses are shared by streaming, collision generation and the road atlas.
 mod architecture;
+#[allow(dead_code)]
 mod automobiles;
 mod bridge;
 mod coast;
@@ -10,6 +11,7 @@ pub(crate) mod render;
 pub mod sky;
 mod street;
 pub(crate) mod traffic;
+mod traffic_models;
 use crate::{mesh::*, road::*};
 pub use bridge::deck;
 use glam::{vec2, vec3, Vec2, Vec3, Vec3Swizzles};

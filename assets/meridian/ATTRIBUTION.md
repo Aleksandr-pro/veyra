@@ -9,3 +9,10 @@
 
 ## Traffic Detail (0.8.3)
 Original unbranded sedan, estate and crossover geometry, lights, wheel and plate designs, procedural materials and meshes from `src/meridian/automobiles.rs`. No external car model assets or logos used.
+
+## Traffic Art (0.8.4) — original source models
+- **EXO90**, **mipa111** — [source model](https://sketchfab.com/3d-models/exo90-de022ff489e34c768b193f60183fd7a9), [original Objaverse GLB](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-152/de022ff489e34c768b193f60183fd7a9.glb).
+- **Generic USA/EU Station wagon**, **Anserkon** — [source model](https://sketchfab.com/3d-models/generic-usaeu-station-wagon-c14f271c9d414b8e8d25e7cec3bb44f5), [original Objaverse GLB](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-133/c14f271c9d414b8e8d25e7cec3bb44f5.glb).
+- **Lowpoly Generic SUV**, **mk2design** — [source model](https://sketchfab.com/3d-models/lowpoly-generic-suv-edc994ad28ed438cb365c0e0389ac177), [original Objaverse GLB](https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-012/edc994ad28ed438cb365c0e0389ac177.glb).
+
+All three source pages and their AllenAI Objaverse metadata list Creative Commons Attribution (CC BY); [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Modified by VEYRA: axis and scale adaptation to existing collision envelopes, mobile geometry simplification and LOD, source UV/normal retention, paint-mask/texture atlases, shader shading and lamp response; no source ground plane. Source hash, wheel dimensions, orientation, scaling, and triangle counts are in `traffic/manifest.json`. Original model and original diffuse map artwork remains credited to its model author. No vehicle manufacturer endorsement is implied.
