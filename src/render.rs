@@ -21,6 +21,10 @@ impl WorldProgram {
         p.sampler(c"grain", 0);
         p.sampler(c"shade", 1);
         p.sampler(c"mirror", 2);
+        p.sampler(c"pavement", 3);
+        p.sampler(c"variation", 4);
+        p.sampler(c"ground", 5);
+        p.sampler(c"panorama", 6);
         Self {
             vp: p.loc(c"vp"),
             model: p.loc(c"model"),
@@ -47,6 +51,7 @@ pub struct Renderer {
     empty: u32,
     tiles: Vec<scenery::Tile>,
     noise: u32,
+    materials: [u32; 4],
     atlas: u32,
     shadow: Target,
     view: Target,
@@ -128,7 +133,7 @@ impl Renderer {
         unsafe {
             let scene = WorldProgram::new();
             let sky = Program::new(TRI, include_str!("../shaders/sky.frag"));
-            sky.sampler(c"grain", 0);
+            sky.sampler(c"panorama", 6);
             let post = Program::new(TRI, include_str!("../shaders/present.frag"));
             post.sampler(c"scene", 0);
             let ui = Program::new(
@@ -167,6 +172,7 @@ impl Renderer {
                 empty,
                 tiles: vec![],
                 noise,
+                materials: crate::materials::upload(),
                 atlas,
                 shadow: Target::new(true),
                 view: Target::new(false),
@@ -296,6 +302,9 @@ impl Renderer {
                         distances[index] = d;
                     }
                 }
+            }
+            for (i, &t) in self.materials.iter().enumerate() {
+                bind(3 + i as u32, t);
             }
             bind(0, self.noise);
             bind(1, self.shadow.depth);

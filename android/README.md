@@ -25,7 +25,7 @@ rustup target add aarch64-linux-android
 
 ```sh
 adb install -r target/android/veyra-arm64.apk
-adb shell am start -W -n kz.veyra.drive/android.app.NativeActivity
+adb shell am start -W -n kz.veyra.drive.alpha/android.app.NativeActivity
 ```
 
 Проверка пакета во время сборки не проверяет запуск на устройстве. Отдельно проверьте выход из фона, смену ориентации между двумя горизонтальными положениями, вырез экрана и одновременные касания.

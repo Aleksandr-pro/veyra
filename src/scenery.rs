@@ -160,6 +160,7 @@ pub fn build(w: &mut World) -> MapMesh {
                 // Subdivide the asphalt cross section to follow the wheel contact surface.
                 if r - l > 9. {
                     for (x, y) in [(l, 0.), (0., r)] {
+                        let start = m.0.len();
                         m.quad(
                             pos(p + x * a),
                             pos(p + y * a),
@@ -167,6 +168,10 @@ pub fn build(w: &mut World) -> MapMesh {
                             pos(q + x * c),
                             col,
                         );
+                        // Reuse the unused SNORM byte for signed distance to road centre.
+                        for (v, d) in m.0[start..].iter_mut().zip([x, y, y, x, y, x]) {
+                            v.n[3] = (d * 127. / r).round() as i8;
+                        }
                     }
                 } else {
                     m.quad(
@@ -334,7 +339,7 @@ pub fn build(w: &mut World) -> MapMesh {
         m.block(top, vec3(12.7, 0.27, 9.7), 0xf3e3c1);
         let l = top - X * 5. + Y * 2.4;
         let h = top + X * 5. + Y * 2.4;
-        let clay = tint(0xa34729, rng.range(0.8, 1.28));
+        let clay = (19 << 24) | tint(0xa34729, rng.range(0.8, 1.28));
         for s in [-1., 1.] {
             m.quad(
                 l,
@@ -502,6 +507,18 @@ pub fn build(w: &mut World) -> MapMesh {
         HEAD | 0xffe7b9,
         10,
     );
+    for i in 0..8 {
+        let post = base + lift(forward(i as f32 * TAU / 8.), 0.) * 1.83;
+        m.pipe(
+            post + Y * 27.62,
+            post + Y * 30.23,
+            0.116,
+            0.116,
+            0x23202a,
+            5,
+        );
+    }
+    m.pipe(base + Y * 29.89, base + Y * 30.2, 2.24, 2.24, 0x282632, 16);
     m.pipe(base + Y * 30.1, base + Y * 31.8, 2.55, 0.12, 0xb3341d, 12);
     for _ in 0..18 {
         let p = vec3(rng.range(302., 543.), 0., rng.range(-308., 350.));

@@ -48,8 +48,8 @@ void main(){
     c+=bloom*.113;
     c+=vec3(.039,.009,.005)*glow.z*max(0.,1.-distanceToSun);
  }
- c=(c-.41)*1.092+.416;
- c=mix(vec3(dot(c,lum)),c,1.078);
+ c=(c-.41)*1.05+.416;
+ c=mix(vec3(dot(c,lum)),c,.98);
  c+=vec3(.011,.008,.023)*(1.-c);
  vec2 off=uv-.5;
  c*=1.04-.46*dot(off,off);

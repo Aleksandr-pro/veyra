@@ -63,7 +63,7 @@ const env={
  glBindVertexArray:i=>gl.bindVertexArray(objects[i]),
  glBufferSubData:(t,o,n,p)=>gl.bufferSubData(t,o,bytes(p,n)),
  glBufferData:(t,n,p,u)=>gl.bufferData(t,bytes(p,n),u),
- glTexImage2D:(t,l,i,w,h,b,f,y,p)=>gl.texImage2D(t,l,i,w,h,b,f,y,p?bytes(p,w*h):null),
+ glTexImage2D:(t,l,i,w,h,b,f,y,p)=>gl.texImage2D(t,l,i,w,h,b,f,y,p?bytes(p,w*h*(f===gl.RGB?3:1)):null),
  glFramebufferTexture2D:(t,a,s,id,l)=>gl.framebufferTexture2D(t,a,s,objects[id],l),
  glDrawBuffers:(n,p)=>gl.drawBuffers([i32(p)])
 };

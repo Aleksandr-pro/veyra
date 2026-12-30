@@ -2,6 +2,7 @@ pub mod coupe;
 mod effects;
 mod gl;
 mod hud;
+mod materials;
 pub mod mesh;
 pub mod physics;
 mod render;
