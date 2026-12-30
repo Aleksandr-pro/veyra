@@ -29,8 +29,7 @@ impl WorldProgram {
         p.sampler(c"masonry", 7);
         p.sampler(c"biome", 8);
         p.sampler(c"foliage", 9);
-        for (name,unit) in [(c"packedColor",10),(c"packedNrm",11),(c"gravelColor",12),
-            (c"gravelNrm",13),(c"mudColor",14),(c"mudNrm",15)]{p.sampler(name,unit);}
+        for (name,unit) in [(c"earthColor",10),(c"earthNrm",11),(c"ruralColor",12),(c"ruralNrm",13)]{p.sampler(name,unit);}
         Self {
             vp: p.loc(c"vp"),
             model: p.loc(c"model"),
@@ -62,7 +61,8 @@ pub struct Renderer {
     tiles: Vec<scenery::Tile>,
     noise: u32,
     materials: [u32; 6],
-    earth_materials:[u32;6],
+    earth_materials:[u32;2],
+    rural_materials:[u32;2],
     foliage: u32,
     meadow: Vec<scenery::flora::Patch>,
     visible: Vec<Vertex>,
@@ -278,6 +278,7 @@ impl Renderer {
                 noise,
                 materials: crate::materials::upload(),
                 earth_materials:crate::materials::upload_earth(),
+                rural_materials:crate::materials::upload_rural(),
                 foliage: crate::foliage::upload(),
                 meadow: vec![],
                 visible: vec![],
@@ -369,6 +370,12 @@ impl Renderer {
             }
             let delta = tile.center - cam.pos;
             let dist = delta.length();
+            // Rural fine geometry includes individually modeled crops and
+            // carvings. Keep their full silhouette tiles visible at range.
+            if tile.center.x>500.&&tile.range==152. {
+                let range=[86.,122.,152.][self.quality.clamp(0,2)as usize];
+                if dist>range+tile.radius {continue;}
+            }
             if pass == 2 && tile.range < 1000. && (dist > tile.radius + 316. || tile.range < 160.) {
                 continue;
             }
@@ -454,7 +461,11 @@ impl Renderer {
             // Keep the road and sea reflection planes independent. Inland and Eco
             // use the sky panorama instead of a second off-screen scene.
             let coast_view =
-                quality > 0 && (cam.pos.x > 118. || cam.pos.z.abs() > 252.) && cam.pos.y > 0.3;
+                quality > 0 && (cam.pos.x > 118. || cam.pos.z.abs() > 252.) && cam.pos.y > 0.3
+                // Deep inside the new island, the distant bay uses the existing
+                // panorama fallback; the full reflected scene is reserved for
+                // the coast, bridge and elevated views where water is visible.
+                && !(cam.pos.x>470. && crate::road::island_radius(glam::vec2(cam.pos.x,cam.pos.z))<0.64 && cam.pos.y<22.);
             if coast_view {
                 let div = if quality == 1 { 4 } else { 3 };
                 self.bay.resize((w / div).max(1), (h / div).max(1));
@@ -507,7 +518,8 @@ impl Renderer {
             for (i, &t) in self.materials.iter().enumerate() {
                 bind(3 + i as u32, t);
             }
-            for (i,&t) in self.earth_materials.iter().enumerate(){bind(10+i as u32,t);}
+            for (i,&t) in self.earth_materials.iter().enumerate(){bind_array(10+i as u32,t);}
+            for (i,&t) in self.rural_materials.iter().enumerate(){bind_array(12+i as u32,t);}
             bind(0, self.noise);
             bind(1, self.shadow.depth);
             self.scene.p.bind();

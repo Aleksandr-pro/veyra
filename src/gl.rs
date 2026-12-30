@@ -50,6 +50,7 @@ extern "C" {
         ty: u32,
         data: *const c_void,
     );
+    pub fn glTexImage3D(t:u32,level:i32,internal:i32,w:i32,h:i32,depth:i32,border:i32,format:u32,ty:u32,data:*const c_void);
     pub fn glGenerateMipmap(t: u32);
     pub fn glGenFramebuffers(n: i32, out: *mut u32);
     pub fn glBindFramebuffer(t: u32, f: u32);
@@ -68,6 +69,7 @@ extern "C" {
 }
 pub const FB: u32 = 0x8d40;
 pub const TEX: u32 = 0x0de1;
+pub const TEX_ARRAY:u32=0x8c1a;
 pub const DEPTH: u32 = 0x0b71;
 pub const BLEND: u32 = 0x0be2;
 pub struct Program(pub u32);
@@ -171,6 +173,15 @@ impl Buffer {
 pub unsafe fn bind(unit: u32, t: u32) {
     glActiveTexture(0x84c0 + unit);
     glBindTexture(TEX, t)
+}
+pub unsafe fn bind_array(unit:u32,t:u32){glActiveTexture(0x84c0+unit);glBindTexture(TEX_ARRAY,t);}
+pub unsafe fn texture_array(w:i32,h:i32,layers:i32,pixels:&[u8])->u32 {
+    assert_eq!(pixels.len(),w as usize*h as usize*layers as usize*3);
+    let mut t=0;
+    glGenTextures(1,&mut t);glBindTexture(TEX_ARRAY,t);
+    for(k,v)in[(0x2801,0x2703),(0x2800,0x2601),(0x2802,0x2901),(0x2803,0x2901)] {glTexParameteri(TEX_ARRAY,k,v);}
+    glTexImage3D(TEX_ARRAY,0,0x8051,w,h,layers,0,0x1907,0x1401,pixels.as_ptr().cast());
+    glGenerateMipmap(TEX_ARRAY);t
 }
 pub unsafe fn texture() -> u32 {
     let mut t = 0;

@@ -1,6 +1,9 @@
 // Berezovka. Original, low-poly summer village architecture, divided into
 // long-range silhouettes and near-detail tiles like the existing coastline.
 use super::*;
+#[path="russian_houses.rs"] mod russian_houses;
+#[path="russian_garages.rs"] mod russian_garages;
+#[path="russian_yards.rs"] mod russian_yards;
 const WOOD: u32=37<<24;
 const BIRCH: u32=38<<24;
 const ROOF: u32=39<<24;
@@ -89,7 +92,7 @@ fn window(m:&mut Mesh,c:Vec3,side:Vec3,front:Vec3,width:f32,h:f32,trim:u32) {
     // Individual glass panes, mullions, sill and carved crown.
     for x in [-0.25,0.25] { for y in [-0.24,0.24] {
         m.obb(c+side*(width*x)+Y*(h*y)+front*0.145,
-              side*(width*0.44),Y*(h*0.43),front*0.025,0x759eaa);
+              side*(width*0.44),Y*(h*0.43),front*0.025,(52<<24)|0x759eaa);
     }}
     m.obb(c+front*0.175,side*0.085,Y*h,front*0.065,trim);
     m.obb(c+front*0.175,side*width,Y*0.08,front*0.065,trim);
@@ -105,11 +108,11 @@ fn roof(m:&mut Mesh,base:Vec3,side:Vec3,front:Vec3,hw:f32,hd:f32,rise:f32,color:
     let a=base-side*hw-front*hd;let d=base+side*hw-front*hd;
     let b=base-side*hw+front*hd;let c=base+side*hw+front*hd;
     let ridge1=base+Y*rise-front*hd;let ridge2=base+Y*rise+front*hd;
-    m.quad(a,b,ridge2,ridge1,ROOF|color);
-    m.quad(ridge1,ridge2,c,d,ROOF|color);
+    m.quad(a,b,ridge2,ridge1,(47<<24)|color);
+    m.quad(ridge1,ridge2,c,d,(47<<24)|color);
     m.beam(ridge1,ridge2,0.14,0.13,tint(color,1.24));
     for (u,v,r) in [(a,d,ridge1),(b,c,ridge2)] {
-        m.tri(u,v,r,WOOD|0x987652);
+        m.tri(u,v,r,(46<<24)|0x987652);
         m.beam(u,r,0.12,0.13,WHITE);m.beam(v,r,0.12,0.13,WHITE);
     }
     m.beam(a,b,0.15,0.14,tint(color,0.65));
@@ -126,27 +129,49 @@ fn wall_box(w:&mut World,p:Vec2,side:Vec3,front:Vec3,hw:f32,hd:f32) {
     w.reserve(p,(hw*hw+hd*hd).sqrt());
 }
 fn fence(m:&mut Mesh,w:&mut World,a:Vec2,b:Vec2,color:u32){
-    let delta=b-a;let n=(delta.length()/0.50).ceil().max(1.) as usize;
+    let delta=b-a;let n=(delta.length()/0.32).ceil().max(1.) as usize;
+    let axis=lift(delta.normalize(),0.);let normal=Y.cross(axis);
     let mut prev=lift(a,w.ground(a));
+    let mut rng=Rng((a.x.abs()*191.+a.y.abs()*311.) as u32+1227);
     for i in 0..=n {
         let p=a+delta*i as f32/n as f32;let o=lift(p,w.ground(p));
-        let axis=lift(delta.normalize(),0.);let normal=Y.cross(axis);
-        let post=i%5==0||i==n;
-        m.obb(o+Y*0.61,axis*if post{0.15}else{0.30},Y*1.28,normal*if post{0.15}else{0.075},WOOD|color);
-        if i>0 { for h in [0.34,0.94] {m.beam(prev+Y*h,o+Y*h,0.084,0.10,WOOD|tint(color,0.86));} }
+        let post=i%8==0||i==n;let h=if post{1.47}else{rng.range(1.22,1.40)};
+        let width=if post{0.13}else{rng.range(0.19,0.245)};
+        let thickness=if post{0.14}else{0.058};
+        let paint=(46<<24)|tint(color,rng.range(0.77,1.13));
+        m.obb(o+Y*(h*0.5-0.06),axis*width,Y*(h-0.12),normal*thickness,paint);
+        let crown=o+Y*(h-0.12);
+        m.tri(crown-axis*width*0.5+normal*thickness*0.5,crown+axis*width*0.5+normal*thickness*0.5,o+Y*h+normal*thickness*0.5,paint);
+        m.tri(crown+axis*width*0.5-normal*thickness*0.5,crown-axis*width*0.5-normal*thickness*0.5,o+Y*h-normal*thickness*0.5,paint);
+        if post{m.obb(o+Y*h,axis*0.19,Y*0.095,normal*0.19,(47<<24)|0x6f7671);w.reserve(p,0.09);}
+        if i>0 {for h in [0.34,0.96]{m.beam(prev+Y*h-normal*0.06,o+Y*h-normal*0.06,0.080,0.11,(46<<24)|tint(color,0.70));}}
+        if !post&&(i%3==0){for h in [0.34,0.96] {m.obb(o+Y*h+normal*0.036,axis*0.025,Y*0.026,normal*0.016,0x726d5e);}}
         prev=o;
     }
-    w.barrier(a,b,0.083,Material::Wood);
+    w.barrier(a,b,0.075,Material::Wood);
 }
 fn flowers(m:&mut Mesh,w:&World,center:Vec2,rng:&mut Rng) {
-    for j in 0..19 {
-        let p=center+vec2(rng.range(-1.7,1.7),rng.range(-0.7,0.7));
+    for j in 0..16 {
+        let p=center+vec2(rng.range(-1.62,1.62),rng.range(-0.61,0.61));
         let base=lift(p,w.ground(p));
-        let top=base+Y*rng.range(0.28,0.63);
-        m.tri(base-X*0.035,base+X*0.035,top,0x4e6d35);
-        for axis in [X,Z] {
-            m.quad(top-axis*0.115,top-Y*0.095,top+axis*0.115,top+Y*0.095,[0xe78e4a,0xe7d8a1,0xc44d6f,0xf0ca54][j%4]);
+        let h=rng.range(0.26,0.69);let top=base+Y*h+lift(forward(rng.range(0.,TAU)),0.)*0.045;
+        m.pipe(base,top,0.009,0.005,(55<<24)|0x4e6d35,4);
+        for k in 0..3 {
+            let stem=base.lerp(top,0.23+0.17*k as f32);let dir=lift(forward(j as f32*1.7+k as f32*2.4),0.);
+            let u=Y.cross(dir)*0.047;let end=stem+dir*rng.range(0.095,0.155)+Y*0.055;
+            m.tri(stem,stem.lerp(end,0.52)+u,end,(55<<24)|0x5e8d3a);
+            m.tri(stem,stem.lerp(end,0.52)-u,end,(55<<24)|0x80a24b);
         }
+        let color=[0xe99a55,0xe6e2c1,0xd65c7c,0xe8bf45][(j/4)%4];
+        let r=rng.range(0.050,0.086);
+        let tilt=lift(forward(rng.range(0.,TAU)),0.)*0.3+Y;
+        let normal=tilt.normalize();let u=normal.cross(Z).normalize();let v=normal.cross(u);
+        for k in 0..6 {
+            let a=k as f32*TAU/6.;let dir=u*a.cos()+v*a.sin();let side=normal.cross(dir);
+            let mid=top+dir*r*0.68+normal*r*0.14;
+            m.quad(top+dir*r*0.16,mid+side*r*0.27,top+dir*r+normal*r*0.21,mid-side*r*0.27,color);
+        }
+        m.pipe(top-normal*0.012,top+normal*0.02,r*0.24,r*0.21,0xa87335,6);
     }
 }
 fn gravel_path(b:&mut Builder,w:&mut World,a:Vec2,z:Vec2,width:f32) {
@@ -162,7 +187,7 @@ fn gravel_path(b:&mut Builder,w:&mut World,a:Vec2,z:Vec2,width:f32) {
     }
 }
 fn bench(m:&mut Mesh,w:&mut World,p:Vec2,side:Vec3,front:Vec3) {
-    let o=lift(p,w.ground(p));let color=WOOD|0x917855;
+    let o=lift(p,w.ground(p));let color=(46<<24)|0x917855;
     for s in [-1.,1.] {
         let foot=o+side*s*0.72;
         for d in [-1.,1.] {
@@ -170,79 +195,23 @@ fn bench(m:&mut Mesh,w:&mut World,p:Vec2,side:Vec3,front:Vec3) {
         }
         m.obb(foot-front*0.22+Y*0.55,side*0.09,Y*1.11,front*0.11,0x4b534f);
     }
-    m.obb(o+Y*0.48,side*1.8,Y*0.12,front*0.51,color);
-    m.obb(o+Y*0.84-front*0.26,side*1.81,Y*0.25,front*0.07,color);
+    for z in [-0.17,0.,0.17]{m.obb(o+Y*0.48+front*z,side*1.8,Y*0.075,front*0.146,color);}
+    for h in [0.70,0.87,1.01]{m.obb(o+Y*h-front*0.26,side*1.81,Y*0.12,front*0.07,color);}
     w.barrier(p-side.xz()*0.9,p+side.xz()*0.9,0.28,Material::Wood);
     w.clear_grass(p,0.95);
-}
-fn kitchen_garden(b:&mut Builder,w:&mut World,p:Vec2,side:Vec3,front:Vec3) {
-    for row in 0..3 {
-        let a=p+side.xz()*(row as f32*1.3-1.3);
-        let o=lift(a,w.ground(a));
-        let m=b.here(o,true);
-        m.obb(o+Y*0.04,side*0.95,Y*0.18,front*3.2,0x574b35);
-        w.clear_grass(a,1.7);
-        for c in 0..5 {
-            let q=a+front.xz()*(c as f32*0.57-1.14);
-            let pos=lift(q,w.ground(q)+0.14);
-            m.oval(pos,vec3(0.28,0.23,0.29),0x5b7e3c,6);
-            m.oval(pos+Y*0.1,vec3(0.15,0.15,0.15),0x83a45b,6);
-        }
-    }
 }
 fn house(b:&mut Builder,w:&mut World,p:Vec2,id:usize,front:Vec3) {
     let side=Y.cross(front);
     let mut rng=Rng(7291+id as u32*193);
     let hw=rng.range(3.6,4.65);let hd=rng.range(3.5,4.6);
     let y=building_ground(w,p,side,front,hw+0.3,hd+0.3)+0.12;
-    let o=lift(p,y);let h=rng.range(2.85,3.55);
+    let h=rng.range(2.85,3.55);
     let color=[0x8d6447,0x608b75,0x8dafb4,0xc39762,0x78674c,0x7c928e,0x936d66][id%7];
     let trim=[0xe5e6d1,0xf1ecda,0xeee2c6,0x754a40,0xe1dfbf,0xd5e7dc,0xe7dfcc][id%7];
     let roofing=[0x76544c,0x586b61,0x6d7274,0x464e53,0x7b6051][id%5];
-    let m=b.here(o,false);
-    box_at(m,o-Y*1.23,side,front,hw*2.+0.18,2.5,hd*2.+0.18,CEMENT|0x9b968b);
-    box_at(m,o+Y*h*0.5,side,front,hw*2.,h,hd*2.,WOOD|color);
-    roof(m,o+Y*h,side,front,hw+0.42,hd+0.52,rng.range(1.75,2.5),roofing);
-    box_at(m,o+side*hw*0.43-front*hd*0.22+Y*(h+1.99),side,front,0.60,2.00,0.57,BRICK|0x9b5643);
-    box_at(m,o+side*hw*0.43-front*hd*0.22+Y*(h+2.99),side,front,0.74,0.12,0.74,0x525353);
-    // Traditional protruding log ends and corner planks.
-    for s in [-1.,1.] { for z in [-1.,1.] {
-        box_at(m,o+side*hw*s+front*hd*z+Y*h*0.5,side,front,0.19,h+0.12,0.19,WOOD|tint(color,0.81));
-    }}
-    // Windows and porch are in the near-detail tile.
-    let fine=b.here(o,true);
-    for x in [-0.64,0.,0.64] {
-        window(fine,o+side*(hw*x)+front*(hd+0.03)+Y*1.78,side,front,0.91,1.26,trim);
-    }
-    for s in [-1.,1.] {
-        let d=side*s;let u=Y.cross(d);
-        for k in [-0.48,0.38] {
-            window(fine,o+d*(hw+0.03)+front*(hd*k)+Y*1.76,u,d,0.86,1.21,trim);
-        }
-    }
-    let door=o+front*(hd+0.13)+side*(hw-0.85);
-    box_at(fine,door+Y*1.06,side,front,0.94,2.12,0.17,WOOD|0x695044);
-    box_at(fine,door+front*0.53+Y*0.13,side,front,1.36,0.25,1.00,0x9d8d76);
-    box_at(fine,door+front*0.88+Y*0.04,side,front,1.49,0.22,0.43,0x8c8171);
-    box_at(fine,door+Y*1.02+front*0.13-side*0.31,side,front,0.08,0.08,0.08,0xc3a460);
-    for s in [-1.,1.] {
-        let a=door+side*s*0.61+front*0.82;
-        fine.pipe(a,a+Y*2.36,0.056,0.05,WOOD|trim,5);
-    }
-    fine.obb(door+Y*2.42+front*0.42,side*1.5,Y*0.12,front*1.38,ROOF|roofing);
-    wall_box(w,p,side,front,hw,hd);
-    // Garage/shed behind the house; alternating corrugated and wood structures.
+    let entry=russian_houses::build(b,w,p,id,front,hw,hd,h,color,trim,roofing,y);
     let gp=p+(side*5.6-front*7.15).xz();
-    let gy=building_ground(w,gp,side,front,2.75,3.1)+0.12;
-    let g=lift(gp,gy);
-    let m=b.here(g,false);
-    box_at(m,g-Y*0.65,side,front,5.5,1.5,6.2,CEMENT|0x928a7d);
-    box_at(m,g+Y*1.4,side,front,5.5,2.8,6.2,if id%2==0{WOOD|0x696e5d}else{BRICK|0x9e7962});
-    roof(m,g+Y*2.8,side,front,3.,3.36,0.92,0x646b6c);
-    let f=g+front*3.13+Y*1.25;
-    box_at(m,f,side,front,3.85,2.36,0.14,ROOF|[0x4d6163,0x657146,0x725b4b][id%3]);
-    box_at(m,f+front*0.11,side*1.,front,0.075,2.32,0.06,0x252d2d);
-    wall_box(w,gp,side,front,2.75,3.1);
+    russian_garages::build(b,w,gp,side,front,id);
     // Front picket fence with open gate and individual planted flower beds.
     let f=p+(front*(hd+2.25)).xz(); let sx=side.xz();
     let m=b.here(lift(f,w.ground(f)),true);
@@ -259,11 +228,15 @@ fn house(b:&mut Builder,w:&mut World,p:Vec2,id:usize,front:Vec3) {
     let from=f;let nearest=w.nearest(from);
     let edge=nearest.pos+(from-nearest.pos).normalize()*7.1;
     gravel_path(b,w,edge,from,1.7);
-    gravel_path(b,w,from,p+(front*(hd+0.92)).xz()+side.xz()*(hw-0.85),1.25);
+    if let Some(corner)=entry.corner {
+        gravel_path(b,w,from,corner,1.18);
+        gravel_path(b,w,corner,entry.approach,1.18);
+    } else {gravel_path(b,w,from,entry.approach,1.40);}
     let bench_p=f+sx*4.4-front.xz()*1.35;
     let m=b.here(lift(bench_p,w.ground(bench_p)),true);
     bench(m,w,bench_p,side,front);
-    kitchen_garden(b,w,p+(side*-5.6-front*6.9).xz(),side,front);
+    let plot=if id%3==1 {p+(side*(-hw-2.70)+front*0.6).xz()}else{p+(side*-5.6-front*6.9).xz()};
+    russian_yards::build(b,w,plot,side,front,id);
 }
 fn birch(b:&mut Builder,w:&mut World,p:Vec2,rng:&mut Rng) {
     let o=lift(p,w.ground(p)-0.10);let h=rng.range(7.8,12.8);
@@ -389,10 +362,10 @@ pub(super) fn build(b:&mut Builder,w:&mut World,houses:&mut Vec<Vec2>){
         for s in [-1.,1.] {
             let foot=o+X*s*2.32;
             m.pipe(foot,foot+Y*2.82,0.085,0.07,0x586d78,6);w.post(foot.xz(),0.085,Material::Post);
-            m.obb(foot+Y*1.5,X*0.09,Y*2.6,Z*1.8,0x6b8285);
+            m.obb(foot+Y*1.5,X*0.09,Y*2.6,Z*1.8,(51<<24)|0x6b8285);
         }
-        m.obb(o+Y*2.83,X*5.2,Y*0.16,Z*2.65,ROOF|0x356477);
-        m.block(o+Z*0.52+Y*0.55,vec3(3.6,0.14,0.46),WOOD|0xae906c);
+        m.obb(o+Y*2.83,X*5.2,Y*0.16,Z*2.65,(47<<24)|0x356477);
+        for z in [0.35,0.52,0.69]{m.block(o+Z*z+Y*0.55,vec3(3.6,0.09,0.13),(46<<24)|0xae906c);}
         lettering(m,"АВТОБУС",o+Y*2.52-Z*1.14,-X,0.07,0xe6e5d2);
         w.barrier(p+vec2(-2.4,0.93),p+vec2(2.4,0.93),0.07,Material::Post);
     }
@@ -401,13 +374,15 @@ pub(super) fn build(b:&mut Builder,w:&mut World,houses:&mut Vec<Vec2>){
     if w.road_distance(p)>12. && houses.iter().all(|q|p.distance(*q)>15.) {
         let m=b.here(o,false);
         m.block(o-Y*0.43,vec3(11.,1.0,7.5),CEMENT|0x989a8b);
-        m.block(o+Y*1.6,vec3(11.,3.2,7.5),BRICK|0xc3a481);
+        m.block(o+Y*1.6,vec3(11.,3.2,7.5),(49<<24)|0xc3a481);
         roof(m,o+Y*3.2,X,Z,5.8,4.0,1.05,0x526e64);
+        m.obb(o+Y*2.16+Z*4.45,X*7.9,Y*0.14,Z*1.3,(47<<24)|0x55796b);
+        for x in [-3.72,3.72]{let p=o+X*x+Z*4.91;m.pipe(p,p+Y*2.15,0.045,0.045,(48<<24)|0x6e766b,7);w.post(p.xz(),0.05,Material::Post);}
         m.block(o+Z*3.82+Y*2.90,vec3(8.1,0.50,0.16),0x41665d);
         lettering(m,"МАГАЗИН",o+Z*3.92+Y*2.90,X,0.065,0xe8e5d0);
         for x in [-3.3,3.3] {window(m,o+X*x+Z*3.82+Y*1.48,X,Z,1.69,1.53,0xe4e3d3);}
         m.block(o+Z*3.82+Y*1.10,vec3(1.3,2.2,0.14),WOOD|0x455b53);
-        m.block(o+Z*3.94+Y*1.46,vec3(0.9,0.85,0.04),0x709bac);
+        m.block(o+Z*3.94+Y*1.46,vec3(0.9,0.85,0.04),(52<<24)|0xbf955e);
         m.block(o+Z*3.97+Y*0.95+X*0.49,vec3(0.09,0.08,0.06),0xc9b27d);
         m.block(o+Z*4.28+Y*0.19,vec3(8.,0.36,1.2),CEMENT|0xb0b0a8);
         wall_box(w,p,X,Z,5.5,3.75); houses.push(p);
@@ -424,6 +399,11 @@ pub(super) fn build(b:&mut Builder,w:&mut World,houses:&mut Vec<Vec2>){
         roof(m,o+Y*2.48,X,Z,1.39,1.28,0.73,0x53635f);
         m.pipe(o-X*1.06+Y*1.56,o+X*1.06+Y*1.56,0.11,0.11,WOOD|0x88714f,8);
         m.pipe(o+Y*1.56,o+Y*0.88,0.026,0.026,0x8f7856,5);
+        m.pipe(o+X*1.06+Y*1.56,o+X*1.32+Y*1.56,0.035,0.035,(48<<24)|0x655c4f,6);
+        m.pipe(o+X*1.32+Y*1.56,o+X*1.32+Y*1.26,0.035,0.035,(48<<24)|0x655c4f,6);
+        m.pipe(o+X*1.32+Y*1.26,o+X*1.52+Y*1.26,0.045,0.045,(45<<24)|0x8b7655,7);
+        let bucket=o+X*0.55+Y*0.83;
+        m.pipe(bucket,bucket+Y*0.25,0.15,0.19,(48<<24)|0x89968f,10);
         w.post(p,1.05,Material::Wood);w.clear_grass(p,1.4);
     }
     let p=vec2(545.,186.);let m=b.here(lift(p,w.ground(p)),false);

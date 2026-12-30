@@ -14,7 +14,7 @@ float frame(vec2 p,vec2 size,float aa) {
  return 1.-smoothstep(-aa,aa,max(abs(p.x)-size.x,abs(p.y)-size.y));
 }
 uniform sampler2D pavement,variation,ground,panorama;
-uniform sampler2D packedColor,packedNrm,gravelColor,gravelNrm,mudColor,mudNrm;
+uniform highp sampler2DArray earthColor,earthNrm,ruralColor,ruralNrm;
 uniform vec4 vehicleDirt;
 out vec4 pixel;
 uniform vec4 eye,sun,car,dynamics,cockpitLight;
@@ -101,12 +101,12 @@ void main(){
         float centerGrowth=(1.-smoothstep(.0,.095,abs(lateral+trackShift)))*smoothstep(.65,.94,variationField.g)*.50;
         float scatter=texture(variation,uv*.18).g;
         float loose=clamp(base.r+(scatter-.5)*.31+.16*(1.-wheelTrack),0.,1.);
-        vec3 pack=texture(packedColor,st*.50).rgb;
-        vec3 grit=texture(gravelColor,st*.40).rgb;
-        vec3 mud=texture(mudColor,st*.6667).rgb;
-        vec3 np=texture(packedNrm,st*.50).rgb;
-        vec3 ng=texture(gravelNrm,st*.40).rgb;
-        vec3 nm=texture(mudNrm,st*.6667).rgb;
+        vec3 pack=texture(earthColor,vec3(st*.50,0.)).rgb;
+        vec3 grit=texture(earthColor,vec3(st*.40,1.)).rgb;
+        vec3 mud=texture(earthColor,vec3(st*.6667,2.)).rgb;
+        vec3 np=texture(earthNrm,vec3(st*.50,0.)).rgb;
+        vec3 ng=texture(earthNrm,vec3(st*.40,1.)).rgb;
+        vec3 nm=texture(earthNrm,vec3(st*.6667,2.)).rgb;
         float muddy=wet?clamp((.28+.67*moisture)*(1.-loose*.45),0.,1.):.08*moisture;
         vec3 normalTex=mix(mix(np,ng,loose),nm,muddy);
         vec3 dirt=mix(mix(pack,grit,loose),mud,muddy);
@@ -123,6 +123,49 @@ void main(){
         bump=mat2(.93,-.368,.368,.93)*(normalTex.rg*2.-1.);
         N=normalize(N+vec3(bump.x,0.,bump.y)*(.68-.60*film)*(1.-edge*.25));
         if(wet)albedo*=mix(.91,.59,muddy);
+    }else if((m>=45&&m<=50)||m==54){
+        float layer=m==54?1.:float(m-45);
+        // For walls use tangent along the wall and vertical physical scale.
+        // Roof sheets run from ridge to eave, and soil is mapped from X/Z.
+        bool horizontal=abs(N.y)>.66||m==50;
+        bool alongX=abs(N.z)>abs(N.x);
+        vec3 U=horizontal?vec3(1.,0.,0.):(alongX?vec3(1.,0.,0.):vec3(0.,0.,1.));
+        vec3 tangent=U-N*dot(U,N);
+        if(dot(tangent,tangent)<.0001)tangent=vec3(0.,0.,1.)-N*N.z;
+        vec3 T=normalize(tangent);
+        vec3 B=normalize(cross(N,T));
+        vec2 st=horizontal?xyz.xz:vec2(dot(xyz,U),xyz.y);
+        if(m==45||m==54){st=vec2(st.y,st.x);}
+        if(m==47&&horizontal)st=abs(N.x)>abs(N.z)?xyz.zx:xyz.xz;
+        if(m==50&&lateral>0.)st=st.yx;
+        if(m==46 && horizontal)st=st.yx;
+        float scale=m==45?.5:(m==46||m==54)?.625:m==47?.91:m==48?.6667:m==49?.5:.476;
+        vec3 photo=texture(ruralColor,vec3(st*scale,layer)).rgb;
+        vec3 detail=texture(ruralNrm,vec3(st*scale,layer)).rgb;
+        float luminance=dot(photo,vec3(.299,.587,.114));
+        float grain=clamp(luminance/(m==45?.34:(m==46||m==54)?.54:m==47?.48:m==48?.34:m==49?.43:.31),.27,1.55);
+        // Keep the individually painted facade colors, with actual worn timber,
+        // rust, brick mortar and dirt rather than a flat procedural fill.
+        if(m==45)albedo=mix(albedo*grain,photo*.94,.28);
+        else if(m==46||m==54)albedo=mix(albedo*grain,photo*.82,.22);
+        else if(m==47)albedo=mix(albedo*grain,photo*.77,.38);
+        else if(m==48)albedo=mix(albedo*grain,photo*.88,.42);
+        else if(m==49)albedo=mix(albedo*grain,photo,.55);
+        else albedo=photo*mix(.65,1.20,dot(base.rgb,vec3(.299,.587,.114))*2.4);
+        vec2 perturb=detail.rg*2.-1.;
+        if(m==45||m==54)perturb=perturb.yx;
+        N=normalize(N+(T*perturb.x+B*perturb.y)*(m==45?.31:(m==46||m==54)?.43:m==47?.65:m==49?.60:.48));
+        rough=clamp(detail.b,.16,.98);
+    }else if(m==51){
+        // Diffuse weathered, slightly transparent-looking greenhouse film.
+        float ripples=.5+.5*sin(xyz.y*32.+uv.x*3.9+uv.y*.9);
+        albedo=mix(albedo,vec3(.66,.76,.67),.39)*(.83+.17*ripples);
+        rough=.38;
+    }else if(m==53){
+        // End-grain rings on the sawn log ends, UV encoded in spare vertex
+        // normal.w and base blue? Use world-position grain on rounded end.
+        float rings=tex(vec2(xyz.y*.8,dot(uv,vec2(.52,.77))*.6));
+        albedo*=.81+.34*rings;
     }else if(m==37){
         float band=fract(xyz.y*6.0);
         float joint=smoothstep(.0,.06,band)*smoothstep(.0,.06,1.-band);
@@ -198,8 +241,9 @@ void main(){
         }
         albedo*=.47+.53*smoothstep(.16,1.3,xyz.y+.32*rock);
         N=normalize(N+vec3(rock-.45,soil.r-.48,veg-.44)*.34);
-    }else if(m==9){
+    }else if(m==9||m==55){
         albedo*=.64+.67*tex((uv+xyz.y*vec2(.32,.81))*.16);
+        if(m==55){albedo*=.89+.18*tex(uv*5.1+xyz.y*4.0);rough=.58;}
     }else if(m==19){
         vec2 roof=vec2(abs(N.z)>abs(N.x)?xyz.x:xyz.z,-xyz.y*2.1);
         float tile=texture(masonry,roof*vec2(.235,.405),-.45).b;
@@ -271,6 +315,9 @@ void main(){
             c*=.77+.23*smoothstep(-.1,.62,R.y);
         }
         if(m==14)c*=vec3(.8,.065,.062);
+    }else if(m==47||m==48||m==51){
+        c+=vec3(.98,.90,.79)*pow(nh,mix(115.,19.,rough))*(.08+.20*(1.-rough))*shadeVal;
+        if(m==51)c+=reflection(reflect(-V,N))*.19*pow(1.-nv,2.);
     }else if(m==40){
         c+=vec3(1.,.86,.69)*pow(nh,mix(88.,20.,rough))*(.06+.14*(1.-rough))*shadeVal;
         vec2 dr=xyz.xz-car.xy;vec2 ab=abs(vec2(dot(dr,car.zw),dot(dr,vec2(-car.w,car.z))));
@@ -280,6 +327,13 @@ void main(){
         vec2 d=xyz.xz-car.xy;
         vec2 ab=abs(vec2(dot(d,car.zw),dot(d,vec2(-car.w,car.z))));
         c*=.42+.58*smoothstep(.55,1.65,length(ab*vec2(.45,.89)));
+    }else if(m==52){
+        vec3 R=reflect(-V,N);
+        float fresnel=pow(1.-nv,3.1);
+        float curtain=.54+.46*sin((abs(N.z)>abs(N.x)?xyz.x:xyz.z)*37.);
+        c=vec3(.075,.099,.109)+reflection(R)*(.24+.45*fresnel);
+        c=mix(c,vec3(.40,.35,.25)*(0.63+curtain*.38),.19+base.r*.17);
+        if(wet){float glow=smoothstep(.56,.76,base.r);c=mix(c*vec3(.46,.54,.70),vec3(.83,.48,.18)*(.75+.25*curtain),glow);}
     }else if(m==18){
         vec2 p=panelUV;
         float aa=clamp(max(fwidth(p.x),fwidth(p.y))*.52,.01,.15);
@@ -307,7 +361,7 @@ void main(){
         glass*=.56+.44*edge;
         c=mix(vec3(.074,.066,.056),mix(glass,trim,bars),pane);
     }else if(m==11) c*=.71;
-    else if(m==9||m==17||(m>=32&&m<=35))c+=albedo*vec3(.65,.54,.27)*pow(sunward,5.)*shadeVal;
+    else if(m==9||m==55||m==17||(m>=32&&m<=35))c+=albedo*vec3(.65,.54,.27)*pow(sunward,5.)*shadeVal;
  }
  vec3 haze=mix(vec3(.694,.772,.836),vec3(1.,.794,.58),pow(sunward,6.));
  float air=1.-exp(-dist*(.00097+.00063*sunward*sunward));

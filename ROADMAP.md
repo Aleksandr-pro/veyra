@@ -2,7 +2,12 @@
 
 ## Что можно запустить сейчас
 
-Сборка 0.4.1 включает [тестовый Android APK и отдельную Preview для безопасной проверки](releases/0.4.1/). [Контрольные суммы](releases/0.4.1/SHA256SUMS) · [Калибровка Black Panther AWD](docs/BLACK-PANTHER-PHYSICS.md) · [Driving Experience](docs/DRIVING-EXPERIENCE.md). [Управление и сборка](README.md) · [Результаты проверки](docs/VALIDATION.md).
+Сборка 0.4.2 включает [тестовый Android APK и отдельную Preview для безопасной проверки](releases/0.4.2/). [Контрольные суммы](releases/0.4.2/SHA256SUMS) · [Калибровка Black Panther AWD](docs/BLACK-PANTHER-PHYSICS.md) · [Driving Experience](docs/DRIVING-EXPERIENCE.md). [Управление и сборка](README.md) · [Результаты проверки](docs/VALIDATION.md).
+
+### 0.4.2 · Rural Architecture
+
+- Оригинальные объёмные дома, пять вариантов гаражей, 3D-огороды и шесть фотоматериалов; фасады, кровля, цоколи, ворота и обжитые дворы.
+- Существующие дороги, контакты и физика сохранены; отсечение мелких деталей и отражений вдали от побережья. [Методика](docs/RURAL-ARCHITECTURE.md).
 
 ### 0.4.1 · Terrain Experience
 

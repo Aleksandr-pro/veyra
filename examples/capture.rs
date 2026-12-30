@@ -147,9 +147,9 @@ fn main() {
             }
             return;
         }
-        if mode=="islandtour"||mode=="dirttour"||mode=="wetdirttour" {
+        if mode=="islandtour"||mode=="dirttour"||mode=="wetdirttour"||mode=="villagetour" {
             let dirt=mode.contains("dirt");
-            let (x,z)=if mode=="wetdirttour"{(666.,337.)}else if dirt{(621.,25.)}else{(418.,175.)};
+            let (x,z)=if mode=="villagetour"{(580.,175.)}else if mode=="wetdirttour"{(666.,337.)}else if dirt{(621.,25.)}else{(418.,175.)};
             let nearest=game.world.nearest(glam::vec2(x,z));
             game.car=physics::Car::on_surface(&game.world,nearest.pos+road::right(nearest.dir)*if dirt{0.75}else{2.2},road::heading(nearest.dir));
             for _ in 0..180 {game.advance(physics::DT);}
@@ -177,14 +177,14 @@ fn main() {
                 let offset=if dirt{0.65}else{2.1};
                 let dir=(aim.pos+road::right(aim.dir)*offset-game.car.pos).normalize_or_zero();
                 let steer=(f.perp_dot(dir)*2.0-game.car.spin*0.14).clamp(-1.,1.);
-                let target=if dirt{13.0}else{24.0};
+                let target=if mode=="villagetour"{9.2}else if dirt{13.0}else{24.0};
                 let error=target-speed;
                 let gas=(0.14+error*0.19).clamp(0.,1.);
                 let brake=(-error*0.15).clamp(0.,0.65);
                 game.touch_move(70,wx+steer*104.*unit,wy);
                 game.touch_move(71,gx,gy+(1.-gas)*126.*unit);
                 game.touch_move(72,bx,by+(1.-brake)*99.*unit);
-                let look=road::smooth((i as f32-62.)/32.)*(1.-road::smooth((i as f32-167.)/38.))*0.92;
+                let look=if mode=="villagetour"{0.93*road::smooth((i as f32-12.)/28.)-1.82*road::smooth((i as f32-95.)/42.)}else{road::smooth((i as f32-62.)/32.)*(1.-road::smooth((i as f32-167.)/38.))*0.92};
                 game.touch_move(73,lookx+look/0.007*unit,looky);
                 game.frame(&mut renderer,w as u32,h as u32,1./24.);
                 peak=peak.max(game.car.impact);
@@ -347,6 +347,27 @@ fn main() {
                 game.touch_move(91,(720.+orbit/0.007)*unit,280.*unit);
                 game.touch(91,(720.+orbit/0.007)*unit,280.*unit,false);
             }
+        }
+        if mode.starts_with("izba")||mode.starts_with("yard")||mode.starts_with("garage-detail")||mode.starts_with("shop-detail")||mode.starts_with("wetizba") {
+            // A real parked car approaching the individual lots, not a
+            // detached model renderer or an image composited onto the road.
+            let (x,z,yaw,hood)=match mode {
+                "izba-log"=>(592.,163.,0.,true),
+                "izba-blue"=>(642.,189.,std::f32::consts::PI,true),
+                "izba-painted"=>(617.,163.,0.,true),
+                "izba-street"=>(642.,186.,std::f32::consts::PI,false),
+                "wetizba"=>(592.,163.,0.,true),
+                "yard-front"=>(610.,156.,0.,true),
+                "yard-greenhouse"=>(585.,148.,0.,true),
+                "yard-garden"=>(636.,147.,0.,true),
+                "garage-detail"=>(622.6,151.,0.,true),
+                "garage-detail2"=>(598.3,151.,0.,true),
+                "shop-detail"=>(717.,165.,0.,true),
+                _=>(592.,163.,0.,false),
+            };
+            game.car=physics::Car::on_surface(&game.world,glam::vec2(x,z),yaw);
+            for _ in 0..180 {game.advance(physics::DT);}
+            if hood{for _ in 0..3{game.key(6,true);game.key(6,false);}}
         }
         if mode == "map" {
             game.key(12, true);

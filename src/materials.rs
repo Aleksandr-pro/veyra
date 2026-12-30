@@ -53,6 +53,34 @@ const EARTH:[Map;6]=[
     Map{data:include_bytes!("../assets/terrain/red_dirt_mud_01_color.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/terrain/red_dirt_mud_01_nrm.jpg"),w:768,h:768},
 ];
+const RURAL:[Map;12]=[
+    Map{data:include_bytes!("../assets/rural/weathered_planks_color.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/rural/weathered_planks_nrm.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/rural/distressed_painted_planks_color.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/rural/distressed_painted_planks_nrm.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/rural/corrugated_iron_color.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/rural/corrugated_iron_nrm.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/rural/rusty_metal_color.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/rural/rusty_metal_nrm.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/rural/brick_wall_02_color.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/rural/brick_wall_02_nrm.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/rural/farm_furrows_color.jpg"),w:640,h:640},
+    Map{data:include_bytes!("../assets/rural/farm_furrows_nrm.jpg"),w:640,h:640},
+];
+// Layered color and normal/roughness arrays preserve exact texel sampling
+// without an atlas seam or adding texture units beyond GLES3's minimum.
+unsafe fn paired_array(maps:&[Map])->[u32;2]{
+    let w=maps[0].w as i32;let h=maps[0].h as i32;let count=maps.len()/2;
+    assert_eq!(maps.len()%2,0);
+    std::array::from_fn(|kind|{
+        let mut data=Vec::with_capacity(w as usize*h as usize*3*count);
+        for map in maps.iter().skip(kind).step_by(2){
+            assert_eq!((map.w,map.h),(w as u16,h as u16));
+            data.extend(rgb(map));
+        }
+        texture_array(w,h,count as i32,&data)
+    })
+}
 unsafe fn load_maps(maps:&[Map;6],panorama:bool)->[u32;6]{
     std::array::from_fn(|i| {
         let map = &maps[i];
@@ -79,7 +107,10 @@ unsafe fn load_maps(maps:&[Map;6],panorama:bool)->[u32;6]{
     })
 }
 pub(super) unsafe fn upload()->[u32;6]{load_maps(&MAPS,true)}
-pub(super) unsafe fn upload_earth()->[u32;6]{load_maps(&EARTH,false)}
+pub(super) unsafe fn upload_earth()->[u32;2]{paired_array(&EARTH)}
+pub(super) unsafe fn upload_rural()->[u32;2]{paired_array(&RURAL)}
+#[test]
+fn rural_scan_maps_decode(){for m in &RURAL{assert_eq!(rgb(m).len(),640*640*3);}}
 #[test]
 fn earth_maps_decode(){for map in &EARTH{let pixels=rgb(map);assert_eq!(pixels.len(),768*768*3);}}
 #[test]
