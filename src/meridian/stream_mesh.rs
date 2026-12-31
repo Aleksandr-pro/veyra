@@ -13,14 +13,38 @@ pub(super) struct Prepared {
     pub bounds:Bounds,
     pub walls:Vec<[Vec3;4]>,
 }
-impl Prepared {
-    fn bytes(&self)->usize{
-        self.opaque.vertices.capacity()*std::mem::size_of::<Vertex>()+
-        self.opaque.indices.capacity()*4+self.glass.vertices.capacity()*std::mem::size_of::<Vertex>()+
-        self.glass.indices.capacity()*4+(self.ranges.capacity()+self.glass_ranges.capacity())*std::mem::size_of::<Range>()+
-        self.walls.capacity()*std::mem::size_of::<[Vec3;4]>()
+use crate::indexed::Upload;
+use std::sync::Arc;
+
+pub(super) struct SectorUpload {
+    pub opaque: Upload,
+    pub glass: Upload,
+    pub ranges: Vec<Range>,
+    pub glass_ranges: Vec<Range>,
+    pub bounds: Bounds,
+    pub walls: Vec<[Vec3; 4]>,
+}
+
+impl SectorUpload {
+    fn build(id: usize, lod: u8) -> Arc<Self> {
+        let p = prepare(id, lod);
+        Arc::new(Self {
+            opaque: Upload::pack(p.opaque),
+            glass: Upload::pack(p.glass),
+            ranges: p.ranges,
+            glass_ranges: p.glass_ranges,
+            bounds: p.bounds,
+            walls: p.walls,
+        })
+    }
+
+    fn bytes(&self) -> usize {
+        self.opaque.bytes() + self.glass.bytes()
+            + (self.ranges.capacity() + self.glass_ranges.capacity()) * std::mem::size_of::<Range>()
+            + self.walls.capacity() * std::mem::size_of::<[Vec3; 4]>()
     }
 }
+
 // Preserve raster order (including equal-depth surfaces and transparent panes).
 // Contiguous bounded runs of triangles are cheap to classify; consecutive
 // visible ranges collapse back into a single draw. Do not clip by centroid.
@@ -53,7 +77,6 @@ fn is_glass(tri:&[Vertex])->bool{
 pub(super) fn prepare(id:usize,lod:u8)->Prepared{
     let mesh=sector(id,lod);
     let mut bounds=Bounds::empty();
-    for v in &mesh.0{bounds.add(v.p.into());}
     let mut walls=vec![];
     if lod==2{
         for f in mesh.0.chunks_exact(6){
@@ -68,7 +91,11 @@ pub(super) fn prepare(id:usize,lod:u8)->Prepared{
     // Count only the two streams first; build exact indices and bounds in
     // one subsequent pass. Previously the entire expanded sector was copied
     // into opaque/glass arrays, then both traversed twice more.
-    let glass_size=mesh.0.chunks_exact(3).filter(|tri|is_glass(tri)).count()*3;
+    let mut glass_size = 0;
+    for tri in mesh.0.chunks_exact(3) {
+        glass_size += 3 * is_glass(tri) as usize;
+        for v in tri { bounds.add(v.p.into()); }
+    }
     let opaque_size=mesh.0.len()-glass_size;
     let mut opaque=GeometryBuilder::new(opaque_size);
     let mut glass=GeometryBuilder::new(glass_size);
@@ -199,127 +226,22 @@ mod tests{
  }
 }
 
-// A bounded speculative CPU worker. GL upload remains on the render thread.
-// If a sector is needed before preparation completes, exact synchronous
-// fallback is retained: no missing geometry, lower LOD or delayed shadows.
-#[cfg(not(target_arch="wasm32"))]
-mod worker{
- use super::*;
- use std::{collections::VecDeque,sync::mpsc::{self,Receiver,SyncSender},thread};
- type Key=(usize,u8);
- pub(super) struct Prefetch{
-    tx:Option<SyncSender<Key>>,rx:Receiver<(Key,Prepared)>,
-    pending:Vec<Key>,ready:VecDeque<(Key,Prepared)>,
-    recent:VecDeque<(Key,Prepared)>,recent_bytes:usize,
-    pub(super) cache_hits:usize,
- }
- impl Prefetch{
-    pub(super) fn new()->Self{
-        let (tx,jobs)=mpsc::sync_channel::<Key>(2);
-        let (done,rx)=mpsc::channel();
-        let started=thread::Builder::new().name("veyra-city-prep".into()).spawn(move||{
-            while let Ok((id,lod))=jobs.recv(){
-                let mesh=prepare(id,lod);
-                if done.send(((id,lod),mesh)).is_err(){break;}
-            }
-        }).is_ok();
-        Self{tx:if started{Some(tx)}else{None},rx,pending:vec![],ready:VecDeque::new(),recent:VecDeque::new(),recent_bytes:0,cache_hits:0}
-    }
-    pub(super) fn poll(&mut self){
-        while let Ok((key,mesh))=self.rx.try_recv(){
-            if let Some(i)=self.pending.iter().position(|&k|k==key){
-                self.pending.swap_remove(i);
-                if self.ready.len()>=6{self.ready.pop_front();}
-                self.ready.push_back((key,mesh));
-            }
-        }
-    }
-    pub(super) fn take(&mut self,id:usize,lod:u8)->Prepared{
-        self.poll();
-        let key=(id,lod);
-        if let Some(i)=self.ready.iter().position(|(k,_)|*k==key){
-            return self.ready.remove(i).unwrap().1;
-        }
-        if let Some(i)=self.recent.iter().position(|(k,_)|*k==key){
-            let (_,mesh)=self.recent.remove(i).unwrap();
-            self.recent_bytes-=mesh.bytes();self.cache_hits+=1;return mesh;
-        }
-        // A result that arrived after a synchronous fallback is redundant.
-        if let Some(i)=self.pending.iter().position(|&k|k==key){self.pending.swap_remove(i);}
-        prepare(id,lod)
-    }
-    // Keep a small, bounded LRU of recently used exact CPU meshes. Gliding
-    // back across a ring boundary need not regenerate buildings or foliage.
-    // GPU residency, visible detail and upload scheduling are unchanged.
-    pub(super) fn recycle(&mut self,id:usize,lod:u8,mesh:Prepared){
-        const MAX_BYTES:usize=6*1024*1024;
-        const MAX_ENTRIES:usize=24;
-        let size=mesh.bytes();let key=(id,lod);
-        if lod==0||size>MAX_BYTES{return}
-        if let Some(i)=self.recent.iter().position(|(k,_)|*k==key){
-            let (_,old)=self.recent.remove(i).unwrap();self.recent_bytes-=old.bytes();
-        }
-        while self.recent.len()>=MAX_ENTRIES||self.recent_bytes+size>MAX_BYTES{
-            let (_,old)=self.recent.pop_front().unwrap();self.recent_bytes-=old.bytes();
-        }
-        self.recent_bytes+=size;self.recent.push_back((key,mesh));
-    }
-    pub(super) fn request(&mut self,id:usize,lod:u8){
-        let key=(id,lod);
-        if self.pending.len()>=3||self.pending.contains(&key)||self.ready.iter().any(|(k,_)|*k==key)||self.recent.iter().any(|(k,_)|*k==key){return;}
-        if let Some(tx)=&self.tx{if tx.try_send(key).is_ok(){self.pending.push(key);}}
-    }
-    pub(super) fn clear(&mut self){self.ready.clear();self.pending.clear();self.recent.clear();self.recent_bytes=0;}
- }
- #[cfg(test)]
- #[test]
- fn speculative_worker_prepares_exact_mesh_and_does_not_keep_stale_entries(){
-    let mut worker=Prefetch::new();
-    worker.request(98,2);
-    let start=std::time::Instant::now();
-    while worker.ready.is_empty()&&start.elapsed()<std::time::Duration::from_secs(3){
-        std::thread::sleep(std::time::Duration::from_millis(5));worker.poll();
-    }
-    assert_eq!(worker.ready.len(),1,"native worker did not prepare sector");
-    let cached=worker.take(98,2);let direct=prepare(98,2);
-    assert_eq!(cached.opaque.indices,direct.opaque.indices);
-    assert_eq!(cached.glass.indices,direct.glass.indices);
-    for (a,b) in cached.opaque.vertices.iter().zip(&direct.opaque.vertices){
-        assert_eq!((a.p.map(f32::to_bits),a.n,a.c),(b.p.map(f32::to_bits),b.n,b.c));
-    }
-    assert!(worker.ready.is_empty());
-    worker.request(98,1);worker.clear();
-    assert!(worker.ready.is_empty()&&worker.pending.is_empty());
-    let direct=prepare(98,2);let indices=direct.opaque.indices.clone();
-    worker.recycle(98,2,direct);
-    let again=worker.take(98,2);
-    assert_eq!(worker.cache_hits,1);assert_eq!(again.opaque.indices,indices);
-    assert_eq!(worker.recent_bytes,0);
-    for id in 0..40{let m=prepare(id,2);worker.recycle(id,2,m);}
-    assert!(worker.recent_bytes<=6*1024*1024&&worker.recent.len()<=24);
-    assert_eq!(worker.recent_bytes,worker.recent.iter().map(|(_,p)|p.bytes()).sum());
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "prefetch.rs"]
+mod worker;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use worker::Prefetch;
 
- }
-}
-#[cfg(not(target_arch="wasm32"))]
-pub(super) struct Prefetch(worker::Prefetch);
-#[cfg(not(target_arch="wasm32"))]
-impl Prefetch{
- pub(super) fn new()->Self{Self(worker::Prefetch::new())}
- pub(super) fn take(&mut self,id:usize,lod:u8)->Prepared{self.0.take(id,lod)}
- pub(super) fn recycle(&mut self,id:usize,lod:u8,mesh:Prepared){self.0.recycle(id,lod,mesh)}
- pub(super) fn poll(&mut self){self.0.poll()}
- pub(super) fn request(&mut self,id:usize,lod:u8){self.0.request(id,lod)}
- pub(super) fn clear(&mut self){self.0.clear()}
-}
-#[cfg(target_arch="wasm32")]
+#[cfg(target_arch = "wasm32")]
 pub(super) struct Prefetch;
-#[cfg(target_arch="wasm32")]
-impl Prefetch{
- pub(super) fn new()->Self{Self}
- pub(super) fn take(&mut self,id:usize,lod:u8)->Prepared{prepare(id,lod)}
- pub(super) fn recycle(&mut self,_:usize,_:u8,_:Prepared){}
- pub(super) fn poll(&mut self){}
- pub(super) fn request(&mut self,_:usize,_:u8){}
- pub(super) fn clear(&mut self){}
+#[cfg(target_arch = "wasm32")]
+impl Prefetch {
+    pub(super) fn new() -> Self { Self }
+    pub(super) fn take(&mut self, id: usize, lod: u8) -> Arc<SectorUpload> { SectorUpload::build(id, lod) }
+    pub(super) fn recycle(&mut self, _: usize, _: u8, _: Arc<SectorUpload>) {}
+    pub(super) fn poll(&mut self) {}
+    pub(super) fn request(&mut self, _: usize, _: u8) {}
+    pub(super) fn clear(&mut self) {}
+    pub(super) fn warm_room(&self) -> bool { false }
+    pub(super) fn room(&self) -> bool { false }
 }

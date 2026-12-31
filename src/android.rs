@@ -2,6 +2,8 @@
 //! Their destruction callbacks wait for the render thread to release the
 //! corresponding resources. Game state lives longer than any EGL context.
 use crate::{Game, Renderer};
+use crate::pacing::{Cadence, FrameStats};
+use std::cell::Cell;
 #[path = "haptics.rs"]
 mod haptics;
 use std::ffi::{c_char, c_void, CStr, CString};
@@ -54,6 +56,14 @@ extern "C" {
     fn ANativeActivity_setWindowFlags(a: Activity, set: u32, clear: u32);
     fn ANativeActivity_finish(a: Activity);
     fn ANativeWindow_setBuffersGeometry(w: Handle, width: i32, height: i32, format: i32) -> i32;
+    fn AChoreographer_getInstance() -> Handle;
+    // API 24 entry point for the API 26 floor. The callback only signals
+    // a pulse, so it is independent of the width of the C long timestamp.
+    fn AChoreographer_postFrameCallback(
+        choreographer: Handle,
+        callback: unsafe extern "C" fn(std::ffi::c_long, Handle),
+        data: Handle,
+    );
     fn ALooper_prepare(opts: i32) -> Handle;
     fn ALooper_acquire(looper: Handle);
     fn ALooper_release(looper: Handle);
@@ -79,6 +89,16 @@ extern "C" {
     fn AMotionEvent_getPointerId(e: Handle, i: usize) -> i32;
     fn AMotionEvent_getX(e: Handle, i: usize) -> f32;
     fn AMotionEvent_getY(e: Handle, i: usize) -> f32;
+}
+
+// Choreographer dispatches on this thread's ALooper. A one-shot callback
+// never holds a pointer to an EGL context, window, or stack-owned state.
+thread_local! {
+    static PULSE: Cell<bool> = const { Cell::new(false) };
+}
+
+unsafe extern "C" fn vsync(_: std::ffi::c_long, _: Handle) {
+    PULSE.with(|p| p.set(true));
 }
 
 #[link(name = "log")]
@@ -124,6 +144,7 @@ struct Egl {
     surface: Handle,
     context: Handle,
     gpu: Option<Renderer>,
+    stats: FrameStats,
 }
 
 unsafe fn egl_error(op: &str) {
@@ -131,7 +152,7 @@ unsafe fn egl_error(op: &str) {
 }
 
 impl Egl {
-    unsafe fn open(window: Handle) -> Option<Self> {
+    unsafe fn open(window: Handle, game: &mut Game) -> Option<Self> {
         let d = eglGetDisplay(null_mut());
         if d.is_null() || eglInitialize(d, null_mut(), null_mut()) == 0 {
             egl_error("eglInitialize");
@@ -142,6 +163,7 @@ impl Egl {
             surface: null_mut(),
             context: null_mut(),
             gpu: None,
+            stats: FrameStats::default(),
         };
         let mut cfg = null_mut();
         let mut count = 0;
@@ -186,7 +208,7 @@ impl Egl {
         if eglSwapInterval(d, 1) == 0 {
             egl_error("eglSwapInterval");
         }
-        egl.gpu = Some(Renderer::new());
+        egl.gpu = Some(Renderer::load(game));
         Some(egl)
     }
 
@@ -202,10 +224,21 @@ impl Egl {
         if width < 1 || height < 1 {
             return false;
         }
-        game.frame(self.gpu.as_mut().unwrap(), width as u32, height as u32, dt);
+        let gpu = self.gpu.as_mut().unwrap();
+        let start = Instant::now();
+        game.frame(gpu, width as u32, height as u32, dt);
+        let swap = Instant::now();
         if eglSwapBuffers(d, s) == 0 {
             egl_error("eglSwapBuffers");
             return false;
+        }
+        let wait = swap.elapsed().as_micros() as u32;
+        let submit = swap.duration_since(start).as_micros() as u32;
+        let interval = if game.paused { 0 } else { (dt * 1e6) as u32 };
+        if let Some(report) = self.stats.record(interval, submit, wait, gpu.stream_us) {
+            if let Ok(line) = CString::new(report) {
+                __android_log_write(4, c"VeyraFrame".as_ptr(), line.as_ptr());
+            }
         }
         true
     }
@@ -343,11 +376,17 @@ unsafe fn render_loop(
     let (mut resumed, mut focused) = (false, false);
     let mut last = None;
     let mut timeout = -1;
+    let choreographer = AChoreographer_getInstance();
+    let mut queued = false;
+    let mut cadence = Cadence::default();
+    let epoch = Instant::now();
     'running: loop {
         let event = ALooper_pollOnce(timeout, null_mut(), null_mut(), null_mut());
         if event == -4 {
             error("ALooper_pollOnce failed");
         }
+        let pulse = PULSE.with(|p| p.replace(false));
+        if pulse { queued = false; }
         let mut redraw = None;
         while let Ok((cmd, ack)) = rx.try_recv() {
             match cmd {
@@ -420,11 +459,31 @@ unsafe fn render_loop(
         timeout = -1; // Block on the input looper when paused, no busy-waiting.
         if active {
             if egl.is_none() {
-                egl = Egl::open(window);
+                egl = Egl::open(window, &mut game);
             }
             timeout = 250; // Back off if Android temporarily has no drawable.
             if let Some(surface) = egl.as_mut() {
                 let now = Instant::now();
+                if last.is_none() || game.paused || redraw.is_some() {
+                    cadence = Cadence::default();
+                }
+                if !game.paused {
+                    // Queue before drawing so a long swap cannot miss the
+                    // wakeup. Touch and lifecycle commands already ran above.
+                    if !queued && !choreographer.is_null() {
+                        AChoreographer_postFrameCallback(choreographer, vsync, null_mut());
+                        queued = true;
+                    }
+                    if let Some(wait) = cadence.poll(
+                        now.duration_since(epoch).as_nanos() as u64, pulse, !choreographer.is_null()
+                    ) {
+                        // An explicit Redraw resets the cadence and must
+                        // always reach its acknowledgement below.
+                        debug_assert!(redraw.is_none());
+                        timeout = wait;
+                        continue;
+                    }
+                }
                 let dt = last
                     .replace(now)
                     .map_or(0.0, |t| now.duration_since(t).as_secs_f32());
@@ -435,7 +494,8 @@ unsafe fn render_loop(
                             v.play(pulse);
                         }
                     }
-                    timeout = if game.paused { 120 } else { 0 }; // Touch input wakes the looper immediately.
+                    if game.paused { last = None; }
+                    timeout = if game.paused { 120 } else { 0 };
                 } else {
                     egl = None;
                     game.suspend();

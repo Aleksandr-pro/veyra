@@ -64,6 +64,8 @@ impl WorldProgram {
 pub struct Renderer {
     metro:crate::meridian::render::Metro,
     pub metro_gpu_bytes:usize,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub stream_us: u32,
     scene: WorldProgram,
     road_scene:WorldProgram,
     ground_scene:WorldProgram,
@@ -364,6 +366,8 @@ impl Renderer {
             let caliper=IndexedBuffer::from_vertices(&huracan::caliper().0);
             Self {
                 metro:crate::meridian::render::Metro::new(),metro_gpu_bytes:0,
+                #[cfg(not(target_arch = "wasm32"))]
+                stream_us: 0,
                 scene,road_scene,ground_scene,winter_scene,seasonal,winter_active:false,other_sky,
                 sky,
                 post,winter_post,winter_ao,ao_target:Target::new(false),
@@ -630,6 +634,51 @@ impl Renderer {
         }
         glDepthMask(1);glDisable(BLEND);
     }
+    // The map is plain CPU data. Do its one-time indexing in parallel
+    // with program linking and material creation on the EGL owner thread.
+    #[cfg(target_os = "android")]
+    pub(crate) fn load(game: &mut Game) -> Self {
+        unsafe { reset_driver_cache(); }
+        let fine = multi_draw_enabled();
+        let mut source = game.first_map.take();
+        let (mut renderer, prepared) = std::thread::scope(|scope| {
+            let worker = std::thread::Builder::new().name("veyra-world".into())
+                .spawn_scoped(scope, || {
+                    let map = source.take().unwrap_or_else(|| scenery::build(&mut World::new()));
+                    indexed::prepare(map, fine)
+                });
+            let mut renderer = Self::new();
+            // Loading a second car on the first frame near the garage used
+            // to link a shader and decode both 1024px maps on the road.
+            renderer.suv_gpu = Some(unsafe { crate::suv::Gpu::new() });
+            (renderer, worker.ok().map(|job| job.join().expect("world indexing")))
+        });
+        if let Some(world) = prepared {
+            unsafe { renderer.install_world(world); }
+        } else {
+            // A phone can refuse another worker. Leave the original serial
+            // path available, even for a newly recreated context.
+            game.first_map = source;
+        }
+        renderer
+    }
+
+    unsafe fn install_world(&mut self, prepared: indexed::PreparedWorld) {
+        self.map_source_vertices=prepared.original_vertices;
+        self.map_unique_vertices=prepared.geometry.vertices.len();
+        self.map_chunks=prepared.tiles.iter().map(|t|t.chunks.len()).sum();
+        self.map.set(&prepared.geometry);
+        self.map_gpu_bytes=self.map.bytes();
+        self.tiles=prepared.tiles;self.micro_chunks=prepared.micro_chunks;
+        self.tile_bvh=Bvh::new(&self.tiles.iter().map(|t|t.bounds).collect::<Vec<_>>());
+        self.meadow=prepared.meadow;
+        for (i,p) in self.meadow.iter().enumerate(){
+            let x=(p.center.x/16.).floor()as i32;let z=(p.center.z/16.).floor()as i32;
+            self.meadow_grid.entry((x,z)).or_default().push(i);
+            self.meadow_radius=self.meadow_radius.max(p.radius);
+        }
+    }
+
     pub fn render(&mut self, g: &mut Game, width: i32, height: i32) {
         let _=frame_driver_stats();
         unsafe {
@@ -643,19 +692,7 @@ impl Renderer {
                 // disjoint index ranges. Core GLES fallback retains precisely
                 // the old coarse batches and avoids extra CPU metadata.
                 let prepared=indexed::prepare(map,multi_draw_enabled());
-                self.map_source_vertices=prepared.original_vertices;
-                self.map_unique_vertices=prepared.geometry.vertices.len();
-                self.map_chunks=prepared.tiles.iter().map(|t|t.chunks.len()).sum();
-                self.map.set(&prepared.geometry);
-                self.map_gpu_bytes=self.map.bytes();
-                self.tiles=prepared.tiles;self.micro_chunks=prepared.micro_chunks;
-                self.tile_bvh=Bvh::new(&self.tiles.iter().map(|t|t.bounds).collect::<Vec<_>>());
-                self.meadow=prepared.meadow;
-                for (i,p) in self.meadow.iter().enumerate(){
-                    let x=(p.center.x/16.).floor()as i32;let z=(p.center.z/16.).floor()as i32;
-                    self.meadow_grid.entry((x,z)).or_default().push(i);
-                    self.meadow_radius=self.meadow_radius.max(p.radius);
-                }
+                self.install_world(prepared);
             }
             let park_near=g.car.pos.distance(crate::garage::CENTER)<185.;
             if self.suv_gpu.is_none()&&(g.car.model.is_x6()||park_near) {self.suv_gpu=Some(crate::suv::Gpu::new());}
@@ -683,7 +720,11 @@ impl Renderer {
             let film=g.world.wetness(g.car.pos);
             let mut city_light=vec4(1.,0.20,0.,0.).lerp(g.climate.light(),urban);
             let sun=sun.lerp(g.climate.sun(),urban).normalize();
+            #[cfg(not(target_arch = "wasm32"))]
+            let stream_start = std::time::Instant::now();
             let city_change=self.metro.stream(cam.pos.xz(),quality as usize,g.scale);
+            #[cfg(not(target_arch = "wasm32"))]
+            { self.stream_us = stream_start.elapsed().as_micros() as u32; }
             self.metro_gpu_bytes=self.metro.bytes;
             if crate::meridian::tunnel(g.car.pos)&&g.car.ride.height<11. {city_light.w=0.;}
             let night=urban*(1.-city_light.x);

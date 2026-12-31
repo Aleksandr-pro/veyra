@@ -37,7 +37,7 @@ dependencies = [
 
 [[package]]
 name = "veyra"
-version = "0.9.6"
+version = "0.9.7"
 dependencies = [
  "glam",
  "jni-sys",

@@ -13,6 +13,25 @@ env:
   LP_NUM_THREADS: "4"
   RUSTUP_TOOLCHAIN: "1.85.1"
 jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check all game and engine tests
+        env:
+          # Skip repeating ThinLTO for each separate integration-test binary.
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "8"
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal
+          if ! ldconfig -p | grep -F 'libGLESv2.so.2' >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y libgles2 libegl1 libgl1-mesa-dri
+          fi
+          cargo test --release --locked -- --test-threads=2
   native:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -30,8 +49,6 @@ jobs:
           git fetch --depth=1 origin "$BASE"
           git worktree add --detach "$RUNNER_TEMP/reference" "$BASE"
           git diff --exit-code "$BASE" HEAD -- assets shaders
-      - name: Optimized engine tests
-        run: cargo test --release --locked -- --test-threads=2
       - name: Compare exact world geometry and CPU preparation
         run: |
           set -euo pipefail

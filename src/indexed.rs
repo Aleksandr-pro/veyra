@@ -242,3 +242,57 @@ fn sixteen_bit_world_pages_reconstruct_all_indices_and_split_only_at_triangles()
     assert!(index_pages(&[0,70000,1]).is_none());
     assert!(index_pages(&[]).unwrap().is_empty());
 }
+
+// An immutable GPU upload can be assembled without an EGL context. The same
+// representation is usable by future streamed assets that outgrow 16 bits.
+pub(crate) enum Elements {
+    Short(Vec<u16>),
+    Wide(Vec<u32>),
+}
+
+pub(crate) struct Upload {
+    pub vertices: Vec<Vertex>,
+    pub elements: Elements,
+}
+
+impl Upload {
+    pub fn pack(g: Geometry) -> Self {
+        let elements = if g.vertices.len() <= 65536 {
+            Elements::Short(g.indices.into_iter().map(|i| u16::try_from(i).expect("mesh index")).collect())
+        } else {
+            Elements::Wide(g.indices)
+        };
+        Self { vertices: g.vertices, elements }
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.vertices.capacity() * std::mem::size_of::<Vertex>() + match &self.elements {
+            Elements::Short(v) => v.capacity() * 2,
+            Elements::Wide(v) => v.capacity() * 4,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        match &self.elements {
+            Elements::Short(v) => v.is_empty(),
+            Elements::Wide(v) => v.is_empty(),
+        }
+    }
+}
+
+#[test]
+fn upload_width_changes_only_above_u16_capacity() {
+    for n in [0, 65535, 65536, 65537, 150000] {
+        let vertices = vec![Vertex { p: [0.;3], n: [0;4], c: [0;4] }; n];
+        let indices = if n == 0 { vec![] } else { vec![n as u32-1, 0, 1] };
+        let upload = Upload::pack(Geometry { vertices, indices: indices.clone() });
+        assert_eq!(upload.is_empty(), n == 0);
+        match upload.elements {
+            Elements::Short(v) => {
+                assert!(n <= 65536);
+                assert!(v.into_iter().map(u32::from).eq(indices));
+            }
+            Elements::Wide(v) => { assert!(n > 65536); assert_eq!(indices, v); }
+        }
+    }
+}

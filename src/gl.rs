@@ -374,6 +374,20 @@ impl IndexedBuffer{
         }
         self.count=g.indices.len().try_into().expect("indexed mesh too large");
     }
+    // No conversion or per-upload index allocation on the graphics thread.
+    pub(crate) unsafe fn stream(&mut self, mesh: &crate::indexed::Upload) {
+        use crate::indexed::Elements;
+        self.buffer.bind();
+        self.buffer.set(&mesh.vertices, true);
+        glBindBuffer(0x8893, self.ebo);
+        let (width, count, data) = match &mesh.elements {
+            Elements::Short(v) => (2, v.len(), v.as_ptr().cast::<c_void>()),
+            Elements::Wide(v) => (4, v.len(), v.as_ptr().cast::<c_void>()),
+        };
+        glBufferData(0x8893, (width * count) as isize, data, 0x88e0);
+        self.index_bytes = width;
+        self.count = count.try_into().expect("streamed mesh too large");
+    }
     pub fn bytes(&self)->usize{self.buffer.count as usize*20+self.count as usize*self.index_bytes}
     pub(crate) fn index_savings(&self)->usize{self.count as usize*(4-self.index_bytes)}
     fn index_type(&self)->u32{if self.index_bytes==2{0x1403}else{0x1405}}

@@ -35,6 +35,10 @@ pub(crate) struct Metro {
     contact_instances:Vec<(Vec4,Vec4)>,
     shadow_groups:[Vec<Vec4>;3],
     prefetch_candidates:Vec<(f32,usize,u8)>,
+    centers: [Vec2; SECTORS],
+    changes: Vec<(usize, i8)>,
+    settled: Option<(usize, bool)>,
+    warming: bool,
     dock_lamps:Vec<(Vec3,Vec3)>,
     crane_lamps:Vec<Vec3>,
     restaurant_lamps:Vec<Vec3>,
@@ -70,6 +74,57 @@ fn parked_near(grid:&std::collections::HashMap<(i32,i32),Vec<usize>>,out:&mut Ve
     }}
     out.sort_unstable();
 }
+#[derive(Clone, Copy)]
+struct Rings {
+    near: f32,
+    mid: f32,
+    far: f32,
+}
+
+impl Rings {
+    fn new(q: usize, scale: f32) -> Self {
+        let gain = if scale < 0.8 { 0.85 } else { 1. };
+        Self {
+            near: [142., 184., 217.][q] * gain,
+            mid: [312., 430., 548.][q] * gain,
+            far: [1250., 1680., 2050.][q],
+        }
+    }
+
+    fn tier(self, d: f32, old: i8) -> i8 {
+        let radius = |n: i8, r: f32| r + if old >= n { 23. } else { 0. };
+        if d > radius(0, self.far) { -1 }
+        else if d < radius(2, self.near) { 2 }
+        else if d < radius(1, self.mid) { 1 }
+        else { 0 }
+    }
+
+    // Estimate distance along the current motion ray to the next ring,
+    // including tangential approaches. Estimates schedule CPU work only.
+    fn crossing(self, to: Vec2, direction: Vec2, old: i8) -> Option<(f32, u8)> {
+        let along = to.dot(direction);
+        let perpendicular2 = (to.length_squared() - along * along).max(0.);
+        let mut best = None;
+        let mut limit = 72.;
+        if old < 2 && along > 0. {
+            let inward = [self.far, self.mid, self.near][(old + 1) as usize];
+            if perpendicular2 < inward * inward {
+                let enter = (along - (inward * inward - perpendicular2).sqrt()).max(0.);
+                if enter < limit {
+                    best = Some((enter, (old + 1) as u8));
+                    limit = enter;
+                }
+            }
+        }
+        if old > 0 {
+            let outward = (if old == 2 { self.near } else { self.mid }) + 23.;
+            let leave = along + (outward * outward - perpendicular2).max(0.).sqrt();
+            if leave >= 0. && leave < limit { best = Some((leave, (old - 1) as u8)); }
+        }
+        best
+    }
+}
+
 impl Metro {
     pub(crate) fn vehicle_atlas(&self)->u32{self.traffic_atlas}
     pub unsafe fn new() -> Self {
@@ -153,7 +208,10 @@ impl Metro {
             vehicles,parked,parked_grid,parked_candidates:Vec::new(),
             traffic_groups:std::array::from_fn(|_|std::array::from_fn(|_|Vec::new())),
             contact_instances:Vec::new(),shadow_groups:std::array::from_fn(|_|Vec::new()),
-            prefetch_candidates:Vec::new(),contact,sign_atlas,canopy_atlas,traffic_atlas,warehouse_relief,dock_lamps,crane_lamps,restaurant_lamps,
+            centers: std::array::from_fn(center),
+            changes: Vec::with_capacity(SECTORS),
+            settled: None, warming: false,
+            prefetch_candidates: Vec::with_capacity(SECTORS),contact,sign_atlas,canopy_atlas,traffic_atlas,warehouse_relief,dock_lamps,crane_lamps,restaurant_lamps,
             cells: (0..SECTORS)
                 .map(|_| Cell {
                     mesh: None,
@@ -176,87 +234,120 @@ impl Metro {
         }
     }
     pub unsafe fn bind_canopy(&self){bind(15,self.canopy_atlas);}
+    fn schedule(&mut self) {
+        self.prefetch_candidates.sort_unstable_by(|a,b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        for &(_, id, tier) in &self.prefetch_candidates {
+            if !self.prefetch.room() { break; }
+            self.prefetch.request(id, tier);
+        }
+    }
+
+    // Anticipate crossing into the city before its original activation plane.
+    // No prewarmed geometry is uploaded, drawn or used for collisions here.
+    fn warm_approach(&mut self, p: Vec2, rings: Rings) {
+        let entry = vec2(p.x.clamp(-1380.,1580.), p.y.min(-128.));
+        if entry.distance_squared(p) > 88. * 88. {
+            if self.warming { self.prefetch.clear(); self.warming = false; }
+            return;
+        }
+        self.warming = true;
+        self.prefetch.poll();
+        if !self.prefetch.warm_room() { return; }
+        self.prefetch_candidates.clear();
+        for (i, center) in self.centers.iter().enumerate() {
+            let d = entry.distance(*center);
+            let lod = rings.tier(d, -1);
+            if lod >= 0 { self.prefetch_candidates.push((d, i, lod as u8)); }
+        }
+        self.schedule();
+    }
+
     pub unsafe fn stream(&mut self, p: Vec2, q: usize, scale: f32) -> bool {
+        let rings = Rings::new(q, scale);
         let active = p.y < -128. && (p.x - 100.).abs() < 1480.;
         if !active && !self.active {
+            self.warm_approach(p, rings);
             return false;
         }
-        let movement=p-self.last;
+        let profile = (q, scale < 0.8);
+        if active && self.active && p == self.last && self.settled == Some(profile) {
+            self.prefetch.poll();
+            return false;
+        }
+        let movement = p - self.last;
         let jump = movement.length_squared() > 180. * 180. || !self.active;
-        if jump||!active{self.prefetch.clear();}
+        if !active || (jump && !self.warming) { self.prefetch.clear(); }
+        self.warming = false;
         self.prefetch.poll();
         self.active = active;
         self.last = p;
-        let gain = if scale < 0.8 { 0.85 } else { 1. };
-        let near = [142., 184., 217.][q] * gain;
-        let mid = [312., 430., 548.][q] * gain;
-        let far = [1250., 1680., 2050.][q];
-        for (i, c) in self.cells.iter_mut().enumerate() {
-            c.d = center(i).distance(p);
+        for (c, center) in self.cells.iter_mut().zip(&self.centers) {
+            c.d = center.distance(p);
         }
-        self.order
-            .sort_unstable_by(|&a, &b| self.cells[a].d.total_cmp(&self.cells[b].d));
+        self.order.sort_unstable_by(|&a,&b| self.cells[a].d.total_cmp(&self.cells[b].d));
+        // Freeze the same nearest-first decisions and upload budget as 0.9.6.
+        // Lookahead can never promote a cell or postpone an on-screen update.
+        self.changes.clear();
+        self.settled = Some(profile);
         let mut budget = if jump { SECTORS } else { 3 };
-        let mut rebuild_shadow = false;
         for &i in &self.order {
-            let c = &mut self.cells[i];
-            let radius = |n: i8, r: f32| r + if c.lod >= n { 23. } else { 0. };
-            let desired = if !active || c.d > radius(0, far) {
-                -1
-            } else if c.d < radius(2, near) {
-                2
-            } else if c.d < radius(1, mid) {
-                1
-            } else {
-                0
-            };
-            if desired == c.lod {
-                continue;
+            let c = &self.cells[i];
+            let desired = if active { rings.tier(c.d, c.lod) } else { -1 };
+            if desired == c.lod { continue; }
+            if desired >= 0 {
+                if budget == 0 { self.settled = None; continue; }
+                budget -= 1;
             }
-            if desired >= 0 && budget == 0 {
-                continue;
-            }
-            let gpu = c.mesh.get_or_insert_with(|| IndexedBuffer::new());
-            self.bytes -= gpu.bytes()+c.glass.as_ref().map_or(0,IndexedBuffer::bytes);
-            c.lod=desired;
-            if desired<0 {
-                let empty=crate::indexed::Geometry::default();
-                gpu.set_compact(&empty,true);
-                if let Some(g)=&mut c.glass{g.set_compact(&empty,true);}
-                c.ranges.clear();c.glass_ranges.clear();c.walls.clear();
-                continue;
-            }
-            budget -= 1;
-            let prep=self.prefetch.take(i,desired as u8);
-            c.bounds=prep.bounds;
-            c.walls.clone_from(&prep.walls);
-            c.ranges.clone_from(&prep.ranges);c.glass_ranges.clone_from(&prep.glass_ranges);
-            if desired==2{rebuild_shadow=true;}
-            gpu.set_compact(&prep.opaque,true);
-            if !prep.glass.indices.is_empty(){
-                c.glass.get_or_insert_with(||IndexedBuffer::new()).set_compact(&prep.glass,true);
-            }else if let Some(g)=&mut c.glass{g.set_compact(&prep.glass,true);}
-            self.bytes+=gpu.bytes()+c.glass.as_ref().map_or(0,IndexedBuffer::bytes);
-            self.prefetch.recycle(i,desired as u8,prep);
+            self.changes.push((i, desired));
         }
-        // Prepare the likely next detail-tier transitions off the render
-        // thread. Prioritize boundaries in the movement direction. The
-        // actual selection above is still exactly the original LOD rule.
-        if active&&!jump&&movement.length_squared()>0.0001{
-            let ahead=p+movement.normalize_or_zero()*40.;
-            self.prefetch_candidates.clear();
-            for &i in &self.order{
-                let c=&self.cells[i];
-                let next=center(i).distance(ahead);
-                let lod=if next<near+if c.lod>=2{23.}else{0.}{2}
-                    else if next<mid+if c.lod>=1{23.}else{0.}{1}
-                    else if next<far+if c.lod>=0{23.}else{0.}{0}else{-1};
-                if lod>=0&&lod!=c.lod{
-                    self.prefetch_candidates.push(((c.d-next).abs(),i,lod as u8));
+
+        let mut rebuild_shadow = false;
+        for (index, &(i, desired)) in self.changes.iter().enumerate() {
+            // During a teleport the render thread builds/uploads the head
+            // while independent CPU workers prepare the next few sectors.
+            if self.prefetch.room() {
+                for &(id, tier) in self.changes[index + 1..].iter().take(5) {
+                    if tier >= 0 { self.prefetch.request(id, tier as u8); }
                 }
             }
-            self.prefetch_candidates.sort_unstable_by(|a,b|b.0.total_cmp(&a.0));
-            for &(_,id,lod) in self.prefetch_candidates.iter().take(6){self.prefetch.request(id,lod);}
+            let c = &mut self.cells[i];
+            let gpu = c.mesh.get_or_insert_with(|| IndexedBuffer::new());
+            self.bytes -= gpu.bytes() + c.glass.as_ref().map_or(0, IndexedBuffer::bytes);
+            c.lod = desired;
+            if desired < 0 {
+                let empty = crate::indexed::Geometry::default();
+                gpu.set_compact(&empty, true);
+                if let Some(g) = &mut c.glass { g.set_compact(&empty, true); }
+                c.ranges.clear();
+                c.glass_ranges.clear();
+                c.walls.clear();
+                continue;
+            }
+            let prep = self.prefetch.take(i, desired as u8);
+            c.bounds = prep.bounds;
+            c.walls.clone_from(&prep.walls);
+            c.ranges.clone_from(&prep.ranges);
+            c.glass_ranges.clone_from(&prep.glass_ranges);
+            rebuild_shadow |= desired == 2;
+            gpu.stream(&prep.opaque);
+            if !prep.glass.is_empty() {
+                c.glass.get_or_insert_with(|| IndexedBuffer::new()).stream(&prep.glass);
+            } else if let Some(g) = &mut c.glass {
+                if g.count != 0 { g.stream(&prep.glass); }
+            }
+            self.bytes += gpu.bytes() + c.glass.as_ref().map_or(0, IndexedBuffer::bytes);
+            self.prefetch.recycle(i, desired as u8, prep);
+        }
+        if active && !jump && movement.length_squared() > 0.0001 && self.prefetch.room() {
+            let direction = movement.normalize_or_zero();
+            self.prefetch_candidates.clear();
+            for &i in &self.order {
+                let c = &self.cells[i];
+                if let Some((distance, lod)) = rings.crossing(self.centers[i]-p, direction, c.lod) {
+                    self.prefetch_candidates.push((distance, i, lod));
+                }
+            }
+            self.schedule();
         }
         rebuild_shadow
     }
@@ -520,6 +611,35 @@ unsafe fn draw_indexed_batch(p:&Program,b:&IndexedBuffer,instances:&[(Vec4,Vec4)
 #[cfg(test)]
 mod visibility_tests{
     use super::*;
+    #[test]
+    fn streaming_preserves_every_ring_edge_and_hysteresis() {
+        for q in 0..3 {
+            for scale in [0.68, 0.799, 0.8, 1.] {
+                let rings = Rings::new(q, scale);
+                for old in -1..=2 {
+                    for n in 0..=21000 {
+                        let d = n as f32 * 0.1;
+                        let gain = if scale < 0.8 { 0.85 } else { 1. };
+                        let radius = |n, r| r + if old >= n { 23. } else { 0. };
+                        let expected = if d > radius(0, [1250.,1680.,2050.][q]) { -1 }
+                        else if d < radius(2, [142.,184.,217.][q]*gain) { 2 }
+                        else if d < radius(1, [312.,430.,548.][q]*gain) { 1 }
+                        else { 0 };
+                        assert_eq!(rings.tier(d,old), expected);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn prediction_uses_next_boundary_in_both_directions() {
+        let rings = Rings::new(1, 1.);
+        assert_eq!(rings.crossing(vec2(195.,0.),Vec2::X,1),Some((11.,2)));
+        assert_eq!(rings.crossing(vec2(-195.,0.),Vec2::X,2),Some((12.,1)));
+        assert_eq!(rings.crossing(vec2(1700.,0.),Vec2::X,-1),Some((20.,0)));
+        assert_eq!(rings.crossing(vec2(200.,0.),Vec2::Y,1),None);
+    }
     #[test]
     fn parked_grid_preserves_all_visible_candidates_in_original_order(){
         let parked:Vec<_>=(0..196).flat_map(|i|street::parking(&address(i))).collect();

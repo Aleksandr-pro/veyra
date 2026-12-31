@@ -18,6 +18,8 @@ mod render;
 mod visibility;
 mod indexed;
 mod vertex_table;
+#[cfg(any(target_os = "android", test))]
+mod pacing;
 pub mod road;
 pub mod meridian;
 pub mod terrain;
@@ -648,15 +650,20 @@ impl Game {
                 self.fps = self.perf_n as f32 / self.perf_time;
                 self.perf_time = 0.;
                 self.perf_n = 0;
-                self.slow = if self.fps < 46. { self.slow + 1 } else { 0 };
-                self.fast = if self.fps > 57. { self.fast + 1 } else { 0 };
-                if self.slow >= 2 {
-                    self.scale = (self.scale - 0.10).max(0.68);
-                    self.slow = 0;
-                }
-                if self.fast >= 5 {
-                    self.scale = (self.scale + 0.06).min(1.);
-                    self.fast = 0;
+                // A paced 30 Hz screen is healthy. The legacy 60 Hz governor
+                // would repeatedly shrink the render target and LOD rings.
+                #[cfg(not(target_os = "android"))]
+                {
+                    self.slow = if self.fps < 46. { self.slow + 1 } else { 0 };
+                    self.fast = if self.fps > 57. { self.fast + 1 } else { 0 };
+                    if self.slow >= 2 {
+                        self.scale = (self.scale - 0.10).max(0.68);
+                        self.slow = 0;
+                    }
+                    if self.fast >= 5 {
+                        self.scale = (self.scale + 0.06).min(1.);
+                        self.fast = 0;
+                    }
                 }
             }
         }
