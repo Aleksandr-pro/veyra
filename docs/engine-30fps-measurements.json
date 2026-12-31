@@ -1,0 +1,678 @@
+{
+  "source_commit": "35cc0d010d49ac1f6b44e737be3b6a97476b4a7b",
+  "stable_reference": "6eff6bce874939dde5673db4ca4f2321ff19df8b",
+  "scope": "software EGL quality/relative performance and ARM64 build only; not target-device FPS",
+  "rust_tests_passed": 179,
+  "gate_unit_tests_passed": 6,
+  "static_rgb_controls": [
+    {
+      "mode": "start",
+      "baseline": {
+        "frames": 12.0,
+        "mean_ms": 203.7,
+        "p50_ms": 194.0,
+        "p95_ms": 260.5,
+        "triangles": 288110.0,
+        "draw_calls": 33.0,
+        "sha256": "eefb8c47b0be8ba4277593e320a36e3832a5af8b2c8449c435064a1f52994b99",
+        "driver": [
+          96,
+          119,
+          18,
+          118
+        ],
+        "batches": [
+          21,
+          122
+        ]
+      },
+      "candidate": {
+        "frames": 3.0,
+        "mean_ms": 175.2,
+        "p50_ms": 168.5,
+        "p95_ms": 189.2,
+        "triangles": 285704.0,
+        "draw_calls": 33.0,
+        "sha256": "eefb8c47b0be8ba4277593e320a36e3832a5af8b2c8449c435064a1f52994b99",
+        "driver": [
+          96,
+          119,
+          18,
+          118
+        ],
+        "batches": [
+          21,
+          139
+        ]
+      },
+      "exact": true,
+      "no_extra_triangles": true
+    },
+    {
+      "mode": "wetpad",
+      "baseline": {
+        "frames": 12.0,
+        "mean_ms": 233.8,
+        "p50_ms": 223.8,
+        "p95_ms": 309.9,
+        "triangles": 314394.0,
+        "draw_calls": 93.0,
+        "sha256": "abef2a5269d8a55655d37ab3c4726b670718b24c8b05d080fad4ee21c71b5637",
+        "driver": [
+          185,
+          221,
+          99,
+          250
+        ],
+        "batches": [
+          23,
+          186
+        ]
+      },
+      "candidate": {
+        "frames": 3.0,
+        "mean_ms": 239.0,
+        "p50_ms": 236.0,
+        "p95_ms": 252.8,
+        "triangles": 312323.0,
+        "draw_calls": 93.0,
+        "sha256": "abef2a5269d8a55655d37ab3c4726b670718b24c8b05d080fad4ee21c71b5637",
+        "driver": [
+          185,
+          222,
+          99,
+          250
+        ],
+        "batches": [
+          23,
+          200
+        ]
+      },
+      "exact": true,
+      "no_extra_triangles": true
+    },
+    {
+      "mode": "mygarage-glass-north",
+      "baseline": {
+        "frames": 12.0,
+        "mean_ms": 109.2,
+        "p50_ms": 108.8,
+        "p95_ms": 120.9,
+        "triangles": 343557.0,
+        "draw_calls": 42.0,
+        "sha256": "6f43bcf77f36aff2497735953000ee8a73e47cd1cc33c9c6bfd52d1eceaca26c",
+        "driver": [
+          118,
+          147,
+          23,
+          137
+        ],
+        "batches": [
+          25,
+          120
+        ]
+      },
+      "candidate": {
+        "frames": 3.0,
+        "mean_ms": 124.2,
+        "p50_ms": 122.5,
+        "p95_ms": 132.7,
+        "triangles": 339601.0,
+        "draw_calls": 42.0,
+        "sha256": "6f43bcf77f36aff2497735953000ee8a73e47cd1cc33c9c6bfd52d1eceaca26c",
+        "driver": [
+          118,
+          147,
+          23,
+          137
+        ],
+        "batches": [
+          25,
+          148
+        ]
+      },
+      "exact": true,
+      "no_extra_triangles": true
+    },
+    {
+      "mode": "drivecabin",
+      "baseline": {
+        "frames": 12.0,
+        "mean_ms": 106.0,
+        "p50_ms": 102.6,
+        "p95_ms": 124.8,
+        "triangles": 288450.0,
+        "draw_calls": 30.0,
+        "sha256": "77f84c69d5d638154293f802648f4243f92b03e7fbd0d70a727e9dce64c1ff63",
+        "driver": [
+          93,
+          116,
+          21,
+          113
+        ],
+        "batches": [
+          21,
+          130
+        ]
+      },
+      "candidate": {
+        "frames": 3.0,
+        "mean_ms": 120.4,
+        "p50_ms": 113.3,
+        "p95_ms": 135.8,
+        "triangles": 287011.0,
+        "draw_calls": 30.0,
+        "sha256": "77f84c69d5d638154293f802648f4243f92b03e7fbd0d70a727e9dce64c1ff63",
+        "driver": [
+          93,
+          116,
+          21,
+          113
+        ],
+        "batches": [
+          21,
+          137
+        ]
+      },
+      "exact": true,
+      "no_extra_triangles": true
+    },
+    {
+      "mode": "taiga-quarry-ultra",
+      "baseline": {
+        "frames": 12.0,
+        "mean_ms": 273.5,
+        "p50_ms": 273.5,
+        "p95_ms": 334.6,
+        "triangles": 425611.0,
+        "draw_calls": 60.0,
+        "sha256": "55253678de3624119468bf6c6d1a84f2fef9bfcbab33efe32d0fb1abd0b55f3f",
+        "driver": [
+          126,
+          151,
+          18,
+          113
+        ],
+        "batches": [
+          51,
+          190
+        ]
+      },
+      "candidate": {
+        "frames": 3.0,
+        "mean_ms": 229.3,
+        "p50_ms": 221.2,
+        "p95_ms": 254.5,
+        "triangles": 418177.0,
+        "draw_calls": 60.0,
+        "sha256": "55253678de3624119468bf6c6d1a84f2fef9bfcbab33efe32d0fb1abd0b55f3f",
+        "driver": [
+          129,
+          155,
+          18,
+          113
+        ],
+        "batches": [
+          51,
+          249
+        ]
+      },
+      "exact": true,
+      "no_extra_triangles": true
+    },
+    {
+      "mode": "winter-forest-ultra",
+      "baseline": {
+        "frames": 12.0,
+        "mean_ms": 205.9,
+        "p50_ms": 198.3,
+        "p95_ms": 252.7,
+        "triangles": 242098.0,
+        "draw_calls": 34.0,
+        "sha256": "c02009f99626abe6a9553ec68aa20ccf8ad22b86d86d6fbc787b2ac3633e7560",
+        "driver": [
+          114,
+          142,
+          18,
+          116
+        ],
+        "batches": [
+          24,
+          257
+        ]
+      },
+      "candidate": {
+        "frames": 3.0,
+        "mean_ms": 175.5,
+        "p50_ms": 171.6,
+        "p95_ms": 188.8,
+        "triangles": 240754.0,
+        "draw_calls": 34.0,
+        "sha256": "c02009f99626abe6a9553ec68aa20ccf8ad22b86d86d6fbc787b2ac3633e7560",
+        "driver": [
+          114,
+          142,
+          18,
+          116
+        ],
+        "batches": [
+          24,
+          268
+        ]
+      },
+      "exact": true,
+      "no_extra_triangles": true
+    },
+    {
+      "mode": "winter-storm",
+      "baseline": {
+        "frames": 12.0,
+        "mean_ms": 204.0,
+        "p50_ms": 205.9,
+        "p95_ms": 262.9,
+        "triangles": 264627.0,
+        "draw_calls": 29.0,
+        "sha256": "ea1c2b236e42870eb684f14eb5e07661207a2dea6bfeed0dd62a0bee8a4233d4",
+        "driver": [
+          103,
+          126,
+          6,
+          103
+        ],
+        "batches": [
+          19,
+          319
+        ]
+      },
+      "candidate": {
+        "frames": 3.0,
+        "mean_ms": 202.5,
+        "p50_ms": 209.9,
+        "p95_ms": 212.8,
+        "triangles": 262850.0,
+        "draw_calls": 29.0,
+        "sha256": "ea1c2b236e42870eb684f14eb5e07661207a2dea6bfeed0dd62a0bee8a4233d4",
+        "driver": [
+          103,
+          126,
+          6,
+          103
+        ],
+        "batches": [
+          19,
+          332
+        ]
+      },
+      "exact": true,
+      "no_extra_triangles": true
+    },
+    {
+      "mode": "meridian-street-detail",
+      "baseline": {
+        "frames": 12.0,
+        "mean_ms": 91.4,
+        "p50_ms": 94.0,
+        "p95_ms": 101.6,
+        "triangles": 206723.0,
+        "draw_calls": 113.0,
+        "sha256": "7481094701c7e9204a9d15f8c7456657111b6aa7d7363bb00dc8f87c157eb553",
+        "driver": [
+          190,
+          217,
+          53,
+          165
+        ],
+        "batches": [
+          34,
+          175
+        ]
+      },
+      "candidate": {
+        "frames": 3.0,
+        "mean_ms": 96.5,
+        "p50_ms": 94.5,
+        "p95_ms": 104.6,
+        "triangles": 206344.0,
+        "draw_calls": 113.0,
+        "sha256": "7481094701c7e9204a9d15f8c7456657111b6aa7d7363bb00dc8f87c157eb553",
+        "driver": [
+          190,
+          218,
+          53,
+          165
+        ],
+        "batches": [
+          44,
+          198
+        ]
+      },
+      "exact": true,
+      "no_extra_triangles": true
+    },
+    {
+      "mode": "meridian-street-night",
+      "baseline": {
+        "frames": 12.0,
+        "mean_ms": 92.7,
+        "p50_ms": 90.7,
+        "p95_ms": 123.5,
+        "triangles": 206723.0,
+        "draw_calls": 113.0,
+        "sha256": "f098cd0fbdadcf9bf8c3c6ac5ffc478ce3b52deb529088497c4655ef6d41d79b",
+        "driver": [
+          190,
+          217,
+          53,
+          165
+        ],
+        "batches": [
+          34,
+          175
+        ]
+      },
+      "candidate": {
+        "frames": 3.0,
+        "mean_ms": 105.1,
+        "p50_ms": 100.3,
+        "p95_ms": 114.8,
+        "triangles": 206344.0,
+        "draw_calls": 113.0,
+        "sha256": "f098cd0fbdadcf9bf8c3c6ac5ffc478ce3b52deb529088497c4655ef6d41d79b",
+        "driver": [
+          190,
+          218,
+          53,
+          165
+        ],
+        "batches": [
+          44,
+          198
+        ]
+      },
+      "exact": true,
+      "no_extra_triangles": true
+    },
+    {
+      "mode": "meridian-street-rain",
+      "baseline": {
+        "frames": 12.0,
+        "mean_ms": 125.1,
+        "p50_ms": 125.1,
+        "p95_ms": 148.5,
+        "triangles": 349000.0,
+        "draw_calls": 143.0,
+        "sha256": "586a793fdb319f8bc49242cad7174f1b5b1b54cf4c0878f9d14845fb6e375cb7",
+        "driver": [
+          233,
+          265,
+          115,
+          247
+        ],
+        "batches": [
+          45,
+          262
+        ]
+      },
+      "candidate": {
+        "frames": 3.0,
+        "mean_ms": 130.2,
+        "p50_ms": 130.6,
+        "p95_ms": 137.8,
+        "triangles": 348621.0,
+        "draw_calls": 143.0,
+        "sha256": "586a793fdb319f8bc49242cad7174f1b5b1b54cf4c0878f9d14845fb6e375cb7",
+        "driver": [
+          233,
+          266,
+          115,
+          247
+        ],
+        "batches": [
+          55,
+          285
+        ]
+      },
+      "exact": true,
+      "no_extra_triangles": true
+    },
+    {
+      "mode": "meridian-restaurant-lumen-parking",
+      "baseline": {
+        "frames": 12.0,
+        "mean_ms": 108.7,
+        "p50_ms": 105.9,
+        "p95_ms": 145.8,
+        "triangles": 288418.0,
+        "draw_calls": 57.0,
+        "sha256": "90f66244e2bf163e5ffb1ff5c9ec0e2dfe956769bc3686e8b666afcef6086c03",
+        "driver": [
+          134,
+          162,
+          32,
+          148
+        ],
+        "batches": [
+          25,
+          113
+        ]
+      },
+      "candidate": {
+        "frames": 3.0,
+        "mean_ms": 90.3,
+        "p50_ms": 90.0,
+        "p95_ms": 96.6,
+        "triangles": 288234.0,
+        "draw_calls": 57.0,
+        "sha256": "90f66244e2bf163e5ffb1ff5c9ec0e2dfe956769bc3686e8b666afcef6086c03",
+        "driver": [
+          134,
+          163,
+          32,
+          148
+        ],
+        "batches": [
+          22,
+          111
+        ]
+      },
+      "exact": true,
+      "no_extra_triangles": true
+    },
+    {
+      "mode": "harbor-marina",
+      "baseline": {
+        "frames": 12.0,
+        "mean_ms": 79.4,
+        "p50_ms": 72.8,
+        "p95_ms": 145.2,
+        "triangles": 206847.0,
+        "draw_calls": 34.0,
+        "sha256": "6ab796712f0a59aeef8eb18fb7ac979f3c0322a27648369519fae2643bb0245d",
+        "driver": [
+          118,
+          152,
+          62,
+          177
+        ],
+        "batches": [
+          17,
+          97
+        ]
+      },
+      "candidate": {
+        "frames": 3.0,
+        "mean_ms": 71.7,
+        "p50_ms": 67.1,
+        "p95_ms": 81.0,
+        "triangles": 206847.0,
+        "draw_calls": 34.0,
+        "sha256": "6ab796712f0a59aeef8eb18fb7ac979f3c0322a27648369519fae2643bb0245d",
+        "driver": [
+          118,
+          153,
+          62,
+          177
+        ],
+        "batches": [
+          17,
+          97
+        ]
+      },
+      "exact": true,
+      "no_extra_triangles": true
+    },
+    {
+      "mode": "x6-garage",
+      "baseline": {
+        "frames": 12.0,
+        "mean_ms": 162.5,
+        "p50_ms": 159.5,
+        "p95_ms": 180.2,
+        "triangles": 906855.0,
+        "draw_calls": 65.0,
+        "sha256": "ee3e5e37900837e86f6ff8a28d87d61afa19f70e3fcb749e99ac922d2e78c97e",
+        "driver": [
+          142,
+          170,
+          25,
+          142
+        ],
+        "batches": [
+          44,
+          182
+        ]
+      },
+      "candidate": {
+        "frames": 3.0,
+        "mean_ms": 138.8,
+        "p50_ms": 134.4,
+        "p95_ms": 150.1,
+        "triangles": 895674.0,
+        "draw_calls": 65.0,
+        "sha256": "ee3e5e37900837e86f6ff8a28d87d61afa19f70e3fcb749e99ac922d2e78c97e",
+        "driver": [
+          142,
+          170,
+          25,
+          142
+        ],
+        "batches": [
+          44,
+          241
+        ]
+      },
+      "exact": true,
+      "no_extra_triangles": true
+    },
+    {
+      "mode": "x6-rain",
+      "baseline": {
+        "frames": 12.0,
+        "mean_ms": 129.0,
+        "p50_ms": 124.9,
+        "p95_ms": 153.6,
+        "triangles": 232740.0,
+        "draw_calls": 145.0,
+        "sha256": "3dabf864411a3ee9a10a549dc195e1c790beedbc69676a4e38d28fccf5e44be8",
+        "driver": [
+          247,
+          279,
+          119,
+          255
+        ],
+        "batches": [
+          48,
+          298
+        ]
+      },
+      "candidate": {
+        "frames": 3.0,
+        "mean_ms": 113.8,
+        "p50_ms": 113.8,
+        "p95_ms": 114.3,
+        "triangles": 232403.0,
+        "draw_calls": 145.0,
+        "sha256": "3dabf864411a3ee9a10a549dc195e1c790beedbc69676a4e38d28fccf5e44be8",
+        "driver": [
+          247,
+          280,
+          119,
+          255
+        ],
+        "batches": [
+          61,
+          324
+        ]
+      },
+      "exact": true,
+      "no_extra_triangles": true
+    }
+  ],
+  "moving": {
+    "perf-sweep": {
+      "frames": 48,
+      "exact_rgba_digests": true,
+      "digest_sha256": "817d349fa4f94f77553335f4022e4f8f8bd6bdcc0abe5e1905f4e51c7d1823e1",
+      "baseline_summary": "48 moving 360-degree frames, dry/wet; tris 396600..693242, 210884 rejected tiles, p50 129.4 ms, p95 223.6 ms, position Vec2(1480.6354, 201.34103)",
+      "candidate_summary": "48 moving 360-degree frames, dry/wet; tris 392669..683483, 210884 rejected tiles, p50 125.6 ms, p95 159.4 ms, position Vec2(1480.6354, 201.34103)"
+    },
+    "meridian-sweep": {
+      "frames": 30,
+      "exact_rgba_digests": true,
+      "digest_sha256": "a7871f4a1523e6a1f61ccdc5929c95b1be0161603bd428dbf2f2b1308750547b",
+      "baseline_summary": "30 moving EGL frames at 800x400, p50 69.39 ms, p95 113.25 ms, peak 558338 tris, 16696402 bytes of streamed meshes, end Vec2(106.03787, -2058.2163)",
+      "candidate_summary": "30 moving EGL frames at 800x400, p50 68.23 ms, p95 109.67 ms, peak 558213 tris, 16696402 bytes of streamed meshes, end Vec2(106.03787, -2058.2163)"
+    }
+  },
+  "fallback_controls": [
+    {
+      "mode": "winter-road",
+      "exact": true,
+      "fallback_exact": true
+    },
+    {
+      "mode": "meridian-street-rain",
+      "exact": true,
+      "fallback_exact": true
+    },
+    {
+      "mode": "taiga-quarry-ultra",
+      "exact": true,
+      "fallback_exact": true
+    },
+    {
+      "mode": "x6-rain",
+      "exact": true,
+      "fallback_exact": true
+    }
+  ],
+  "residency_route": {
+    "baseline": "test meridian::render::legacy_route::geometry_probe_route ... STREAM frames=1200 transitions=353 enter_us=7319 changed_p95_us=2742 max_us=49936 total_us=387371 peak_bytes=21108702",
+    "candidate_repeat": "test meridian::render::residency_probe::geometry_probe_route ... STREAM frames=1200 transitions=353 enter_us=63 changed_p95_us=505 max_us=7204 total_us=154895 peak_bytes=21108702",
+    "visible_route_digest": "abd869ed49cad936",
+    "teleports_and_profile_changes_passed": true,
+    "note": "stream and GL upload subset, not full frame; host timing varies"
+  },
+  "compiled_archive": {
+    "entries": 627,
+    "bytes": 27057435,
+    "sha256": "1a5e5b0d2664d8be573136e5675a11be6adabbd6a953c8f438ecdd815ca2d13f"
+  },
+  "native_release_profile": {
+    "aarch64": true,
+    "16k_aligned": true,
+    "bytes": 55337536,
+    "sha256": "ccaccd55d15c646a92bd454dc0bb3156020b316d10b6aebd0d4a9ad0767c9557"
+  },
+  "internal_packaging_only": {
+    "zip_ok": true,
+    "signature_v2_v3_ok": true,
+    "align_16k_ok": true,
+    "published": false,
+    "production_signed": false,
+    "device_installed": false
+  },
+  "target_device": null,
+  "physical_30fps_confirmed": false,
+  "release_allowed": false
+}
