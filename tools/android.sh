@@ -25,10 +25,9 @@ if (( $# == 0 )); then
         *) echo "Use Linux or macOS for this script." >&2; exit 1 ;;
     esac
     llvm="$ndk/toolchains/llvm/prebuilt/$host/bin"
-    # Compile immutable world sectors on the host before applying Android
-    # linker flags. The stable 0.9.7 release was explicitly approved despite
-    # the outstanding physical device gate. Keep exact compiled geometry by default.
-    if [[ "${VEYRA_COMPILED_CITY:-1}" == 1 ]]; then
+    # Match the accepted 0.9.7 village device-test configuration: no baked city
+    # archive by default; the original optional exact cache remains available.
+    if [[ "${VEYRA_COMPILED_CITY:-0}" == 1 ]]; then
         cache="$target/city-cache.bin"
         env -u VEYRA_CITY_CACHE cargo run --manifest-path "$root/Cargo.toml" --target-dir "$target" \
             --locked --release --features asset-baker --example bake_city -- "$cache"
@@ -42,7 +41,7 @@ if (( $# == 0 )); then
     export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$llvm/aarch64-linux-android26-clang"
     export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
     cargo build --manifest-path "$root/Cargo.toml" --target-dir "$target" \
-        --lib --locked --release --target aarch64-linux-android
+        --lib --locked --release --features android-vulkan-live --target aarch64-linux-android
     so="$target/aarch64-linux-android/release/libveyra.so"
     reader="$llvm/llvm-readelf"
 elif (( $# == 1 )); then

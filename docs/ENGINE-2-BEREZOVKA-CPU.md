@@ -32,3 +32,13 @@ plan, actors, resource preparation and submission.
 GPU work remains a separate problem: the previous A15 sample still cost
 107.4 ms on GPU. Eliminating redundant CPU construction does not prove
 30 FPS. Keep the physical-device acceptance gate and public release blocked.
+
+## 0.9.8 stable promotion
+
+The owner explicitly requested this exact village test as the main in-place
+update on 2027-01-01. The permanent package and original signing certificate
+are retained, versionCode advances from 45 to 46, and the Android build
+selects `android-vulkan-live` with the same no-baked-city-archive configuration
+as the device-test APK. No game code, physics, content, lighting, textures or
+model changes are introduced for promotion. This approval does not establish
+30 FPS on the A15; the physical performance goal remains unverified.
