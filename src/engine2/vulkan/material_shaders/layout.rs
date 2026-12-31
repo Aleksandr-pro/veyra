@@ -22,6 +22,28 @@ pub(super) const WORLD_FIELDS:&[Field]=&[
 ];
 pub(super) const WORLD_BYTES:usize=528;
 pub(super) const WORLD_SAMPLERS:&[&str]=&["grain", "shade", "mirror", "pavement", "variation", "ground", "panorama", "masonry", "biome", "foliage", "earthColor", "earthNrm", "ruralColor", "ruralNrm", "earthRelief", "winterPanorama"];
+pub(super) const BOTANICAL_WORLD_FIELDS:&[Field]=&[
+    Field{name:"vp",kind:FieldKind::Mat4,offset:0,count:1},
+    Field{name:"model",kind:FieldKind::Mat4,offset:64,count:1},
+    Field{name:"eye",kind:FieldKind::Vec4,offset:128,count:1},
+    Field{name:"vehicleDirt",kind:FieldKind::Vec4,offset:144,count:1},
+    Field{name:"quarryInfo",kind:FieldKind::Vec4,offset:160,count:1},
+    Field{name:"urbanLight",kind:FieldKind::Vec4,offset:176,count:1},
+    Field{name:"terrainQuality",kind:FieldKind::Int,offset:192,count:1},
+    Field{name:"sun",kind:FieldKind::Vec4,offset:208,count:1},
+    Field{name:"car",kind:FieldKind::Vec4,offset:224,count:1},
+    Field{name:"dynamics",kind:FieldKind::Vec4,offset:240,count:1},
+    Field{name:"cockpitLight",kind:FieldKind::Vec4,offset:256,count:1},
+    Field{name:"garageInfo",kind:FieldKind::Vec4,offset:272,count:1},
+    Field{name:"light",kind:FieldKind::Mat4,offset:288,count:1},
+    Field{name:"mirroredVP",kind:FieldKind::Mat4,offset:352,count:1},
+    Field{name:"clipPlane",kind:FieldKind::Vec4,offset:416,count:1},
+    Field{name:"lamps",kind:FieldKind::Vec4,offset:432,count:4},
+    Field{name:"windowClip",kind:FieldKind::Vec4,offset:496,count:1},
+    Field{name:"winterWeather",kind:FieldKind::Vec4,offset:512,count:1},
+];
+pub(super) const BOTANICAL_WORLD_BYTES:usize=528;
+pub(super) const BOTANICAL_WORLD_SAMPLERS:&[&str]=&["grain", "shade", "mirror", "pavement", "variation", "ground", "panorama", "masonry", "biome", "foliage", "earthColor", "earthNrm", "ruralColor", "ruralNrm", "earthRelief", "winterPanorama"];
 pub(super) const CITY_FIELDS:&[Field]=&[
     Field{name:"vp",kind:FieldKind::Mat4,offset:0,count:1},
     Field{name:"instance",kind:FieldKind::Vec4,offset:64,count:1},
@@ -121,6 +143,26 @@ pub(super) const ACTOR_DEPTH_FIELDS:&[Field]=&[
 ];
 pub(super) const ACTOR_DEPTH_BYTES:usize=128;
 pub(super) const ACTOR_DEPTH_SAMPLERS:&[&str]=&[];
+pub(super) const GRASS_FIELDS:&[Field]=&[
+    Field{name:"vp",kind:FieldKind::Mat4,offset:0,count:1},
+    Field{name:"light",kind:FieldKind::Mat4,offset:64,count:1},
+    Field{name:"eye",kind:FieldKind::Vec4,offset:128,count:1},
+    Field{name:"car",kind:FieldKind::Vec4,offset:144,count:1},
+    Field{name:"environment",kind:FieldKind::Vec4,offset:160,count:1},
+    Field{name:"sunlight",kind:FieldKind::Vec4,offset:176,count:1},
+];
+pub(super) const GRASS_BYTES:usize=192;
+pub(super) const GRASS_SAMPLERS:&[&str]=&["foliage", "shade"];
+pub(super) const GRASS_DEPTH_FIELDS:&[Field]=&[
+    Field{name:"vp",kind:FieldKind::Mat4,offset:0,count:1},
+    Field{name:"light",kind:FieldKind::Mat4,offset:64,count:1},
+    Field{name:"eye",kind:FieldKind::Vec4,offset:128,count:1},
+    Field{name:"car",kind:FieldKind::Vec4,offset:144,count:1},
+    Field{name:"environment",kind:FieldKind::Vec4,offset:160,count:1},
+    Field{name:"sunlight",kind:FieldKind::Vec4,offset:176,count:1},
+];
+pub(super) const GRASS_DEPTH_BYTES:usize=192;
+pub(super) const GRASS_DEPTH_SAMPLERS:&[&str]=&[];
 pub(super) const TRAFFIC_DEPTH_FIELDS:&[Field]=&[
     Field{name:"vp",kind:FieldKind::Mat4,offset:0,count:1},
     Field{name:"instance",kind:FieldKind::Vec4,offset:64,count:1},

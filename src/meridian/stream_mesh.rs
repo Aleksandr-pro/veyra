@@ -261,3 +261,71 @@ impl Prefetch {
 
 #[path="sector_cache.rs"]
 pub(super) mod cache;
+
+// Near-tier city crowns already use the original photo-scanned leaf atlas.
+// Curved leaf panels retain the original mapped leaf pixels, not enlarged
+// generic green polygons. Mid and far tiers remain exactly the source.
+#[cfg(feature="vulkan-lab")]
+pub(super) fn prepare_botanical(id:usize,lod:u8)->Prepared{
+    let mut mesh=sector(id,lod);
+    if lod==2 {
+        let old=std::mem::take(&mut mesh.0);
+        let mut i=0;
+        let mut out=Vec::with_capacity(old.len());
+        while i<old.len(){
+            let a=&old[i..];
+            if a.len()>=6&&a[..6].iter().all(|v|v.c[3]==greenery::CANOPY)
+                &&a[0].p==a[3].p&&a[2].p==a[4].p&&a[0].c==a[3].c&&a[2].c==a[4].c {
+                let [p,q,r,s]=[a[0],a[1],a[2],a[5]];
+                let u=Vec3::from(q.p)-Vec3::from(p.p);
+                let v=Vec3::from(s.p)-Vec3::from(p.p);
+                let normal=u.cross(v).normalize_or_zero();
+                let bend=(u.length().min(v.length())*0.12).min(0.4);
+                let mid=|a:Vertex,b:Vertex|{
+                    let c=std::array::from_fn(|j|((a.c[j]as u16+b.c[j]as u16)/2)as u8);
+                    let n=std::array::from_fn(|j|((a.n[j]as i16+b.n[j]as i16)/2)as i8);
+                    Vertex{p:((Vec3::from(a.p)+Vec3::from(b.p))*0.5+normal*bend).to_array(),n,c}
+                };
+                let l=mid(p,q);let h=mid(s,r);
+                out.extend([p,l,h,p,h,s,l,q,r,l,r,h]);i+=6;
+            }else{out.extend_from_slice(&a[..3]);i+=3;}
+        }
+        mesh.0=out;
+    }
+    prepare_botanical_mesh(mesh,lod)
+}
+#[cfg(feature="vulkan-lab")]
+fn prepare_botanical_mesh(mesh:Mesh,lod:u8)->Prepared{
+    let mut bounds=Bounds::empty();
+    let mut walls=vec![];
+    if lod==2{
+        for f in mesh.0.chunks_exact(6){
+            if !matches!(f[0].c[3],110|111|112|116|157..=163)||f[0].p!=f[3].p||f[2].p!=f[4].p{continue;}
+            let corners=[0,1,2,5].map(|k|Vec3::from(f[k].p));
+            let [a,b,d,e]=corners;
+            if (a+d-b-e).length_squared()<0.000001&&(b-a).length_squared()>324.&&(e-a).y.abs()>12.&&(b-a).y.abs()<0.01{
+                walls.push(corners);
+            }
+        }
+    }
+    // Count only the two streams first; build exact indices and bounds in
+    // one subsequent pass. Previously the entire expanded sector was copied
+    // into opaque/glass arrays, then both traversed twice more.
+    let mut glass_size = 0;
+    let mut cutout = false;
+    for tri in mesh.0.chunks_exact(3) {
+        glass_size += 3 * is_glass(tri) as usize;
+        if !is_glass(tri) { cutout |= matches!(tri[2].c[3],32..=35|138); }
+        for v in tri { bounds.add(v.p.into()); }
+    }
+    let opaque_size=mesh.0.len()-glass_size;
+    let mut opaque=GeometryBuilder::new(opaque_size);
+    let mut glass=GeometryBuilder::new(glass_size);
+    let mut ranges=RangeBuilder::new(opaque_size);
+    let mut glass_ranges=RangeBuilder::new(glass_size);
+    for tri in mesh.0.chunks_exact(3){
+        if is_glass(tri){glass.triangle(tri);glass_ranges.triangle(tri);}
+        else{opaque.triangle(tri);ranges.triangle(tri);}
+    }
+    Prepared{ranges:ranges.finish(),glass_ranges:glass_ranges.finish(),opaque:opaque.finish(),glass:glass.finish(),bounds,walls,cutout}
+}

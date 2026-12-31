@@ -694,6 +694,7 @@ impl<'a> Image<'a> {
     }
 }
 pub(super) struct Bank<'a> {
+    botanical: bool,
     images: BTreeMap<&'static str, Image<'a>>,
     pub decoded_bytes: usize,
     pub resident_bytes: u64,
@@ -711,8 +712,13 @@ fn alias(name: &str) -> &str {
     }
 }
 impl<'a> Bank<'a> {
-    pub(super) fn new(ctx: &'a Context, upload: &mut Upload<'a>) -> LabResult<Self> {
+    pub(super) fn new(
+        ctx: &'a Context,
+        upload: &mut Upload<'a>,
+        botanical: bool,
+    ) -> LabResult<Self> {
         let mut bank = Self {
+            botanical,
             images: BTreeMap::new(),
             decoded_bytes: 0,
             resident_bytes: 0,
@@ -733,8 +739,12 @@ impl<'a> Bank<'a> {
                 bank.images.insert(name, image);
                 continue;
             }
-            let src = crate::materials::lab_texture(name)
-                .ok_or_else(|| format!("missing material {name}"))?;
+            let src = if botanical && name == "foliage" {
+                vegetation::texture()
+            } else {
+                crate::materials::lab_texture(name)
+                    .ok_or_else(|| format!("missing material {name}"))?
+            };
             bank.decoded_bytes += src.bytes.len();
             let t = Image::texture(ctx, &mut upload.0, &src)?;
             bank.resident_bytes += t.allocation_bytes;
@@ -1294,6 +1304,29 @@ impl<'a> Pipeline<'a> {
             }));
             d.update_descriptor_sets(&writes, &[]);
             let (vs, fs) = family.spirv();
+            let (vs, fs) = if bank.botanical && matches!(family, Family::Summer | Family::Winter) {
+                if family.fields() != layout::BOTANICAL_WORLD_FIELDS
+                    || family.uniform_size() != layout::BOTANICAL_WORLD_BYTES
+                    || family.samplers() != layout::BOTANICAL_WORLD_SAMPLERS
+                {
+                    return Err("botanical world ABI mismatch".into());
+                }
+                let fs = match family {
+                    Family::Summer => &include_bytes!(
+                        "../material_shaders/botanical_world_world_summer.frag.spv.zlib"
+                    )[..],
+                    Family::Winter => {
+                        &include_bytes!("../material_shaders/botanical_world_world.frag.spv.zlib")[..]
+                    }
+                    _ => unreachable!(),
+                };
+                (
+                    &include_bytes!("../material_shaders/botanical_world_world.vert.spv.zlib")[..],
+                    fs,
+                )
+            } else {
+                (vs, fs)
+            };
             p.vertex = d
                 .create_shader_module(
                     &vk::ShaderModuleCreateInfo::default().code(&spirv(vs)?),
@@ -1319,7 +1352,11 @@ impl<'a> Pipeline<'a> {
             let binding = [vk::VertexInputBindingDescription {
                 binding: 0,
                 stride: 20,
-                input_rate: vk::VertexInputRate::VERTEX,
+                input_rate: if matches!(family, Family::Grass | Family::GrassDepth) {
+                    vk::VertexInputRate::INSTANCE
+                } else {
+                    vk::VertexInputRate::VERTEX
+                },
             }];
             let a = [
                 vk::VertexInputAttributeDescription {
@@ -1399,7 +1436,7 @@ impl<'a> Pipeline<'a> {
             let cb = vk::PipelineColorBlendStateCreateInfo::default().attachments(
                 if matches!(
                     family,
-                    Family::Depth | Family::ActorDepth | Family::TrafficDepth
+                    Family::Depth | Family::ActorDepth | Family::TrafficDepth | Family::GrassDepth
                 ) {
                     &[]
                 } else {
@@ -1458,6 +1495,7 @@ pub(super) struct MaterialRenderer<'a> {
     uniform: Buffer<'a>,
     surface: Option<SurfaceGpu<'a>>,
     actors: Option<ActorGpu<'a>>,
+    grass: Option<GrassGpu<'a>>,
     bank: Bank<'a>,
     pipelines: Vec<Pipeline<'a>>,
     readback: Buffer<'a>,
@@ -1466,6 +1504,9 @@ pub(super) struct MaterialRenderer<'a> {
 }
 impl<'a> MaterialRenderer<'a> {
     pub(super) fn new(ctx: &'a Context) -> LabResult<Self> {
+        Self::with_botanical(ctx, false)
+    }
+    pub(super) fn with_botanical(ctx: &'a Context, botanical: bool) -> LabResult<Self> {
         let mut upload = Upload::new(ctx)?;
         let target = Target::new(ctx, WIDTH, HEIGHT)?;
         let uniform = Buffer::new(
@@ -1473,7 +1514,7 @@ impl<'a> MaterialRenderer<'a> {
             layout::CITY_BYTES.max(layout::WORLD_BYTES) as u64,
             vk::BufferUsageFlags::UNIFORM_BUFFER,
         )?;
-        let bank = Bank::new(ctx, &mut upload)?;
+        let bank = Bank::new(ctx, &mut upload, botanical)?;
         println!("Device-local source textures: {} decoded original bytes, {} unique images, {} allocated bytes",bank.decoded_bytes,bank.images.len(),bank.resident_bytes);
         let pipelines = [Family::Summer, Family::Winter, Family::City]
             .into_iter()
@@ -1523,6 +1564,7 @@ impl<'a> MaterialRenderer<'a> {
             uniform,
             surface: None,
             actors: None,
+            grass: None,
             bank,
             pipelines,
             readback,
@@ -1561,6 +1603,22 @@ impl<'a> MaterialRenderer<'a> {
             geometry,
         )?);
         Ok(())
+    }
+    pub(super) fn enable_grass(&mut self) -> LabResult<()> {
+        let actor = self.actors.as_ref().ok_or("enable actors before grass")?;
+        self.grass = Some(GrassGpu::new(
+            self.ctx,
+            &self.bank,
+            &self.target,
+            actor.shadow_pass(),
+        )?);
+        Ok(())
+    }
+    pub(super) fn set_grass(&mut self, frame: &GrassFrame) -> LabResult<()> {
+        self.grass
+            .as_mut()
+            .ok_or("grass not enabled")?
+            .prepare(self.ctx, frame)
     }
     pub(super) fn mesh(&mut self, g: &Geometry) -> LabResult<GpuMesh<'a>> {
         let mut mesh = GpuMesh::upload(self.ctx, &mut self.upload, g)?;
@@ -1668,6 +1726,9 @@ impl<'a> MaterialRenderer<'a> {
             self.bank.desc("shade")
         };
         pipeline.image(view.family, "shade", shade);
+        if let Some(grass) = &self.grass {
+            grass.pipeline.image(Family::Grass, "shade", shade);
+        }
         if let Some((passes, dynamic)) = actor_frame {
             let plan = extra.ok_or("actor frame needs surface plan")?.0;
             let surface = self
@@ -1766,11 +1827,15 @@ impl<'a> MaterialRenderer<'a> {
                 )?;
                 let uniform_barrier = [vk::MemoryBarrier::default()
                     .src_access_mask(vk::AccessFlags::HOST_WRITE)
-                    .dst_access_mask(vk::AccessFlags::UNIFORM_READ)];
+                    .dst_access_mask(
+                        vk::AccessFlags::UNIFORM_READ | vk::AccessFlags::VERTEX_ATTRIBUTE_READ,
+                    )];
                 d.cmd_pipeline_barrier(
                     cmd,
                     vk::PipelineStageFlags::HOST,
-                    vk::PipelineStageFlags::VERTEX_SHADER | vk::PipelineStageFlags::FRAGMENT_SHADER,
+                    vk::PipelineStageFlags::VERTEX_SHADER
+                        | vk::PipelineStageFlags::FRAGMENT_SHADER
+                        | vk::PipelineStageFlags::VERTEX_INPUT,
                     vk::DependencyFlags::empty(),
                     &uniform_barrier,
                     &[],
@@ -1844,10 +1909,11 @@ impl<'a> MaterialRenderer<'a> {
                     d.cmd_end_render_pass(cmd);
                 }
                 if actor_frame.is_some_and(|(_, dynamic)| dynamic) {
-                    self.actors
-                        .as_ref()
-                        .unwrap()
-                        .record_shadow(cmd, &self.bank.images["shade"])?;
+                    self.actors.as_ref().unwrap().record_shadow(
+                        cmd,
+                        &self.bank.images["shade"],
+                        self.grass.as_ref(),
+                    )?;
                 }
                 if let Some((plan, reflection, surfaces)) = extra {
                     self.surface.as_ref().unwrap().record_prepasses(
@@ -1920,6 +1986,9 @@ impl<'a> MaterialRenderer<'a> {
                 if actor_frame.is_some() {
                     self.actors.as_ref().unwrap().record_color(cmd, 0)?;
                 }
+                if let Some(grass) = &self.grass {
+                    grass.record(cmd);
+                }
                 // Sky uses the original fullscreen triangle at far depth,
                 // sharing the exact view and sun with the opaque material pass.
                 if include_sky {
@@ -1987,5 +2056,132 @@ impl<'a> MaterialRenderer<'a> {
             d.unmap_memory(self.readback.memory)
         }
         Ok(bytes)
+    }
+}
+
+// Bounded reusable instance buffer. One upload of visible 20-byte seeds,
+// at most two draws (near curved blade geometry and far alpha-tested tufts).
+struct GrassGpu<'a> {
+    pipeline: Pipeline<'a>,
+    depth: Pipeline<'a>,
+    depth_uniform: Buffer<'a>,
+    caster_buffer: Buffer<'a>,
+    casters: u32,
+    uniform: Buffer<'a>,
+    instances: Buffer<'a>,
+    near: u32,
+    total: u32,
+}
+impl<'a> GrassGpu<'a> {
+    fn new(
+        ctx: &'a Context,
+        bank: &Bank<'a>,
+        target: &Target<'a>,
+        pass: vk::RenderPass,
+    ) -> LabResult<Self> {
+        let uniform = Buffer::new(
+            ctx,
+            layout::GRASS_BYTES as u64,
+            vk::BufferUsageFlags::UNIFORM_BUFFER,
+        )?;
+        let pipeline = Pipeline::new(
+            ctx,
+            Family::Grass,
+            target.pass,
+            target.w,
+            target.h,
+            bank,
+            &uniform,
+        )?;
+        let instances = Buffer::new(ctx, 4096 * 20, vk::BufferUsageFlags::VERTEX_BUFFER)?;
+        let depth_uniform = Buffer::new(
+            ctx,
+            layout::GRASS_DEPTH_BYTES as u64,
+            vk::BufferUsageFlags::UNIFORM_BUFFER,
+        )?;
+        let depth = Pipeline::new(
+            ctx,
+            Family::GrassDepth,
+            pass,
+            SHADOW_SIZE,
+            SHADOW_SIZE,
+            bank,
+            &depth_uniform,
+        )?;
+        let caster_buffer = Buffer::new(ctx, 4096 * 20, vk::BufferUsageFlags::VERTEX_BUFFER)?;
+        Ok(Self {
+            pipeline,
+            depth,
+            depth_uniform,
+            caster_buffer,
+            casters: 0,
+            uniform,
+            instances,
+            near: 0,
+            total: 0,
+        })
+    }
+    fn prepare(&mut self, ctx: &'a Context, frame: &GrassFrame) -> LabResult<()> {
+        let n = frame.seeds.len();
+        if n > 65536 || frame.near as usize > n {
+            return Err("unexpected meadow capacity".into());
+        }
+        self.total = n as u32;
+        self.near = frame.near;
+        self.casters = frame.casters.len() as u32;
+        if self.casters > 65536 {
+            return Err("unexpected grass caster capacity".into());
+        }
+        if self.casters > 0 {
+            let size = frame.casters.len() * size_of::<Vertex>();
+            if size as u64 > self.caster_buffer.size {
+                self.caster_buffer = Buffer::new(
+                    ctx,
+                    (frame.casters.len().next_power_of_two() * size_of::<Vertex>()) as u64,
+                    vk::BufferUsageFlags::VERTEX_BUFFER,
+                )?;
+            }
+            let bytes =
+                unsafe { std::slice::from_raw_parts(frame.casters.as_ptr().cast::<u8>(), size) };
+            self.caster_buffer.write_bytes(bytes)?;
+            self.depth_uniform.write_bytes(&frame.depth.bytes)?;
+        }
+        if n == 0 {
+            return Ok(());
+        }
+        let size = n * size_of::<Vertex>();
+        if size as u64 > self.instances.size {
+            self.instances = Buffer::new(
+                ctx,
+                (n.next_power_of_two() * size_of::<Vertex>()) as u64,
+                vk::BufferUsageFlags::VERTEX_BUFFER,
+            )?;
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(frame.seeds.as_ptr().cast::<u8>(), size) };
+        self.instances.write_bytes(bytes)?;
+        self.uniform.write_bytes(&frame.params.bytes)
+    }
+    unsafe fn record_depth(&self, cmd: vk::CommandBuffer) {
+        if self.casters == 0 {
+            return;
+        }
+        let d = self.depth.d;
+        self.depth.bind(cmd);
+        d.cmd_bind_vertex_buffers(cmd, 0, &[self.caster_buffer.handle], &[0]);
+        d.cmd_draw(cmd, 216, self.casters, 12, 0);
+    }
+    unsafe fn record(&self, cmd: vk::CommandBuffer) {
+        if self.total == 0 {
+            return;
+        }
+        let d = self.pipeline.d;
+        self.pipeline.bind(cmd);
+        d.cmd_bind_vertex_buffers(cmd, 0, &[self.instances.handle], &[0]);
+        // Fine alpha-tested understory fills the spaces between individual
+        // 3D curved blades; instanced silhouette remains at all distances.
+        d.cmd_draw(cmd, 12, self.total, 0, 0);
+        if self.near > 0 {
+            d.cmd_draw(cmd, 216, self.near, 12, 0);
+        }
     }
 }

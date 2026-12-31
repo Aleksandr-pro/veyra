@@ -417,6 +417,10 @@ pub(crate) fn engine2_opaque_geometry(eye:Vec3)->(crate::indexed::Geometry,Vec<c
 }
 #[cfg(feature="vulkan-lab")]
 pub(crate) fn engine2_opaque_geometry_with_distances(eye:Vec3)->(crate::indexed::Geometry,Vec<crate::engine2::culling::Candidate>,Vec<f32>){
+    engine2_opaque_geometry_botanical(eye,false)
+}
+#[cfg(feature="vulkan-lab")]
+pub(crate) fn engine2_opaque_geometry_botanical(eye:Vec3,botanical:bool)->(crate::indexed::Geometry,Vec<crate::engine2::culling::Candidate>,Vec<f32>){
     use crate::{indexed::Geometry,engine2::culling::Candidate};
     let mut order=(0..SECTORS).map(|id|(id,center(id).distance(eye.xz()))).collect::<Vec<_>>();
     order.sort_unstable_by(|a,b|a.1.total_cmp(&b.1));
@@ -424,7 +428,7 @@ pub(crate) fn engine2_opaque_geometry_with_distances(eye:Vec3)->(crate::indexed:
     for (id,d) in order{
         let tier=render::engine2_initial_tier(d,2);
         if tier<0{continue}
-        let p=stream_mesh::prepare(id,tier as u8);
+        let p=if botanical{stream_mesh::prepare_botanical(id,tier as u8)}else{stream_mesh::prepare(id,tier as u8)};
         let base_i=geometry.indices.len() as u32;
         let base_v=geometry.vertices.len() as u32;
         distances.extend(std::iter::repeat(d).take(p.ranges.len()));

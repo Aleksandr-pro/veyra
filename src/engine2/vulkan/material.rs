@@ -17,6 +17,11 @@ use std::{collections::BTreeMap, io::Cursor, mem::size_of};
 mod actors;
 mod gpu;
 mod water;
+mod vegetation;
+use vegetation::*;
+pub use actors::render_offscreen_botanical_scene;
+#[cfg(target_os = "linux")]
+pub use actors::compare_botanical_scenes;
 #[cfg(target_os = "linux")]
 pub use actors::compare_vehicle_passes;
 pub use actors::render_offscreen_vehicle_scene;
@@ -33,7 +38,7 @@ enum FieldKind {
     Vec4,
     Int,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Field {
     name: &'static str,
     kind: FieldKind,
@@ -55,6 +60,8 @@ enum Family {
     CityContact,
     ActorDepth,
     TrafficDepth,
+    Grass,
+    GrassDepth,
 }
 impl Family {
     fn fields(self) -> &'static [Field] {
@@ -63,6 +70,8 @@ impl Family {
             Self::Suv => layout::SUV_FIELDS,
             Self::ActorDepth => layout::ACTOR_DEPTH_FIELDS,
             Self::TrafficDepth => layout::TRAFFIC_DEPTH_FIELDS,
+            Self::Grass => layout::GRASS_FIELDS,
+            Self::GrassDepth => layout::GRASS_DEPTH_FIELDS,
             Self::Depth => layout::DEPTH_FIELDS,
             Self::Sky => layout::SKY_FIELDS,
             Self::WinterSky => layout::WINTER_SKY_FIELDS,
@@ -78,6 +87,8 @@ impl Family {
             Self::Suv => layout::SUV_BYTES,
             Self::ActorDepth => layout::ACTOR_DEPTH_BYTES,
             Self::TrafficDepth => layout::TRAFFIC_DEPTH_BYTES,
+            Self::Grass => layout::GRASS_BYTES,
+            Self::GrassDepth => layout::GRASS_DEPTH_BYTES,
             Self::Depth => layout::DEPTH_BYTES,
             Self::Sky => layout::SKY_BYTES,
             Self::WinterSky => layout::WINTER_SKY_BYTES,
@@ -93,6 +104,8 @@ impl Family {
             Self::Suv => layout::SUV_SAMPLERS,
             Self::ActorDepth => layout::ACTOR_DEPTH_SAMPLERS,
             Self::TrafficDepth => layout::TRAFFIC_DEPTH_SAMPLERS,
+            Self::Grass => layout::GRASS_SAMPLERS,
+            Self::GrassDepth => layout::GRASS_DEPTH_SAMPLERS,
             Self::Depth => layout::DEPTH_SAMPLERS,
             Self::Sky => layout::SKY_SAMPLERS,
             Self::WinterSky => layout::WINTER_SKY_SAMPLERS,
@@ -146,6 +159,8 @@ impl Family {
                 include_bytes!("material_shaders/actor_depth.vert.spv.zlib"),
                 include_bytes!("material_shaders/actor_depth.frag.spv.zlib"),
             ),
+            Self::GrassDepth => (include_bytes!("material_shaders/grass_depth_botanical_grass.vert.spv.zlib"),include_bytes!("material_shaders/grass_depth_actor_depth.frag.spv.zlib")),
+            Self::Grass => (include_bytes!("material_shaders/botanical_grass.vert.spv.zlib"),include_bytes!("material_shaders/botanical_grass.frag.spv.zlib")),
             Self::TrafficDepth => (
                 include_bytes!("material_shaders/traffic_depth_meridian.vert.spv.zlib"),
                 include_bytes!("material_shaders/traffic_depth_actor_depth.frag.spv.zlib"),
@@ -194,6 +209,8 @@ impl Family {
                 include_str!("../../../shaders/actor_depth.vert"),
                 include_str!("../../../shaders/actor_depth.frag"),
             ),
+            Self::GrassDepth => (include_str!("../../../shaders/botanical_grass.vert"),include_str!("../../../shaders/actor_depth.frag")),
+            Self::Grass => (include_str!("../../../shaders/botanical_grass.vert"),include_str!("../../../shaders/botanical_grass.frag")),
             Self::TrafficDepth => (
                 include_str!("../../../shaders/meridian.vert"),
                 include_str!("../../../shaders/actor_depth.frag"),

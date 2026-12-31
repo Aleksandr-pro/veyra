@@ -226,10 +226,14 @@ impl<'a> ActorGpu<'a> {
         }
         Ok(())
     }
+    pub(super) fn shadow_pass(&self) -> vk::RenderPass {
+        self.merged_target.pass
+    }
     pub(super) unsafe fn record_shadow(
         &self,
         cmd: vk::CommandBuffer,
         static_map: &Image<'_>,
+        grass: Option<&GrassGpu<'a>>,
     ) -> LabResult<()> {
         use vk::{AccessFlags as A, ImageLayout as L, PipelineStageFlags as S};
         let d = &self.ctx.device;
@@ -312,6 +316,9 @@ impl<'a> ActorGpu<'a> {
         for r in &self.casters {
             let i = usize::from(r.family == Family::TrafficDepth);
             self.draw(cmd, &self.depth[i], r);
+        }
+        if let Some(grass) = grass {
+            grass.record_depth(cmd);
         }
         d.cmd_end_render_pass(cmd);
         Ok(())

@@ -1130,3 +1130,253 @@ pub extern "C" fn veyra_vehicle_lab_probe(scene_index: u32) -> i32 {
         _ => -1,
     }
 }
+
+fn botanical_views() -> Vec<Scene> {
+    let all = scenes();
+    let mut selected = vec![all[0], all[4], all[6], all[8]];
+    selected.push(Scene {
+        name: "forest-trail",
+        model: Vehicle::X6,
+        pos: glam::vec2(1658., 160.),
+        yaw: 0.,
+        family: Family::Summer,
+        weather: 2,
+        wet: false,
+        ticks: 12,
+        camera: 0,
+    });
+    selected.push(Scene {
+        name: "forest-rain",
+        model: Vehicle::Panther,
+        pos: glam::vec2(1658., 160.),
+        yaw: 0.,
+        family: Family::Summer,
+        weather: 5,
+        wet: true,
+        ticks: 12,
+        camera: 0,
+    });
+    selected.push(Scene {
+        name: "village-meadow",
+        model: Vehicle::X6,
+        pos: glam::vec2(650., 175.),
+        yaw: 1.57,
+        family: Family::Summer,
+        weather: 2,
+        wet: false,
+        ticks: 0,
+        camera: 0,
+    });
+    let park = crate::meridian::address(8 * 14 + 6).center;
+    selected.push(Scene {
+        name: "city-park",
+        model: Vehicle::Panther,
+        pos: park + glam::vec2(-66., -40.),
+        yaw: 0.,
+        family: Family::City,
+        weather: 2,
+        wet: false,
+        ticks: 14,
+        camera: 0,
+    });
+    selected.push(Scene {
+        name: "meadow-detail",
+        model: Vehicle::X6,
+        pos: glam::vec2(650., 175.),
+        yaw: 1.57,
+        family: Family::Summer,
+        weather: 2,
+        wet: false,
+        ticks: 0,
+        camera: 0,
+    });
+    selected
+}
+fn render_botanical_batch(
+    enhanced: bool,
+    only: Option<usize>,
+    mut output: impl FnMut(&str, &str, &[u8]) -> LabResult<()>,
+) -> LabResult<Vec<u8>> {
+    let ctx = Context::new()?;
+    let mut game = crate::Game::new();
+    let mut map = game.first_map.take().ok_or("missing map")?;
+    let stats = if enhanced {
+        vegetation::shape_canopies(&mut map)
+    } else {
+        Default::default()
+    };
+    println!(
+        "BOTANICAL enhanced={enhanced} cards={} conifer_fans={} extra_triangles={}",
+        stats.cards, stats.conifer_fans, stats.extra_triangles
+    );
+    let prepared = indexed::prepare(map, false);
+    let surfaces = SurfaceGeometry::new();
+    let geometry = ActorGeometry::new();
+    let parked = crate::meridian::engine2_parked();
+    let mut vk = gpu::MaterialRenderer::with_botanical(&ctx, enhanced)?;
+    vk.enable_surfaces(&game.world, &surfaces)?;
+    vk.enable_actors(&geometry)?;
+    if enhanced {
+        vk.enable_grass()?;
+    }
+    let grass = GrassScene::new(&prepared.meadow);
+    let common = vk.mesh(&prepared.geometry)?;
+    let mut last = vec![];
+    for (index, scene) in botanical_views().into_iter().enumerate() {
+        if only.is_some_and(|i| i != index) {
+            continue;
+        }
+        setup_game(&mut game, scene);
+        let (mut v, s) = snapshot(&game, scene.name, scene.family, scene.weather, &parked);
+        if scene.name == "city-park" {
+            let park = crate::meridian::address(8 * 14 + 6).center;
+            let eye = crate::road::lift(park + glam::vec2(-35., -26.), 8.1);
+            let look = crate::road::lift(park + glam::vec2(6., 12.), 8.4);
+            v = View::new(Family::City, scene.name, eye, look, WIDTH, HEIGHT);
+            v.clock = game.clock;
+        }
+        if scene.name == "meadow-detail" {
+            // Actual world-rooted patch, close inspection lens. No generated
+            // reference scene: retain physics car, terrain and all materials.
+            let root = prepared
+                .meadow
+                .iter()
+                .flat_map(|p| p.seeds.iter())
+                .map(|seed| Vec3::from(seed.p))
+                .filter(|p| p.xz().distance(s.car.pos) < 22. && p.xz().distance(s.car.pos) > 9.5)
+                .min_by(|a, b| {
+                    a.xz()
+                        .distance_squared(s.car.pos + glam::vec2(-6., -13.))
+                        .total_cmp(&b.xz().distance_squared(s.car.pos + glam::vec2(-6., -13.)))
+                })
+                .ok_or("no meadow inspection roots")?;
+            let eye = root + Vec3::new(-2.4, 0.72, -0.7);
+            v = View::new(
+                Family::Summer,
+                scene.name,
+                eye,
+                root + Vec3::new(1.8, 0.45, 2.2),
+                WIDTH,
+                HEIGHT,
+            );
+            v.clock = game.clock;
+        }
+        let city;
+        let (g, candidates, distances) = if v.family == Family::City {
+            city = crate::meridian::engine2_opaque_geometry_botanical(v.eye, enhanced);
+            (&city.0, city.1, city.2)
+        } else {
+            (
+                &prepared.geometry,
+                world_candidates(&prepared, v, false),
+                vec![],
+            )
+        };
+        let shadow = if v.family == Family::City {
+            candidates.clone()
+        } else {
+            world_candidates(&prepared, v, true)
+        };
+        let citymesh;
+        let mesh = if v.family == Family::City {
+            citymesh = vk.mesh(g)?;
+            &citymesh
+        } else {
+            &common
+        };
+        let plan = FramePlan::for_car(
+            &game.world,
+            &prepared,
+            &surfaces,
+            v,
+            &candidates,
+            &distances,
+            Some(&s.car),
+        );
+        let actors = ActorPasses::new(&plan, &s, &geometry);
+        let frame = grass.frame(&plan);
+        if enhanced {
+            vk.set_grass(&frame)?;
+        }
+        let t = std::time::Instant::now();
+        let b = vk.render_actor_frame(mesh, &candidates, &shadow, &plan, &actors, true)?;
+        let ms = t.elapsed().as_secs_f64() * 1000.;
+        println!("BOTANICAL {} enhanced={enhanced} patches={} seeds={} near={} shadow_seeds={} upload_bytes={} triangles={} first_ms={ms:.2}",v.name,frame.examined,frame.seeds.len(),frame.near,frame.casters.len(),(frame.seeds.len()+frame.casters.len())*20,frame.near as usize*72+frame.seeds.len()*4);
+        output(v.name, if enhanced { "botanical" } else { "previous" }, &b)?;
+        if enhanced {
+            let reused = vk.render_actor_frame(mesh, &candidates, &shadow, &plan, &actors, true)?;
+            if b != reused {
+                return Err(format!("{} repeated botanical frame changed", v.name));
+            }
+            let mut no_shadow = grass.frame(&plan);
+            no_shadow.casters.clear();
+            vk.set_grass(&no_shadow)?;
+            let unshaded =
+                vk.render_actor_frame(mesh, &candidates, &shadow, &plan, &actors, true)?;
+            let cast_pixels = b
+                .chunks_exact(4)
+                .zip(unshaded.chunks_exact(4))
+                .filter(|(a, b)| a[..3] != b[..3])
+                .count();
+            println!("BOTANICAL {} cast_shadow_pixels={cast_pixels}", v.name);
+            output(v.name, "without-grass-shadow", &unshaded)?;
+            let mut no = grass.frame(&plan);
+            no.seeds.clear();
+            no.casters.clear();
+            no.near = 0;
+            vk.set_grass(&no)?;
+            let bare = vk.render_actor_frame(mesh, &candidates, &shadow, &plan, &actors, true)?;
+            let changed = b
+                .chunks_exact(4)
+                .zip(bare.chunks_exact(4))
+                .filter(|(a, b)| a[..3] != b[..3])
+                .count();
+            output(v.name, "without-meadow", &bare)?;
+            let mut motion = plan.clone();
+            motion.view.clock += 0.7;
+            let wind = grass.frame(&motion);
+            vk.set_grass(&wind)?;
+            // Keep the rest of the frame fixed to isolate animated grass.
+            let moved = vk.render_actor_frame(mesh, &candidates, &shadow, &plan, &actors, true)?;
+            let wind_pixels = b
+                .chunks_exact(4)
+                .zip(moved.chunks_exact(4))
+                .filter(|(a, b)| a[..3] != b[..3])
+                .count();
+            println!(
+                "BOTANICAL {} meadow_pixels={changed} wind_pixels={wind_pixels} cache={}",
+                v.name,
+                vk.last_shadow_cache_hit()
+            );
+            if !frame.seeds.is_empty() && changed > 30 && wind_pixels == 0 {
+                return Err("grass wind not rendered".into());
+            }
+        }
+        last = b;
+    }
+    if last.is_empty() {
+        return Err("invalid botanical scene".into());
+    }
+    Ok(last)
+}
+pub fn render_offscreen_botanical_scene(scene_index: usize) -> LabResult<Vec<u8>> {
+    render_botanical_batch(true, Some(scene_index), |_, _, _| Ok(()))
+}
+#[cfg(target_os = "linux")]
+pub fn compare_botanical_scenes(output: &std::path::Path) -> LabResult<usize> {
+    std::fs::create_dir_all(output).map_err(err)?;
+    for enhanced in [false, true] {
+        render_botanical_batch(enhanced, None, |name, kind, pixels| {
+            write_ppm(&output.join(format!("{name}-{kind}.ppm")), pixels)
+        })?;
+    }
+    Ok(botanical_views().len())
+}
+#[cfg(all(target_os = "android", feature = "android-vulkan-material-lab"))]
+#[no_mangle]
+pub extern "C" fn veyra_botanical_lab_probe(scene_index: u32) -> i32 {
+    match std::panic::catch_unwind(|| render_offscreen_botanical_scene(scene_index as usize)) {
+        Ok(Ok(p)) if p.len() == (WIDTH * HEIGHT * 4) as usize => 0,
+        _ => -1,
+    }
+}
