@@ -856,6 +856,14 @@ impl Hud {
             let fps=g.fps.max(0.);
             let value=if fps>0.1{format!("{:.0} FPS / {:.1} MS",fps,1000./fps)}else{"FPS / - MS".into()};
             self.right_text(&value,w-38.,19.,13.,WHITE);
+            #[cfg(target_os="android")]
+            {
+                let gpu=g.gpu_us.map_or("-".to_owned(),|v|format!("{:.1}",v as f32/1000.));
+                let info=format!("GPU {gpu} / CPU {:.1} / SWAP {:.1} MS",
+                    g.cpu_us as f32/1000.,g.swap_us as f32/1000.);
+                self.right_text(&info,w-38.,34.,12.,WHITE);
+                self.right_text(&format!("{}×{} / Q{}",res.0,res.1,g.quality+1),w-38.,47.,11.,WHITE);
+            }
         }
     }
 }

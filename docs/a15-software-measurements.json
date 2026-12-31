@@ -1,0 +1,242 @@
+{
+  "physical_30fps_confirmed": false,
+  "publication_allowed": false,
+  "software_only": true,
+  "fallback_no_multidraw": false,
+  "results": [
+    {
+      "mode": "start",
+      "reference": {
+        "frames": 8.0,
+        "mean_ms": 269.6,
+        "p50_ms": 268.7,
+        "p95_ms": 306.3,
+        "triangles": 296609.0,
+        "draws": 33.0,
+        "quality": 1,
+        "render": [
+          1755,
+          810
+        ],
+        "image_sha256": "ee6c553fd15d03d3f58e1b17c49b8a64bf2a209063506e35ab11b4427979d3df"
+      },
+      "candidate": {
+        "frames": 8.0,
+        "mean_ms": 122.5,
+        "p50_ms": 118.8,
+        "p95_ms": 157.9,
+        "triangles": 298718.0,
+        "draws": 70.0,
+        "quality": 1,
+        "render": [
+          1755,
+          810
+        ],
+        "image_sha256": "3771ddf93b3ce0c5ea1fcb0c64a842181adf6859da96f8d4af8ba051ae78cf71"
+      },
+      "visual": {
+        "exact": false,
+        "changed_pixels": 514,
+        "above8_pixels": 113,
+        "max_channel_diff": 88,
+        "mean_channel_diff": 0.0009151102669621188
+      },
+      "reduction_percent": 54.562314540059354
+    },
+    {
+      "mode": "start",
+      "reference": {
+        "frames": 8.0,
+        "mean_ms": 388.1,
+        "p50_ms": 389.6,
+        "p95_ms": 444.8,
+        "triangles": 297973.0,
+        "draws": 33.0,
+        "quality": 2,
+        "render": [
+          2340,
+          1080
+        ],
+        "image_sha256": "7c76a4848dceca844f8a488ccfac55157bab7f67931c08ac4c4e34638fd38ffd"
+      },
+      "candidate": {
+        "frames": 8.0,
+        "mean_ms": 167.9,
+        "p50_ms": 162.5,
+        "p95_ms": 193.4,
+        "triangles": 300082.0,
+        "draws": 70.0,
+        "quality": 2,
+        "render": [
+          2340,
+          1080
+        ],
+        "image_sha256": "c7848f5eb81f80ceef6313fab89e05afb886e049541e993ea317ed445c2ecfaf"
+      },
+      "visual": {
+        "exact": false,
+        "changed_pixels": 663,
+        "above8_pixels": 172,
+        "max_channel_diff": 82,
+        "mean_channel_diff": 0.0014004959375329745
+      },
+      "reduction_percent": 56.737954135532085
+    },
+    {
+      "mode": "wetpad",
+      "reference": {
+        "frames": 8.0,
+        "mean_ms": 459.2,
+        "p50_ms": 477.8,
+        "p95_ms": 492.0,
+        "triangles": 327300.0,
+        "draws": 136.0,
+        "quality": 2,
+        "render": [
+          2340,
+          1080
+        ],
+        "image_sha256": "fced12e161bff6675214264abee0879af06b2c863bd10b313346ebc1c4b7327b"
+      },
+      "candidate": {
+        "frames": 8.0,
+        "mean_ms": 310.8,
+        "p50_ms": 304.9,
+        "p95_ms": 376.5,
+        "triangles": 321887.0,
+        "draws": 186.0,
+        "quality": 2,
+        "render": [
+          2340,
+          1080
+        ],
+        "image_sha256": "99723bfab8fbc750755c96a9d5f99d91b0ff772b36720626333c9b5e4c8b5906"
+      },
+      "visual": {
+        "exact": false,
+        "changed_pixels": 255,
+        "above8_pixels": 8,
+        "max_channel_diff": 16,
+        "mean_channel_diff": 0.00017041257781998524
+      },
+      "reduction_percent": 32.3170731707317
+    },
+    {
+      "mode": "taiga-quarry-ultra",
+      "reference": {
+        "frames": 8.0,
+        "mean_ms": 539.4,
+        "p50_ms": 508.1,
+        "p95_ms": 810.4,
+        "triangles": 494908.0,
+        "draws": 60.0,
+        "quality": 2,
+        "render": [
+          2340,
+          1080
+        ],
+        "image_sha256": "0f5f7f0253d4af0c928ff9847a95b051c773f94ee203c723ee28da85c78002ea"
+      },
+      "candidate": {
+        "frames": 8.0,
+        "mean_ms": 423.1,
+        "p50_ms": 429.9,
+        "p95_ms": 472.1,
+        "triangles": 496415.0,
+        "draws": 138.0,
+        "quality": 2,
+        "render": [
+          2340,
+          1080
+        ],
+        "image_sha256": "bbfe2889e18b9be857f7834131cc8709a42a3511a766276f785da2e8126a3823"
+      },
+      "visual": {
+        "exact": false,
+        "changed_pixels": 98,
+        "above8_pixels": 41,
+        "max_channel_diff": 62,
+        "mean_channel_diff": 0.000392133586578031
+      },
+      "reduction_percent": 21.560993696700027
+    },
+    {
+      "mode": "winter-forest-ultra",
+      "reference": {
+        "frames": 8.0,
+        "mean_ms": 384.4,
+        "p50_ms": 381.4,
+        "p95_ms": 527.9,
+        "triangles": 265007.0,
+        "draws": 34.0,
+        "quality": 2,
+        "render": [
+          2340,
+          1080
+        ],
+        "image_sha256": "f465c84a603c55d14fd7abbc89a2f4fd4877b487a813edaf2c5a262024acac36"
+      },
+      "candidate": {
+        "frames": 8.0,
+        "mean_ms": 324.1,
+        "p50_ms": 319.9,
+        "p95_ms": 344.6,
+        "triangles": 265284.0,
+        "draws": 95.0,
+        "quality": 2,
+        "render": [
+          2340,
+          1080
+        ],
+        "image_sha256": "03940f7879b9da3e566c92847e3298ce56b36822e0b77552a84fa0f4a0dc24f1"
+      },
+      "visual": {
+        "exact": false,
+        "changed_pixels": 40,
+        "above8_pixels": 12,
+        "max_channel_diff": 47,
+        "mean_channel_diff": 0.00010090218423551757
+      },
+      "reduction_percent": 15.686784599375637
+    },
+    {
+      "mode": "meridian-street-rain",
+      "reference": {
+        "frames": 8.0,
+        "mean_ms": 260.5,
+        "p50_ms": 261.1,
+        "p95_ms": 279.3,
+        "triangles": 371399.0,
+        "draws": 146.0,
+        "quality": 2,
+        "render": [
+          2340,
+          1080
+        ],
+        "image_sha256": "2b936646e73c0e551083819e1a781b1f84ff0a6afc2e1e4599e7bf13418b1761"
+      },
+      "candidate": {
+        "frames": 8.0,
+        "mean_ms": 283.6,
+        "p50_ms": 287.6,
+        "p95_ms": 310.6,
+        "triangles": 371399.0,
+        "draws": 146.0,
+        "quality": 2,
+        "render": [
+          2340,
+          1080
+        ],
+        "image_sha256": "2b936646e73c0e551083819e1a781b1f84ff0a6afc2e1e4599e7bf13418b1761"
+      },
+      "visual": {
+        "exact": true,
+        "changed_pixels": 0,
+        "above8_pixels": 0,
+        "max_channel_diff": 0,
+        "mean_channel_diff": 0.0
+      },
+      "reduction_percent": -8.867562380038407
+    }
+  ]
+}

@@ -148,6 +148,7 @@ struct Egl {
     gpu: Option<Renderer>,
     stats: FrameStats,
     hints: Option<performance::Hints>,
+    timer: Option<crate::gpu_timer::Timer>,
 }
 
 unsafe fn egl_error(op: &str) {
@@ -168,6 +169,7 @@ impl Egl {
             gpu: None,
             stats: FrameStats::default(),
             hints: None,
+            timer: None,
         };
         let mut cfg = null_mut();
         let mut count = 0;
@@ -214,6 +216,7 @@ impl Egl {
         }
         egl.gpu = Some(Renderer::load(game));
         egl.hints=Some(performance::Hints::new(window));
+        egl.timer=crate::gpu_timer::Timer::new();
         Some(egl)
     }
 
@@ -231,7 +234,14 @@ impl Egl {
         }
         let gpu = self.gpu.as_mut().unwrap();
         let start = Instant::now();
+        if let Some(timer)=self.timer.as_mut(){
+            if game.stats&&!game.paused {
+                game.gpu_us=timer.poll();
+                timer.begin(true);
+            }else{game.gpu_us=None;}
+        }
         game.frame(gpu, width as u32, height as u32, dt);
+        if let Some(timer)=self.timer.as_mut(){timer.end();}
         let swap = Instant::now();
         if eglSwapBuffers(d, s) == 0 {
             egl_error("eglSwapBuffers");
@@ -240,6 +250,8 @@ impl Egl {
         let wait = swap.elapsed().as_micros() as u32;
         let work=swap.duration_since(start);
         let submit = work.as_micros() as u32;
+        game.cpu_us=submit;
+        game.swap_us=wait;
         // Optional lookahead upload only uses headroom from the preceding
         // real frame. Required geometry keeps its original visibility/LOD.
         gpu.set_stream_headroom(submit.saturating_add(wait) < 28_000);
@@ -250,8 +262,8 @@ impl Egl {
         if let Some(report) = self.stats.record(interval, submit, wait, gpu.stream_us) {
             // This is CPU-side diagnostics, not screen FPS. Record exact
             // quality/render resolution to catch accidental scale reductions.
-            let report=format!("{report} quality={} scale={:.3} render={}x{} surface={}x{} tris={} draws={} city_bytes={}",
-                game.quality,game.scale,gpu.res.0,gpu.res.1,width,height,gpu.triangles,gpu.draws,gpu.metro_gpu_bytes);
+            let report=format!("{report} quality={} scale={:.3} render={}x{} surface={}x{} tris={} draws={} city_bytes={} gpu_us={:?}",
+                game.quality,game.scale,gpu.res.0,gpu.res.1,width,height,gpu.triangles,gpu.draws,gpu.metro_gpu_bytes,game.gpu_us);
             if let Ok(line) = CString::new(report) {
                 __android_log_write(4, c"VeyraFrame".as_ptr(), line.as_ptr());
             }
@@ -263,6 +275,7 @@ impl Egl {
 impl Drop for Egl {
     fn drop(&mut self) {
         // GL deletes must run on this thread, while its context is current.
+        self.timer = None;
         self.gpu = None;
         unsafe {
             let d = self.display;

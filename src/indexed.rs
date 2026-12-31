@@ -28,23 +28,39 @@ impl GeometryBuilder{
     pub(crate) fn finish(self)->Geometry{self.g}
 }
 #[derive(Clone,Copy)]
-pub(crate) struct Chunk {pub(crate) bounds:Bounds,pub(crate) first:usize,pub(crate) count:usize,pub(crate) reflects_wet:bool,pub(crate) uses_wet:bool,pub(crate) terrain_class:u8,pub(crate) shadow_cutout:bool,pub(crate) color_cutout:bool,pub(crate) sub_first:usize,pub(crate) sub_count:usize}
+pub(crate) struct Chunk {pub(crate) bounds:Bounds,pub(crate) first:usize,pub(crate) count:usize,pub(crate) reflects_wet:bool,pub(crate) uses_wet:bool,pub(crate) terrain_class:u8,pub(crate) shadow_cutout:bool,pub(crate) color_cutout:bool,pub(crate) sub_first:usize,pub(crate) sub_count:usize,pub(crate) road_first:usize,pub(crate) road_count:usize}
 pub(crate) struct DrawTile {pub(crate) legacy:Tile,pub(crate) bounds:Bounds,pub(crate) chunks:Vec<Chunk>,pub(crate) terrain_class:u8,pub(crate) shadow_cutout:bool,pub(crate) color_cutout:bool}
+fn material_class(m:u8)->u8{
+    match m {40=>1,2|90|91=>2,100=>5,
+        1 if cfg!(feature="material-streams")=>7,
+        13 if cfg!(feature="material-streams")=>8,
+        10 if cfg!(feature="material-streams")=>9,
+        206 if cfg!(feature="material-streams")=>10,
+        207 if cfg!(feature="material-streams")=>11,
+        0 if cfg!(feature="material-streams")=>12,
+        9 if cfg!(feature="material-streams")=>13,
+        36 if cfg!(feature="material-streams")=>14,
+        17 if cfg!(feature="material-streams")=>15,
+        55 if cfg!(feature="material-streams")=>16,
+        17|25|32..=35|106=>0,
+        _ if cfg!(feature="material-streams")=>17,
+        _=>0}
+}
 #[derive(Default)]
 struct Flags {reflects:bool,uses:bool,class:Option<u8>,cutout:bool,color_cutout:bool}
 impl Flags{
     fn add(&mut self,m:u8){
         self.reflects|=!matches!(m,1|2|13|40|90|91|100);
         self.uses|=matches!(m,1|13|40);
-        let class=match m{40=>1,2|90|91=>2,100=>5,_=>0};
+        let class=material_class(m);
         self.class=Some(match self.class {None=>class,Some(c) if c==class=>class,_=>0});
         self.cutout|=m==17||m==106||(32..=35).contains(&m);
         // Material 25 has a fence/panel discard in the color shader only.
         self.color_cutout |= matches!(m,17|25|32..=35|106);
     }
-    fn chunk(self,bounds:Bounds,first:usize,count:usize)->Chunk{Chunk{bounds,first,count,reflects_wet:self.reflects,uses_wet:self.uses,terrain_class:self.class.unwrap_or(0),shadow_cutout:self.cutout,color_cutout:self.color_cutout,sub_first:0,sub_count:0}}
+    fn chunk(self,bounds:Bounds,first:usize,count:usize)->Chunk{Chunk{bounds,first,count,reflects_wet:self.reflects,uses_wet:self.uses,terrain_class:self.class.unwrap_or(0),shadow_cutout:self.cutout,color_cutout:self.color_cutout,sub_first:0,sub_count:0,road_first:0,road_count:0}}
 }
-pub(crate) struct PreparedWorld {pub(crate) geometry:Geometry,pub(crate) tiles:Vec<DrawTile>,pub(crate) meadow:Vec<crate::scenery::flora::Patch>,pub(crate) original_vertices:usize,pub(crate) micro_chunks:Vec<MicroChunk>}
+pub(crate) struct PreparedWorld {pub(crate) geometry:Geometry,pub(crate) tiles:Vec<DrawTile>,pub(crate) meadow:Vec<crate::scenery::flora::Patch>,pub(crate) original_vertices:usize,pub(crate) micro_chunks:Vec<MicroChunk>,pub(crate) road_ranges:Vec<(usize,usize,u8)>}
 
 impl Geometry {
  fn emit(&mut self,cache:&mut VertexTable,triangle:&[Vertex],bounds:&mut Bounds,flags:&mut Flags){
@@ -151,24 +167,74 @@ pub(crate) fn prepare(map:MapMesh,fine_culling:bool)->PreparedWorld{
     geometry.vertices.reserve_exact(count * 3 / 8);
     let mut out=Vec::with_capacity(tiles.len());
     let mut micro_chunks=Vec::with_capacity(if fine_culling { count / 160 } else { 0 });
-    for (legacy,block) in tiles.into_iter().zip(blocks){
-        // Winter terrain is already spatially confined by 48m LOD
-        // sectors. Use slightly wider batches there to cap Android draw
-        // calls; the original 16m grouping remains unchanged everywhere else.
-        let cell=if legacy.lod>=7 {32.}else{16.};
-        let mut chunks=geometry.append(&block.0,cell,1700,0.30);
-        let mut bounds=Bounds::empty();for c in &chunks{bounds.union(c.bounds);}
-        // Specialize only homogeneous parent tiles so tiny mixed batches do
-        // not pay repeated program switches. Preserve all subchunk culling.
-        let class=chunks.first().map_or(0,|c|c.terrain_class);
-        let terrain_class=if chunks.iter().all(|c|c.terrain_class==class){class}else{0};
-        let shadow_cutout=chunks.iter().any(|c|c.shadow_cutout);
-        if fine_culling{for c in &mut chunks{refine(&geometry,c,&mut micro_chunks);}}
-        let color_cutout=chunks.iter().any(|c|c.color_cutout);
-        out.push(DrawTile{legacy,bounds,chunks,terrain_class,shadow_cutout,color_cutout});
+    if cfg!(feature="material-streams") {
+        // Compile the same immutable world into material-major GPU pages.
+        // Only one temporary tile/class vector at a time; do not duplicate
+        // the whole scenery mesh in CPU memory.
+        out.extend(tiles.into_iter().map(|legacy|DrawTile{
+            legacy,bounds:Bounds::empty(),chunks:vec![],terrain_class:0,
+            shadow_cutout:false,color_cutout:false,
+        }));
+        let mut groups=vec![0u32;blocks.len()];
+        for (mask,block) in groups.iter_mut().zip(&blocks) {
+            for tri in block.0.chunks_exact(3){*mask|=1<<material_class(tri[2].c[3]);}
+        }
+        let mut scratch=Vec::new();
+        for class in 0..=17 {
+            for (i,block) in blocks.iter().enumerate() {
+                if groups[i]&(1<<class)==0 {continue;}
+                let cell=if out[i].legacy.lod>=7{32.}else{16.};
+                let data=if groups[i]==1<<class {&block.0[..]}else{
+                    scratch.clear();
+                    for tri in block.0.chunks_exact(3) {
+                        if material_class(tri[2].c[3])==class {scratch.extend_from_slice(tri);}
+                    }
+                    &scratch[..]
+                };
+                let mut chunks=geometry.append(data,cell,1700,0.30);
+                if fine_culling{for c in &mut chunks{refine(&geometry,c,&mut micro_chunks);}}
+                for c in &chunks{
+                    out[i].bounds.union(c.bounds);
+                    out[i].shadow_cutout|=c.shadow_cutout;
+                    out[i].color_cutout|=c.color_cutout;
+                }
+                out[i].chunks.append(&mut chunks);
+            }
+        }
+        for tile in &mut out {
+            let class=tile.chunks.first().map_or(0,|c|c.terrain_class);
+            tile.terrain_class=if tile.chunks.iter().all(|c|c.terrain_class==class){class}else{0};
+        }
+    } else {
+        for (legacy,block) in tiles.into_iter().zip(blocks){
+            let cell=if legacy.lod>=7 {32.}else{16.};
+            let mut chunks=geometry.append(&block.0,cell,1700,0.30);
+            let mut bounds=Bounds::empty();for c in &chunks{bounds.union(c.bounds);}
+            let class=chunks.first().map_or(0,|c|c.terrain_class);
+            let terrain_class=if chunks.iter().all(|c|c.terrain_class==class){class}else{0};
+            let shadow_cutout=chunks.iter().any(|c|c.shadow_cutout);
+            if fine_culling{for c in &mut chunks{refine(&geometry,c,&mut micro_chunks);}}
+            let color_cutout=chunks.iter().any(|c|c.color_cutout);
+            out.push(DrawTile{legacy,bounds,chunks,terrain_class,shadow_cutout,color_cutout});
+        }
+    }
+    let mut road_ranges=Vec::new();
+    if cfg!(feature="road-depth-prepass")&&!cfg!(feature="material-streams") {
+        for c in out.iter_mut().flat_map(|t|&mut t.chunks){
+            c.road_first=road_ranges.len();
+            let mut run:Option<(usize,usize)>=None;
+            for i in (c.first..c.first+c.count).step_by(3){
+                let m=geometry.vertices[geometry.indices[i+2] as usize].c[3];
+                if matches!(m,1|13|40) {
+                    if let Some((a,n))=run{run=Some((a,n+3));}else{run=Some((i,3));}
+                }else if let Some((a,n))=run.take(){road_ranges.push((a,n,0));}
+            }
+            if let Some((a,n))=run{road_ranges.push((a,n,0));}
+            c.road_count=road_ranges.len()-c.road_first;
+        }
     }
     assert_eq!(geometry.indices.len(),count);
-    PreparedWorld{geometry,tiles:out,meadow,original_vertices:count,micro_chunks}
+    PreparedWorld{geometry,tiles:out,meadow,original_vertices:count,micro_chunks,road_ranges}
 }
 
 #[cfg(test)]
@@ -206,9 +272,38 @@ mod tests {
 #[test]
 fn complete_world_fits_compact_indexed_storage_without_dropping_triangles(){
     let mut w=crate::road::World::new();let old=crate::scenery::build(&mut w);
+    fn digest(tris:impl Iterator<Item=[Vertex;3]>)->(u64,u64,u64) {
+        let (mut sum,mut mix,mut n)=(0u64,0u64,0u64);
+        for tri in tris {
+            use std::hash::{Hash,Hasher};
+            let mut h=std::collections::hash_map::DefaultHasher::new();
+            [key(tri[0]),key(tri[1]),key(tri[2])].hash(&mut h);
+            let x=h.finish();
+            sum=sum.wrapping_add(x);mix=mix.wrapping_add(x.rotate_left(23)^x.wrapping_mul(0x9e3779b185ebca87));
+            n+=1;
+        }
+        (sum,mix,n)
+    }
+    let original=digest(old.blocks.iter().flat_map(|b|b.0.chunks_exact(3).map(|t|[t[0],t[1],t[2]])));
     let count=old.count;let prepared=prepare(old,true);
+    let candidate=digest(prepared.geometry.indices.chunks_exact(3).map(|t|[0,1,2].map(|i|prepared.geometry.vertices[t[i] as usize])));
+    assert_eq!(original,candidate,"world triangle positions, normals or materials changed");
+    eprintln!("Exact triangle multiset checksum: {original:?}");
+
     assert_eq!(prepared.geometry.indices.len(),count);
     assert_eq!(prepared.original_vertices,count);
+    if cfg!(feature="road-depth-prepass")&&!cfg!(feature="material-streams"){
+        let actual=prepared.road_ranges.iter().map(|&(a,n,_)|{
+            assert_eq!(a%3,0);assert_eq!(n%3,0);
+            for ids in prepared.geometry.indices[a..a+n].chunks_exact(3){
+                assert!(matches!(prepared.geometry.vertices[ids[2] as usize].c[3],1|13|40));
+            }
+            n/3
+        }).sum::<usize>();
+        let expected=prepared.geometry.indices.chunks_exact(3).filter(|t|
+            matches!(prepared.geometry.vertices[t[2] as usize].c[3],1|13|40)).count();
+        assert_eq!(actual,expected,"depth-only pass must contain exactly the original opaque road triangles");
+    }
     let bytes=prepared.geometry.vertices.len()*20+prepared.geometry.indices.len()*4;
     let chunks:usize=prepared.tiles.iter().map(|t|t.chunks.len()).sum();
     let all_tri:usize=prepared.tiles.iter().flat_map(|t|&t.chunks).map(|c|c.count/3).sum();

@@ -14,7 +14,17 @@ class Gate(unittest.TestCase):
         self.assertFalse(summarize([i*33333333+50000000*(i//40) for i in range(3601)],120)["pass"])
     def test_release_missing_device_evidence_fails_closed(self):
         errors=verify([], [{"mode":m,"exact":True} for m in VISUAL],"x","phone")
-        self.assertEqual(len(errors),9)
+        self.assertEqual(len(errors),10)
+        self.assertTrue(any(e.startswith("spawn:") for e in errors))
+    def test_ultra_must_really_render_at_native_scale(self):
+        report={"scenario":"spawn","model":"phone","apk_sha256":"x","quality":2,
+                "device_start_epoch":1,"elapsed_s":120,"actual_present_ns":[i*33333333 for i in range(3601)],
+                "fixed_quality_confirmed":True,"quality_samples":[["2","1.000","1755x810","2340x1080"]]}
+        errors=verify([report],[{"mode":m,"exact":True} for m in VISUAL],"x","phone")
+        self.assertTrue(any(e=="spawn: 30fps/detail gate failed" for e in errors))
+        report["quality_samples"]=[["2","1.000","2340x1080","2340x1080"]]
+        errors=verify([report],[{"mode":m,"exact":True} for m in VISUAL],"x","phone")
+        self.assertFalse(any(e=="spawn: 30fps/detail gate failed" for e in errors))
     def test_invalid_latency(self):
         with self.assertRaises(ValueError):parse_latency("Surface not found")
 if __name__=="__main__":unittest.main()

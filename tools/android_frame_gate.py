@@ -53,7 +53,7 @@ def main():
     ap=argparse.ArgumentParser()
     ap.add_argument("--serial");ap.add_argument("--package",default="kz.veyra.drive")
     ap.add_argument("--layer");ap.add_argument("--seconds",type=int,default=300)
-    ap.add_argument("--scenario",required=True,choices=["city-rain","city-night","city-clear","quarry","forest","winter","bridge","garage","heat-soak"])
+    ap.add_argument("--scenario",required=True,choices=["spawn","city-rain","city-night","city-clear","quarry","forest","winter","bridge","garage","heat-soak"])
     ap.add_argument("--out",required=True,type=pathlib.Path)
     ap.add_argument("--quality",type=int,default=2,choices=[0,1,2])
     args=ap.parse_args()
@@ -92,8 +92,15 @@ def main():
     # Audit only at least the expected number of recent reports. Missing
     # diagnostics cannot silently qualify a build.
     expected=max(1,int(args.seconds*29/150*.90))
-    recent=matches[-expected:]
-    pure=len(recent)==expected and all(int(q)==args.quality and float(s)==1. for q,s,_,_ in recent) and len(set((r,s) for _,_,r,s in recent))==1
+    recent=matches
+    def exact_resolution(render,surface):
+        rw,rh=map(int,render.split("x"));sw,sh=map(int,surface.split("x"))
+        h=min(sh,(540,810,1080)[args.quality])
+        # Native renderer rounds the aspect-preserving width to nearest.
+        return rh==h and abs(rw-h*sw/sh)<=0.5+1e-5
+    pure=(len(recent)>=expected
+          and all(int(q)==args.quality and float(s)==1. and exact_resolution(r,z) for q,s,r,z in recent)
+          and len(set((r,z) for _,_,r,z in recent))==1)
     report={"model":model,"platform":platform,"package":args.package,"version":version.group(1) if version else None,
         "apk_sha256":sha,"scenario":args.scenario,"layer":layer,"refresh_periods_ns":sorted(periods),"polls":samples,
         "quality":args.quality,"fixed_quality_confirmed":pure,"present":result,"last_five_minutes":thermal,

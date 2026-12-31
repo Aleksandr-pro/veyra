@@ -1,0 +1,47 @@
+{
+  "physical_30fps_confirmed": false,
+  "publication_allowed": false,
+  "software_only": true,
+  "fallback_no_multidraw": false,
+  "results": [
+    {
+      "mode": "meridian-street-rain",
+      "reference": {
+        "frames": 12.0,
+        "mean_ms": 297.5,
+        "p50_ms": 297.3,
+        "p95_ms": 369.0,
+        "triangles": 371399.0,
+        "draws": 146.0,
+        "quality": 2,
+        "render": [
+          2340,
+          1080
+        ],
+        "image_sha256": "2b936646e73c0e551083819e1a781b1f84ff0a6afc2e1e4599e7bf13418b1761"
+      },
+      "candidate": {
+        "frames": 12.0,
+        "mean_ms": 288.6,
+        "p50_ms": 291.6,
+        "p95_ms": 335.8,
+        "triangles": 371399.0,
+        "draws": 146.0,
+        "quality": 2,
+        "render": [
+          2340,
+          1080
+        ],
+        "image_sha256": "2b936646e73c0e551083819e1a781b1f84ff0a6afc2e1e4599e7bf13418b1761"
+      },
+      "visual": {
+        "exact": true,
+        "changed_pixels": 0,
+        "above8_pixels": 0,
+        "max_channel_diff": 0,
+        "mean_channel_diff": 0.0
+      },
+      "reduction_percent": 2.991596638655458
+    }
+  ]
+}

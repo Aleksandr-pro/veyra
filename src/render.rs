@@ -26,6 +26,15 @@ impl WorldProgram {
     unsafe fn solid(winter:bool)->Self {
         Self::from_source(None,if winter{include_str!("../shaders/world.frag")}else{include_str!("../shaders/world_summer.frag")},true)
     }
+    unsafe fn balanced_dry(material:i32)->Self{
+        let original=include_str!("../shaders/world_summer.frag");
+        let mut src=original.to_owned();
+        for (a,b) in [("bool wet=dynamics.y>.5;","const bool wet=false;"),
+                      ("uniform int terrainQuality;","const int terrainQuality=1;"),
+                      ("if(sun.w>1.5)","if(false)"),
+                      ("dist>86.||sun.w<.5","dist>86.")]{assert!(src.contains(a));src=src.replace(a,b);}
+        Self::from_source(Some(material),&src,false)
+    }
     unsafe fn from_source(material:Option<i32>,original:&str,solid:bool)->Self {
         // Compile the exact same shader math with a constant material ID.
         // These are main-view-only opaque terrain variants. Constant-folding
@@ -49,7 +58,15 @@ impl WorldProgram {
             }
             src
         });
-        let p=Program::new(include_str!("../shaders/world.vert"),variant.as_deref().unwrap_or(original));
+        let vertex=include_str!("../shaders/world.vert");
+        let static_vertex=material.filter(|_| cfg!(feature="material-streams")).filter(|m|!matches!(m,20|32..=35|200..=205)).map(|_|{
+            let a=vertex.find(" float boatMat=").unwrap();
+            let b=vertex.find(" gl_Position=").unwrap();
+            let mut result=vertex.to_owned();
+            result.replace_range(a..b," float m=color.a*255.; materialId=int(m+.5);\n");
+            result
+        });
+        let p=Program::new(static_vertex.as_deref().unwrap_or(vertex),variant.as_deref().unwrap_or(original));
         p.sampler(c"grain", 0);
         p.sampler(c"shade", 1);
         p.sampler(c"mirror", 2);
@@ -86,6 +103,11 @@ pub struct Renderer {
     ground_scene:WorldProgram,
     winter_scene:WorldProgram,
     solid_scene:Option<WorldProgram>,
+    material_streams:Option<[WorldProgram;10]>,
+    balanced_dry:Option<[WorldProgram;4]>,
+    dry_fast:bool,
+    material_urban:bool,
+    winter_streams:Option<[WorldProgram;10]>,
     seasonal_solid:Option<WorldProgram>,
     seasonal:[WorldProgram;3],
     winter_active:bool,
@@ -127,6 +149,10 @@ pub struct Renderer {
     tile_bvh:Bvh,
     tile_candidates:Vec<usize>,
     map_commands:Vec<(usize,usize,u8)>,
+    road_ranges:Vec<(usize,usize,u8)>,
+    road_commands:Vec<(usize,usize,u8)>,
+    road_depth:Option<Program>,
+    map_order:Vec<(usize,usize,u8,u16)>,
     pub bvh_nodes:usize,
     pub bvh_rejected_tiles:usize,
     meadow_grid:std::collections::HashMap<(i32,i32),Vec<usize>>,
@@ -385,7 +411,10 @@ impl Renderer {
                 metro:crate::meridian::render::Metro::new(),metro_gpu_bytes:0,
                 #[cfg(not(target_arch = "wasm32"))]
                 stream_us: 0,
-                scene,road_scene,ground_scene,winter_scene,solid_scene:cfg!(feature="opaque-early-z").then(||WorldProgram::solid(false)),seasonal_solid:cfg!(feature="opaque-early-z").then(||WorldProgram::solid(true)),seasonal,winter_active:false,other_sky,
+                scene,road_scene,ground_scene,winter_scene,solid_scene:cfg!(any(feature="opaque-early-z",feature="material-streams")).then(||WorldProgram::solid(false)),seasonal_solid:cfg!(any(feature="opaque-early-z",feature="material-streams")).then(||WorldProgram::solid(true)),seasonal,winter_active:false,other_sky,
+                balanced_dry:cfg!(feature="dry-material-fast").then(||[40,90,1,13].map(|id|WorldProgram::balanced_dry(id))),dry_fast:false,material_urban:false,
+                material_streams:cfg!(feature="material-streams").then(||[1,13,10,206,207,0,9,36,17,55].map(|id|WorldProgram::new_material(Some(id)))),
+                winter_streams:cfg!(feature="material-streams").then(||[1,13,10,206,207,0,9,36,17,55].map(|id|WorldProgram::new_winter_material(Some(id)))) ,
                 sky,
                 post,winter_post,winter_ao,
                 // The AO depth attachment is required for strict image parity on
@@ -417,7 +446,9 @@ impl Renderer {
                 fx: Buffer::new(false),
                 empty,
                 tiles: vec![],micro_chunks:Vec::new(),
-                tile_bvh:Bvh::default(),tile_candidates:vec![],map_commands:vec![],bvh_nodes:0,bvh_rejected_tiles:0,
+                tile_bvh:Bvh::default(),tile_candidates:vec![],map_commands:vec![],road_commands:vec![],road_ranges:vec![],
+                road_depth:(cfg!(feature="road-depth-prepass")&&!cfg!(feature="material-streams")).then(||Program::new(include_str!("../shaders/world.vert"),"#version 300 es\nprecision highp float;void main(){}")),
+                map_order:vec![],bvh_nodes:0,bvh_rejected_tiles:0,
                 meadow_grid:std::collections::HashMap::new(),
                 meadow_candidates:vec![],
                 meadow_radius:0.,
@@ -523,10 +554,15 @@ impl Renderer {
         self.triangles += 4 * self.visible.len();
     }
     fn map_program(&self,class:u8)->&Program{
-        match class {1=>&self.road_scene.p,2=>&self.ground_scene.p,5=>&self.winter_scene.p,6=>&self.solid_scene.as_ref().unwrap().p,3=>&self.depth_solid,4=>&self.depth,_=>&self.scene.p}
+        if self.dry_fast {
+            if let Some(i)=match class{1=>Some(0),2=>Some(1),7=>Some(2),8=>Some(3),_=>None} {
+                return &self.balanced_dry.as_ref().unwrap()[i].p;
+            }
+        }
+        match class {1=>&self.road_scene.p,2=>&self.ground_scene.p,5=>&self.winter_scene.p,6|17=>&self.solid_scene.as_ref().unwrap().p,7..=16=>&self.material_streams.as_ref().unwrap()[(class-7) as usize].p,3=>&self.depth_solid,4=>&self.depth,_=>&self.scene.p}
     }
     unsafe fn setup_terrain_programs(&self,camera:&Camera,eye:Vec4,sun:Vec4,car:Vec4,dyns:Vec4,lamps:&[Vec4;4],mirror:Mat4,garage:Vec4,quarry:Vec4,weather:Vec4,urban_light:Vec4){
-        for p in [&self.road_scene,&self.ground_scene,&self.winter_scene].into_iter().chain(self.solid_scene.iter()){
+        for p in [&self.road_scene,&self.ground_scene,&self.winter_scene].into_iter().chain(self.solid_scene.iter()).chain(self.material_streams.iter().flatten()).chain(self.balanced_dry.iter().flatten()){
             p.p.bind();mat(p.vp,camera.vp);mat(p.model,Mat4::IDENTITY);
             vec(p.eye,eye);vec(p.sun,sun);vec(p.car,car);vec(p.dyns,dyns);vec(p.cockpit_light,Vec4::ZERO);
             mat(p.light,self.light);mat(p.p.loc(c"mirroredVP"),mirror);
@@ -534,9 +570,42 @@ impl Renderer {
             glUniform4fv(p.p.loc(c"lamps[0]"),4,lamps.as_ptr().cast());
             vec(p.p.loc(c"garageInfo"),garage);vec(p.p.loc(c"quarryInfo"),quarry);
             vec(p.p.loc(c"vehicleDirt"),Vec4::ZERO);vec(p.p.loc(c"winterWeather"),weather);
-            if self.solid_scene.as_ref().is_some_and(|q|std::ptr::eq(p,q)){vec(p.p.loc(c"urbanLight"),urban_light);}
+            let original_generic=self.solid_scene.as_ref().is_some_and(|q|std::ptr::eq(p,q))
+                ||self.material_streams.iter().flatten().any(|q|std::ptr::eq(p,q))
+                ||self.balanced_dry.as_ref().is_some_and(|q|q[2..].iter().any(|x|std::ptr::eq(p,x)));
+            if original_generic{vec(p.p.loc(c"urbanLight"),urban_light);}
         }
         self.scene.p.bind();
+    }
+    fn parent_visible(tile:&DrawTile,cam:&Camera,quality:usize,s:f32,c:f32,depth:bool,pass:u32)->bool {
+            let parent=&tile.legacy;
+            // Preserve the existing ranges, LOD cutovers and sea/garage
+            // reflection rules; tighten only actual visibility within them.
+            if parent.lod!=0 {
+                let distance=parent.lod_center.distance(cam.pos.xz());
+                if parent.lod>=7{
+                    let chosen=if parent.lod>=11{
+                        if distance<[150.,195.,240.][quality]{11}else{12}
+                    }else if distance<[82.,108.,142.][quality]{7}else if distance<[150.,195.,240.][quality]{9}else{8};
+                    if parent.lod!=chosen{return false;}
+                }else{
+                    let near=distance<[92.,128.,164.][quality];
+                    if matches!(parent.lod,1|3)!=near{return false;}
+                }
+            }
+            let delta=parent.center-cam.pos;let dist=delta.length();
+            if parent.center.x>500.&&parent.range==152.&&dist>[86.,122.,152.][quality]+parent.radius{return false;}
+            if pass==3&&parent.range<1000.&&(dist>parent.radius+132.||parent.range<160.){return false;}
+            if pass==2&&parent.range<1000.&&(dist>parent.radius+316.||parent.range<160.){return false;}
+            if pass==2&&parent.range<1000.&&parent.center.x<151.&&parent.center.z.abs()<277.{return false;}
+            if pass==1&&(parent.range<100.||parent.range>1000.||dist>parent.radius+105.){return false;}
+            if depth {
+                if parent.range<100.||parent.range>1000.||dist>parent.radius+118.{return false;}
+            }else{
+                let dot=cam.dir.dot(delta);let lateral=(delta.length_squared()-dot*dot).max(0.).sqrt();
+                if dist>parent.range+parent.radius||dot< -parent.radius||lateral*c-dot*s>parent.radius{return false;}
+            }
+        true
     }
     unsafe fn draw_map(&mut self, cam: &Camera, aspect: f32, depth: bool, pass: u32, clip:Vec4) {
         let mut bound_page=None;
@@ -547,49 +616,27 @@ impl Renderer {
         let (s,c)=(vertical*(1.+aspect*aspect).sqrt()).atan().sin_cos();
         let quality=self.quality.clamp(0,2)as usize;
         let mut run:Option<(usize,usize,u8)>=None;
-        self.map_commands.clear();
+        self.map_commands.clear();self.road_commands.clear();
+        self.map_order.clear();
         let mut draws=0usize;let mut tris=0usize;
         let mut visible=0usize;let mut culled=0usize;
         let (visited,rejected)=self.tile_bvh.query(frustum,&mut self.tile_candidates);
         self.bvh_nodes+=visited;self.bvh_rejected_tiles+=rejected;
         for &id in &self.tile_candidates {
             let tile=&self.tiles[id];
-            let parent=&tile.legacy;
-            // Preserve the existing ranges, LOD cutovers and sea/garage
-            // reflection rules; tighten only actual visibility within them.
-            if parent.lod!=0 {
-                let distance=parent.lod_center.distance(cam.pos.xz());
-                if parent.lod>=7{
-                    let chosen=if parent.lod>=11{
-                        if distance<[150.,195.,240.][quality]{11}else{12}
-                    }else if distance<[82.,108.,142.][quality]{7}else if distance<[150.,195.,240.][quality]{9}else{8};
-                    if parent.lod!=chosen{continue;}
-                }else{
-                    let near=distance<[92.,128.,164.][quality];
-                    if matches!(parent.lod,1|3)!=near{continue;}
-                }
-            }
-            let delta=parent.center-cam.pos;let dist=delta.length();
-            if parent.center.x>500.&&parent.range==152.&&dist>[86.,122.,152.][quality]+parent.radius{continue;}
-            if pass==3&&parent.range<1000.&&(dist>parent.radius+132.||parent.range<160.){continue;}
-            if pass==2&&parent.range<1000.&&(dist>parent.radius+316.||parent.range<160.){continue;}
-            if pass==2&&parent.range<1000.&&parent.center.x<151.&&parent.center.z.abs()<277.{continue;}
-            if pass==1&&(parent.range<100.||parent.range>1000.||dist>parent.radius+105.){continue;}
-            if depth {
-                if parent.range<100.||parent.range>1000.||dist>parent.radius+118.{continue;}
-            }else{
-                let dot=cam.dir.dot(delta);let lateral=(delta.length_squared()-dot*dot).max(0.).sqrt();
-                if dist>parent.range+parent.radius||dot< -parent.radius||lateral*c-dot*s>parent.radius{continue;}
-            }
+            if !Self::parent_visible(tile,cam,quality,s,c,depth,pass){continue;}
             let Some(tile_mask) = frustum.mask(tile.bounds, 63) else {
                 culled += tile.chunks.len();
                 continue;
             };
-            let class=if depth {if tile.shadow_cutout{4}else{3}}
+            let parent_class=if depth {if tile.shadow_cutout{4}else{3}}
                 else if pass==0{if tile.terrain_class==0&&!tile.color_cutout&&self.solid_scene.is_some() {6}else{tile.terrain_class}}else{0};
-            let mut emit = |offset: usize, size: usize| {
+            let mut emit = |offset: usize, size: usize, class:u8, bucket:u16| {
                 visible += 1;
                 tris += size / 3;
+                if cfg!(feature="front-to-back")&&self.material_streams.is_some()&&!depth&&pass==0{
+                    self.map_order.push((offset,size,class,bucket));return;
+                }
                 if let Some((first, count, old_class)) = run {
                     if first + count == offset && class == old_class {
                         run = Some((first, count + size, class));
@@ -606,11 +653,22 @@ impl Renderer {
                 _ => false,
             };
             for chunk in &tile.chunks {
+                let bucket=if cfg!(feature="front-to-back"){(chunk.bounds.distance_squared(cam.pos).sqrt()/32.).min(65535.) as u16}else{0};
+                let class=if self.material_streams.is_some()&&!depth&&pass==0 {
+                    if self.material_urban&&matches!(chunk.terrain_class,1|2|5)&&chunk.terrain_class!=parent_class {
+                        // Original mixed parent used generic urban tint;
+                        // retain that path rather than invent a material.
+                        0
+                    }else{chunk.terrain_class}
+                }else{parent_class};
                 let Some(mask) = frustum.mask(chunk.bounds, tile_mask) else {
                     culled += 1;
                     continue;
                 };
                 if clipped(chunk.bounds, chunk.reflects_wet) { culled += 1; continue; }
+                if self.road_depth.is_some()&&!depth&&pass==0 {
+                    self.road_commands.extend_from_slice(&self.road_ranges[chunk.road_first..chunk.road_first+chunk.road_count]);
+                }
                 let clip_boundary = match pass {
                     1 => true,
                     2 => chunk.bounds.lo.y < 0.,
@@ -622,13 +680,57 @@ impl Renderer {
                         if frustum.mask(c.bounds,mask).is_none() || clipped(c.bounds,c.reflects_wet) {
                             culled += 1;
                         } else {
-                            emit(c.first as usize,c.count as usize);
+                            emit(c.first as usize,c.count as usize,class,bucket);
                         }
                     }
-                } else { emit(chunk.first,chunk.count); }
+                } else { emit(chunk.first,chunk.count,class,bucket); }
             }
         }
         if let Some(command)=run{self.map_commands.push(command);}
+        // Group identical shader variants while preserving order inside each
+        // family. Only the opaque main map uses this path; shadow/reflections
+        // retain their existing command ordering.
+        if self.material_streams.is_some() {
+            if !self.map_order.is_empty(){
+                // Keep pipeline state and draw locality within coarse depth
+                // bands, but submit nearby opaque geometry before far layers.
+                self.map_order.sort_unstable_by_key(|&(first,_,class,bucket)| {
+                    // Road surface and paint are nearer than the terrain
+                    // underneath. Shade them first, so expensive terrain
+                    // PBR fragments covered by asphalt fail depth before
+                    // shading. Within a depth band, maintain one pipeline.
+                    let priority=match class{7=>0,8=>1,1=>2,17=>19,2|5=>20,0=>21,_=>class+2};
+                    (priority,bucket,first)
+                });
+                self.map_commands.extend(self.map_order.iter().map(|&(first,count,class,_)|(first,count,class)));
+            }else{self.map_commands.sort_by_key(|r|(r.2,r.0));}
+            // Merge adjacent intervals now that the material-major stream
+            // is in GPU address order. On GLES drivers without multidraw
+            // this still reduces individual draw submissions.
+            let mut write=0;
+            for read in 0..self.map_commands.len(){
+                let cur=self.map_commands[read];
+                if write>0 && self.map_commands[write-1].2==cur.2 &&
+                    self.map_commands[write-1].0+self.map_commands[write-1].1==cur.0 {
+                    self.map_commands[write-1].1+=cur.1;
+                } else {self.map_commands[write]=cur;write+=1;}
+            }
+            self.map_commands.truncate(write);
+        }
+        #[cfg(not(target_arch="wasm32"))]
+        if let Some(prepass)=&self.road_depth {
+            if !self.road_commands.is_empty() {
+                prepass.bind();mat(prepass.loc(c"vp"),cam.vp);
+                mat(prepass.loc(c"model"),Mat4::IDENTITY);
+                // Only existing opaque road triangles. The original shader
+                // has no discard/animation for IDs 1,13,40 in the main pass.
+                // Same draw order for all color writes, no replacement mesh.
+                glColorMask(0,0,0,0);
+                tris+=self.road_commands.iter().map(|r|r.1/3).sum::<usize>();
+                draws+=self.map.ranges(&self.road_commands,&mut bound_page);
+                glColorMask(1,1,1,1);
+            }
+        }
         let mut start=0;
         while start<self.map_commands.len(){
             let class=self.map_commands[start].2;
@@ -702,7 +804,7 @@ impl Renderer {
         self.map_chunks=prepared.tiles.iter().map(|t|t.chunks.len()).sum();
         self.map.set(&prepared.geometry);
         self.map_gpu_bytes=self.map.bytes();
-        self.tiles=prepared.tiles;self.micro_chunks=prepared.micro_chunks;
+        self.tiles=prepared.tiles;self.micro_chunks=prepared.micro_chunks;self.road_ranges=prepared.road_ranges;
         self.tile_bvh=Bvh::new(&self.tiles.iter().map(|t|t.bounds).collect::<Vec<_>>());
         self.meadow=prepared.meadow;
         for (i,p) in self.meadow.iter().enumerate(){
@@ -750,6 +852,7 @@ impl Renderer {
                 std::mem::swap(&mut self.road_scene,&mut self.seasonal[1]);
                 std::mem::swap(&mut self.ground_scene,&mut self.seasonal[2]);
                 std::mem::swap(&mut self.solid_scene,&mut self.seasonal_solid);
+                std::mem::swap(&mut self.material_streams,&mut self.winter_streams);
                 std::mem::swap(&mut self.sky,&mut self.other_sky);
                 self.winter_active=winter;
             }
@@ -821,6 +924,8 @@ impl Renderer {
             let storm=if g.world.wet {0.85+0.15*(g.clock*0.18).sin()}else{0.10+0.07*(g.clock*0.12).sin()};
             let weather=vec4(cold,storm*cold,0.,0.);
             let wet = (film>0.08||night>0.36)&&cold<0.25;
+            self.dry_fast=self.balanced_dry.is_some()&&quality==1&&!wet&&!winter;
+            self.material_urban=urban>0.;
             let main_frustum=Frustum::from_matrix(cam.vp);
             // Those three road materials are the only clients of the local
             // wet mirror. Their shader samples the rendered reflection only

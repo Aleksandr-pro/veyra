@@ -1,0 +1,86 @@
+{
+  "physical_30fps_confirmed": false,
+  "publication_allowed": false,
+  "software_only": true,
+  "fallback_no_multidraw": false,
+  "results": [
+    {
+      "mode": "start",
+      "reference": {
+        "frames": 12.0,
+        "mean_ms": 258.6,
+        "p50_ms": 265.7,
+        "p95_ms": 321.2,
+        "triangles": 296609.0,
+        "draws": 33.0,
+        "quality": 1,
+        "render": [
+          1755,
+          810
+        ],
+        "image_sha256": "ee6c553fd15d03d3f58e1b17c49b8a64bf2a209063506e35ab11b4427979d3df"
+      },
+      "candidate": {
+        "frames": 12.0,
+        "mean_ms": 221.5,
+        "p50_ms": 220.2,
+        "p95_ms": 256.3,
+        "triangles": 296609.0,
+        "draws": 58.0,
+        "quality": 1,
+        "render": [
+          1755,
+          810
+        ],
+        "image_sha256": "ee6c553fd15d03d3f58e1b17c49b8a64bf2a209063506e35ab11b4427979d3df"
+      },
+      "visual": {
+        "exact": true,
+        "changed_pixels": 0,
+        "above8_pixels": 0,
+        "max_channel_diff": 0,
+        "mean_channel_diff": 0.0
+      },
+      "reduction_percent": 14.346481051817484
+    },
+    {
+      "mode": "start",
+      "reference": {
+        "frames": 12.0,
+        "mean_ms": 451.6,
+        "p50_ms": 448.1,
+        "p95_ms": 571.2,
+        "triangles": 297973.0,
+        "draws": 33.0,
+        "quality": 2,
+        "render": [
+          2340,
+          1080
+        ],
+        "image_sha256": "7c76a4848dceca844f8a488ccfac55157bab7f67931c08ac4c4e34638fd38ffd"
+      },
+      "candidate": {
+        "frames": 12.0,
+        "mean_ms": 300.6,
+        "p50_ms": 307.3,
+        "p95_ms": 332.2,
+        "triangles": 297973.0,
+        "draws": 58.0,
+        "quality": 2,
+        "render": [
+          2340,
+          1080
+        ],
+        "image_sha256": "7c76a4848dceca844f8a488ccfac55157bab7f67931c08ac4c4e34638fd38ffd"
+      },
+      "visual": {
+        "exact": true,
+        "changed_pixels": 0,
+        "above8_pixels": 0,
+        "max_channel_diff": 0,
+        "mean_channel_diff": 0.0
+      },
+      "reduction_percent": 33.436669619131976
+    }
+  ]
+}

@@ -12,6 +12,10 @@ crate-type = ["cdylib","rlib"]
 asset-baker = []
 engine-probe = []
 opaque-early-z = []
+material-streams = []
+dry-material-fast = []
+front-to-back = []
+road-depth-prepass = []
 
 [dependencies]
 glam = "=0.30.5"

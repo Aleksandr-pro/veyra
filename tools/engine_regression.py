@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 SCENES = (
-    "start", "wetpad", "mygarage-glass-north", "drivecabin",
+    "start", "start-ultra", "wetpad", "mygarage-glass-north", "drivecabin",
     "taiga-quarry-ultra", "winter-forest-ultra", "winter-storm",
     "meridian-street-detail", "meridian-street-night",
     "meridian-street-rain", "meridian-restaurant-lumen-parking", "harbor-marina",

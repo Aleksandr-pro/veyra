@@ -79,6 +79,8 @@ extern "C" {
     fn raw_glActiveTexture(t: u32);
     pub fn glViewport(x: i32, y: i32, w: i32, h: i32);
     pub fn glClear(mask: u32);
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn glColorMask(r:u8,g:u8,b:u8,a:u8);
     #[link_name = "glEnable"]
     fn raw_glEnable(t: u32);
     #[link_name = "glDisable"]

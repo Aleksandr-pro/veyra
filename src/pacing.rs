@@ -2,31 +2,29 @@
 //! All times are monotonic nanoseconds. No sleeping in the input handler.
 const PERIOD: u64 = 1_000_000_000 / 30;
 const EARLY: u64 = 2_000_000;
-const WATCHDOG: u64 = 4_000_000;
 
 #[derive(Default)]
 pub(crate) struct Cadence {
     next: Option<u64>,
-    fallback: bool,
 }
 
 impl Cadence {
     // None means render. Otherwise return a timeout for the Android looper.
     // The wakeup may be a touch, a lifecycle command, a vsync or a timeout.
     pub(crate) fn poll(&mut self, now: u64, pulse: bool, has_vsync: bool) -> Option<i32> {
-        if pulse { self.fallback = false; }
         let next = self.next.unwrap_or(now);
-        if self.next.is_some() {
-            let wait_for_vsync = has_vsync && !self.fallback;
-            let deadline = if wait_for_vsync { next + WATCHDOG } else { next };
-            if now < deadline && !(pulse && now + EARLY >= next) {
-                return Some((deadline - now).div_ceil(1_000_000) as i32);
-            }
-            if wait_for_vsync && !pulse { self.fallback = true; }
+        // EGL already synchronizes swap with Android's compositor. Never
+        // require a second vsync callback after the monotonic deadline:
+        // delayed looper callbacks under GPU load would cost another refresh.
+        // A timely pulse may wake up to 2ms early, but a missing pulse cannot
+        // delay an already-due frame.
+        let early = pulse && has_vsync && now.saturating_add(EARLY) >= next;
+        if self.next.is_some() && now < next && !early {
+            return Some((next - now).div_ceil(1_000_000) as i32);
         }
         // Keep the fractional phase at 60/90/120 Hz. After an overrun, never
         // launch a series of catch-up frames that would fill the swap queue.
-        self.next = Some(if now.saturating_sub(next) > PERIOD / 3 {
+        self.next = Some(if now.saturating_sub(next) >= PERIOD / 3 {
             now + PERIOD
         } else {
             next + PERIOD
@@ -101,10 +99,10 @@ mod tests {
     }
 
     #[test]
-    fn stalls_reanchor_and_watchdog_has_no_busy_loop() {
+    fn stalls_reanchor_and_timer_has_no_busy_loop() {
         let mut c = Cadence::default();
         assert_eq!(c.poll(0,false,true), None);
-        assert_eq!(c.poll(1,false,true), Some(38));
+        assert_eq!(c.poll(1,false,true), Some(34));
         assert_eq!(c.poll(38_000_000,false,true), None);
         assert_eq!(c.poll(39_000_000,false,true), Some(28));
         assert_eq!(c.poll(400_000_000,true,true), None);
@@ -113,6 +111,35 @@ mod tests {
         let mut fallback = Cadence::default();
         let count = (0..1000).filter(|i| fallback.poll(i*1_000_000,false,false).is_none()).count();
         assert_eq!(count, 30);
+    }
+
+    #[test]
+    fn missing_or_delayed_vsync_never_adds_a_refresh_to_busy_frames() {
+        for _hz in [60u64, 90, 120] {
+            let mut c=Cadence::default();
+            let mut now=0;
+            let mut frames=Vec::new();
+            while frames.len()<300 {
+                if let Some(wait)=c.poll(now,false,true) {
+                    now+=wait as u64*1_000_000;
+                } else {
+                    frames.push(now);
+                    // Simulated render/eglSwapBuffers occupancy. Sometimes it
+                    // exceeds budget; do not sleep another refresh afterwards.
+                    now+=if frames.len()%19==0 {42_000_000} else {26_000_000};
+                }
+            }
+            assert!(frames.windows(2).all(|x|x[1]-x[0]<=43_000_000));
+        }
+    }
+
+    #[test]
+    fn exact_deadline_is_not_blocked_by_a_stale_choreographer() {
+        let mut c=Cadence::default();
+        assert_eq!(c.poll(0,false,true),None);
+        assert_eq!(c.poll(PERIOD-1,false,true),Some(1));
+        assert_eq!(c.poll(PERIOD,false,true),None);
+        assert_eq!(c.poll(PERIOD*2,false,true),None);
     }
 
     #[test]

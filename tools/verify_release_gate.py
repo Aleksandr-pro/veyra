@@ -3,8 +3,8 @@
 Linux/software-rendering numbers are explicitly not acceptable as device proof."""
 import argparse,json,pathlib,collections
 from android_frame_gate import summarize
-SCENES={"city-rain","city-night","city-clear","quarry","forest","winter","bridge","garage","heat-soak"}
-VISUAL={"start","wetpad","mygarage-glass-north","drivecabin","taiga-quarry-ultra","winter-forest-ultra",
+SCENES={"spawn","city-rain","city-night","city-clear","quarry","forest","winter","bridge","garage","heat-soak"}
+VISUAL={"start","start-ultra","wetpad","mygarage-glass-north","drivecabin","taiga-quarry-ultra","winter-forest-ultra",
         "winter-storm","meridian-street-detail","meridian-street-night","meridian-street-rain",
         "meridian-restaurant-lumen-parking","harbor-marina","x6-garage","x6-rain"}
 def verify(reports,visual,apk_sha,model):
@@ -28,7 +28,14 @@ def verify(reports,visual,apk_sha,model):
             errors.append(f"{scene}: insufficient test duration");continue
         result=summarize(ts,elapsed)
         samples=r.get("quality_samples",[])
-        if not result["pass"] or not r.get("fixed_quality_confirmed") or not samples or any(q!="2" or float(s)!=1. for q,s,_,_ in samples):
+        def exact_ultra(sample):
+            try:
+                q,s,render,surface=sample
+                rw,rh=map(int,render.split("x"));sw,sh=map(int,surface.split("x"))
+                h=min(sh,1080)
+                return q=="2" and float(s)==1. and rh==h and abs(rw-h*sw/sh)<=0.5+1e-5
+            except (ValueError,TypeError,ZeroDivisionError):return False
+        if not result["pass"] or not r.get("fixed_quality_confirmed") or not samples or not all(exact_ultra(s) for s in samples):
             errors.append(f"{scene}: 30fps/detail gate failed");continue
         if scene=="heat-soak":
             last=max(ts)

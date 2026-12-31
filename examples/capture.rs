@@ -527,14 +527,7 @@ fn main() {
             let spawn=if mode=="winter-lake"{point}else{p.pos};
             game.car=physics::Car::on_surface(&game.world,spawn,road::heading(p.dir)+turn);
             if mode=="winter-forest-eco"||mode=="winter-forest-ultra" {
-                game.frame(&mut renderer,w as u32,h as u32,0.);
-                game.pause();
-                let unit=(h as f32/720.).min(w as f32/1040.);
-                for i in 0..if mode.ends_with("-eco"){2}else{1}{
-                    game.touch(65+i,w as f32*0.5,h as f32*0.5+61.*unit,true);
-                    game.touch(65+i,w as f32*0.5,h as f32*0.5+61.*unit,false);
-                }
-                if game.paused{game.pause();}
+                game.select_graphics_quality(if mode.ends_with("-eco"){0}else{2});
             }
             if mode=="winter-spray"{
                 game.key(8,true);game.key(8,false);game.key(0,true);
@@ -574,14 +567,7 @@ fn main() {
             game.car=physics::Car::on_surface(&game.world,spawn,heading);
             for _ in 0..180 {game.advance(physics::DT);}
             if mode=="taiga-earth-eco"||mode=="taiga-earth-ultra"||mode=="taiga-quarry-eco"||mode=="taiga-quarry-ultra" {
-                game.frame(&mut renderer,w as u32,h as u32,0.);
-                game.pause();
-                let unit=(h as f32/720.).min(w as f32/1040.);
-                for i in 0..if mode.ends_with("-eco"){2}else{1}{
-                    game.touch(65+i,w as f32*0.5, h as f32*0.5+61.*unit,true);
-                    game.touch(65+i,w as f32*0.5, h as f32*0.5+61.*unit,false);
-                }
-                if game.paused{game.pause();}
+                game.select_graphics_quality(if mode.ends_with("-eco"){0}else{2});
             }
             if orbit!=0. {
                 game.frame(&mut renderer,w as u32,h as u32,0.);
@@ -949,10 +935,7 @@ fn main() {
                         peak=peak.max(renderer.triangles);
                     }
                     if pass<2 {
-                        game.pause();
-                        let unit=(h as f32/720.).min(w as f32/1040.);
-                        let x=w as f32*0.5;let y=h as f32*0.5+61.*unit;
-                        game.touch(19,x,y,true);game.touch(19,x,y,false);game.pause();
+                        game.key(13,true);game.key(13,false);
                     }
                 }
                 timings.sort_by(f64::total_cmp);
@@ -967,7 +950,14 @@ fn main() {
         if mode == "high" {
             game.key(6, true);
         }
+        if mode=="start-ultra"{game.select_graphics_quality(2);}
+        if mode=="start-eco"{game.select_graphics_quality(0);}
+        if let Ok(raw)=std::env::var("VEYRA_CAPTURE_QUALITY"){
+            let q=raw.parse::<i32>().expect("capture quality 0,1,2");
+            assert!((0..=2).contains(&q));game.select_graphics_quality(q);
+        }
         game.frame(&mut renderer, w as u32, h as u32, 0.);
+        eprintln!("Capture quality={} render={}x{} surface={}x{}",game.graphics_quality(),renderer.res.0,renderer.res.1,w,h);
         assert_eq!(glGetError(), 0);
         let mut pixels = vec![0u8; (w * h * 4) as usize];
         glReadPixels(0, 0, w, h, 0x1908, 0x1401, pixels.as_mut_ptr());

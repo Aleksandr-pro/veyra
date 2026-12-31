@@ -20,6 +20,8 @@ mod indexed;
 mod vertex_table;
 #[cfg(any(target_os = "android", test))]
 mod pacing;
+#[cfg(target_os="android")]
+mod gpu_timer;
 pub mod road;
 pub mod meridian;
 pub mod terrain;
@@ -114,6 +116,12 @@ pub struct Game {
     audio: sound::Audio,
     muted: bool,
     fps: f32,
+    #[cfg(target_os="android")]
+    gpu_us: Option<u32>,
+    #[cfg(target_os="android")]
+    cpu_us: u32,
+    #[cfg(target_os="android")]
+    swap_us: u32,
     perf_time: f32,
     perf_n: u32,
     slow: u32,
@@ -171,6 +179,12 @@ impl Game {
             audio: sound::Audio::new(),
             muted: false,
             fps: 0.,
+            #[cfg(target_os="android")]
+            gpu_us: None,
+            #[cfg(target_os="android")]
+            cpu_us: 0,
+            #[cfg(target_os="android")]
+            swap_us: 0,
             perf_time: 0.,
             perf_n: 0,
             slow: 0,
@@ -317,6 +331,15 @@ impl Game {
         }
         self.keys |= 1 << id;
     }
+    /// Set the graphics preset without changing authored assets. Both
+    /// the real settings menu and the native test harness use this path.
+    pub fn select_graphics_quality(&mut self, quality:i32) {
+        self.quality=quality.clamp(0,2);
+        self.scale=1.;
+        self.fast=0;
+        self.slow=0;
+    }
+    pub fn graphics_quality(&self)->i32{self.quality}
     /// One-shot request consumed by the Android native activity. It is
     /// intentionally independent from steering and simulation state.
     pub fn take_update_request(&mut self) -> bool {
@@ -434,7 +457,7 @@ impl Game {
                     Some(PauseAction::Drift) => self.reset(2),
                     Some(PauseAction::Map) => {self.suspend();self.map_open=true;}
                     Some(PauseAction::Weather) => self.weather(),
-                    Some(PauseAction::Graphics) => {self.quality=(self.quality+1)%3;self.scale=1.;self.fast=0;self.slow=0;}
+                    Some(PauseAction::Graphics) => self.select_graphics_quality((self.quality+1)%3),
                     Some(PauseAction::Sound) => self.muted=!self.muted,
                     Some(PauseAction::Stats) => self.stats=!self.stats,
                     Some(PauseAction::Vibration) => self.vibration=!self.vibration,
@@ -643,7 +666,7 @@ impl Game {
         }
         self.unit = next_unit;
         self.layout = next_layout;
-        if !self.paused && dt > 0. && dt < 0.35 {
+        if !self.paused && dt.is_finite() && dt > 0. {
             self.perf_time += dt;
             self.perf_n += 1;
             if self.perf_time >= 1.2 {
