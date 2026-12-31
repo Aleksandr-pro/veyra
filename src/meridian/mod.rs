@@ -452,7 +452,21 @@ pub(crate) fn engine2_parked()->Vec<traffic::Visible>{
     (0..196).flat_map(|i|street::parking(&address(i))).map(|a|traffic::Visible{pos:a.pos,yaw:a.yaw,id:a.id,angle:0.,brake:0.}).collect()
 }
 
+
+/// Same source sectors, distances, ordering and Ultra rings as the combined
+/// migration mesh, but individually addressable for persistent GPU residency.
 #[cfg(feature="vulkan-lab")]
-pub(crate) fn engine2_city_tier_key(eye:Vec3)->Vec<i8>{
-    (0..SECTORS).map(|id|render::engine2_initial_tier(center(id).distance(eye.xz()),2)).collect()
+pub(crate) fn engine2_city_specs(eye:Vec3)->Vec<(usize,u8,f32)>{
+    let mut order=(0..SECTORS).map(|id|(id,center(id).distance(eye.xz()))).collect::<Vec<_>>();
+    order.sort_unstable_by(|a,b|a.1.total_cmp(&b.1));
+    order.into_iter().filter_map(|(id,d)|{
+        let tier=render::engine2_initial_tier(d,2);
+        (tier>=0).then_some((id,tier as u8,d))
+    }).collect()
+}
+#[cfg(feature="vulkan-lab")]
+pub(crate) fn engine2_prepare_city_sector(id:usize,tier:u8)->(crate::indexed::Geometry,Vec<crate::engine2::culling::Candidate>){
+    let p=stream_mesh::prepare_botanical(id,tier);
+    let commands=p.ranges.iter().map(|r|crate::engine2::culling::Candidate::new(r.bounds.lo,r.bounds.hi,r.count as u32,r.first as u32)).collect();
+    (p.opaque,commands)
 }

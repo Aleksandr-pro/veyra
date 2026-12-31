@@ -4,14 +4,6 @@ use super::super::wsi::{FrameOutcome, Presenter};
 use super::*;
 use crate::meridian::traffic::Visible;
 
-struct CityMesh<'a> {
-    key: Vec<i8>,
-    origin: Vec3,
-    mesh: gpu::GpuMesh<'a>,
-    ranges: Vec<Candidate>,
-    distances: Vec<f32>,
-}
-
 #[derive(Default)]
 struct ProfileWindow {
     count: u64,
@@ -57,7 +49,7 @@ pub(crate) struct LiveRenderer<'a> {
     display: gpu::DisplayGpu<'a>,
     vk: gpu::MaterialRenderer<'a>,
     common: gpu::GpuMesh<'a>,
-    city: Option<CityMesh<'a>>,
+    city: Option<gpu::CityArena<'a>>,
     prepared: indexed::PreparedWorld,
     surfaces: SurfaceGeometry,
     geometry: ActorGeometry,
@@ -163,33 +155,13 @@ impl<'a> LiveRenderer<'a> {
         };
         let (view, s) = actors::live_snapshot(game, family, w, h, &self.parked);
         let (mesh, ranges, distances, shadows) = if family == Family::City {
-            let key = crate::meridian::engine2_city_tier_key(view.eye);
-            if self.city.as_ref().is_none_or(|m| m.key != key) {
-                let (g, ranges, distances) =
-                    crate::meridian::engine2_opaque_geometry_botanical(view.eye, true);
-                let mesh = self.vk.mesh(&g)?;
-                self.city = Some(CityMesh {
-                    key,
-                    origin: view.eye,
-                    mesh,
-                    ranges,
-                    distances,
-                });
+            let arena = self.city.get_or_insert_with(gpu::CityArena::default);
+            let frame = self.vk.stream_city(arena, view.eye)?;
+            if frame.changed {
                 self.city_uploads += 1;
             }
-            let city = self.city.as_ref().unwrap();
-            // Lower bound on current sector distance; does not prematurely
-            // reject reflection casters while the cached layout is reused.
-            let moved = city.origin.xz().distance(view.eye.xz());
-            (
-                &city.mesh,
-                city.ranges.clone(),
-                city.distances
-                    .iter()
-                    .map(|d| (d - moved).max(0.))
-                    .collect::<Vec<_>>(),
-                city.ranges.clone(),
-            )
+            let shadows = frame.ranges.clone();
+            (arena.mesh()?, frame.ranges, frame.distances, shadows)
         } else {
             self.city = None;
             (
@@ -235,7 +207,12 @@ impl<'a> LiveRenderer<'a> {
         if self.profile.count < 30 {
             return None;
         }
-        Some(std::mem::take(&mut self.profile).report())
+        let mut report = std::mem::take(&mut self.profile).report();
+        if let Some(city) = &self.city {
+            let s = city.stats();
+            report+=&format!(" city_batches={} city_added={} city_evicted={} city_upload_bytes={} city_growths={} city_resident={} city_resident_bytes={} city_capacity_bytes={}",s.batches,s.added,s.evicted,s.uploaded_bytes,s.growths,s.resident_sectors,s.resident_bytes,s.capacity_bytes);
+        }
+        Some(report)
     }
     pub(crate) fn suspend(&mut self) -> LabResult<()> {
         self.presenter.suspend()?;
@@ -400,5 +377,103 @@ pub fn verify_live_runtime() -> LabResult<()> {
         total += actual.presented;
     }
     println!("PASS live continuous native runtime {total} presents");
+    Ok(())
+}
+
+/// Compare actual Vulkan pixels against the old combined city mesh while
+/// crossing multiple tier boundaries. No GLES or interface mockup.
+#[cfg(target_os = "linux")]
+pub fn verify_city_residency() -> LabResult<()> {
+    let ctx = Context::headless_present()?;
+    let mut game = crate::Game::new();
+    let (w, h) = (960, 540);
+    let mut live = LiveRenderer::new(&ctx, &mut game, w, h)?;
+    let mut arena = gpu::CityArena::default();
+    let mut previous = arena.stats();
+    let mut edits = 0;
+    let mut exact = 0;
+    for (i, z) in [-500., -2160., -2205., -2250., -2250., -2160.]
+        .into_iter()
+        .enumerate()
+    {
+        game.place_car(glam::vec2(106., z), 0., crate::physics::Vehicle::X6);
+        game.climate.preset(5);
+        let (view, s) = actors::live_snapshot(&game, Family::City, w, h, &live.parked);
+        let frame = live.vk.stream_city(&mut arena, view.eye)?;
+        let current = arena.stats();
+        if i == 4 {
+            if frame.changed || current.uploaded_bytes != previous.uploaded_bytes {
+                return Err("unchanged city camera uploaded geometry".into());
+            }
+        } else if i > 1 && frame.changed {
+            let added = current.added - previous.added;
+            if added == 0 || added >= current.resident_sectors as u64 {
+                return Err("sector boundary rebuilt the complete city".into());
+            }
+            edits += 1;
+        }
+        let (g, refs, dist) = crate::meridian::engine2_opaque_geometry_botanical(view.eye, true);
+        if refs.len() != frame.ranges.len() || dist != frame.distances {
+            return Err("sector selection differs from original".into());
+        }
+        let old = live.vk.mesh(&g)?;
+        let plan = FramePlan::for_car(
+            &game.world,
+            &live.prepared,
+            &live.surfaces,
+            view,
+            &refs,
+            &dist,
+            Some(&s.car),
+        );
+        let passes = ActorPasses::new(&plan, &s, &live.geometry);
+        live.vk.set_grass(&live.grass.frame(&plan))?;
+        live.vk.set_particles(&live.effects.frame(&plan))?;
+        live.vk.set_decals(&DecalFrame::from_game(&game, &plan))?;
+        live.vk
+            .set_final(&FinalFrame::from_game(&game, &plan, w, h, true, true))?;
+        let a = live
+            .vk
+            .render_actor_frame(&old, &refs, &refs, &plan, &passes, true)?;
+        let plan = FramePlan::for_car(
+            &game.world,
+            &live.prepared,
+            &live.surfaces,
+            view,
+            &frame.ranges,
+            &frame.distances,
+            Some(&s.car),
+        );
+        let b = live.vk.render_actor_frame(
+            arena.mesh()?,
+            &frame.ranges,
+            &frame.ranges,
+            &plan,
+            &passes,
+            true,
+        )?;
+        let different = a
+            .chunks_exact(4)
+            .zip(b.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        if different != 0 {
+            return Err(format!(
+                "city residency changed {different} pixels at pose {i}"
+            ));
+        }
+        exact += 1;
+        println!("CITY_ARENA pose={i} resident={} reused={} added={} evicted={} uploaded_bytes={} resident_bytes={} capacity_bytes={} growths={} different_pixels={different}",current.resident_sectors,current.resident_sectors as u64-(current.added-previous.added),current.added-previous.added,current.evicted-previous.evicted,current.uploaded_bytes-previous.uploaded_bytes,current.resident_bytes,current.capacity_bytes,current.growths);
+        previous = current;
+    }
+    if edits < 2 {
+        return Err("test did not cross enough city tier boundaries".into());
+    }
+    if previous.growths < 2 {
+        return Err("approach-to-city test did not trigger arena growth".into());
+    }
+    println!(
+        "PASS city sector GPU residency {exact} exact frames, {edits} partial tier transitions"
+    );
     Ok(())
 }

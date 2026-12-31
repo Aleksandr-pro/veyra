@@ -22,7 +22,7 @@ mod particles;
 mod final_render;
 mod live;
 #[cfg(target_os="linux")]
-pub use live::verify_live_runtime;
+pub use live::{verify_live_runtime,verify_city_residency};
 #[cfg(all(target_os="android",feature="android-vulkan-live"))]
 pub(crate) use live::AndroidWindow;
 pub use actors::render_offscreen_final_scene;

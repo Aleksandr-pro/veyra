@@ -1,6 +1,8 @@
 use super::super::Buffer;
 use super::*;
 mod actors_gpu;
+mod city_arena;
+pub(super) use city_arena::CityArena;
 mod final_gpu;
 mod surfaces;
 mod timing;
@@ -1937,6 +1939,21 @@ impl<'a> MaterialRenderer<'a> {
             .as_mut()
             .ok_or("grass not enabled")?
             .prepare(self.ctx, frame)
+    }
+    pub(super) fn stream_city(
+        &mut self,
+        arena: &mut CityArena<'a>,
+        eye: Vec3,
+    ) -> LabResult<city_arena::CityFrame> {
+        let frame = arena.update(self.ctx, &mut self.upload.0, eye)?;
+        if frame.changed {
+            self.mesh_generation = self
+                .mesh_generation
+                .checked_add(1)
+                .ok_or("mesh generation exhausted")?;
+            arena.set_generation(self.mesh_generation);
+        }
+        Ok(frame)
     }
     pub(super) fn mesh(&mut self, g: &Geometry) -> LabResult<GpuMesh<'a>> {
         let mut mesh = GpuMesh::upload(self.ctx, &mut self.upload, g)?;

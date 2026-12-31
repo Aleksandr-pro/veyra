@@ -1,0 +1,86 @@
+{
+  "stage": "10C",
+  "test_count": 216,
+  "regression_frames_exact": 64,
+  "actual_city_frames_exact": 6,
+  "partial_tier_transitions": 3,
+  "poses": [
+    {
+      "pose": 0,
+      "resident": 129,
+      "reused": 0,
+      "added": 129,
+      "evicted": 0,
+      "uploaded_bytes": 2136104,
+      "resident_bytes": 2136104,
+      "capacity_bytes": 2686976,
+      "growths": 1,
+      "different_pixels": 0
+    },
+    {
+      "pose": 1,
+      "resident": 209,
+      "reused": 73,
+      "added": 136,
+      "evicted": 56,
+      "uploaded_bytes": 15330020,
+      "resident_bytes": 16351292,
+      "capacity_bytes": 18874368,
+      "growths": 2,
+      "different_pixels": 0
+    },
+    {
+      "pose": 2,
+      "resident": 209,
+      "reused": 201,
+      "added": 8,
+      "evicted": 8,
+      "uploaded_bytes": 4097368,
+      "resident_bytes": 16546896,
+      "capacity_bytes": 18874368,
+      "growths": 2,
+      "different_pixels": 0
+    },
+    {
+      "pose": 3,
+      "resident": 209,
+      "reused": 202,
+      "added": 7,
+      "evicted": 7,
+      "uploaded_bytes": 309508,
+      "resident_bytes": 16570616,
+      "capacity_bytes": 18874368,
+      "growths": 2,
+      "different_pixels": 0
+    },
+    {
+      "pose": 4,
+      "resident": 209,
+      "reused": 209,
+      "added": 0,
+      "evicted": 0,
+      "uploaded_bytes": 0,
+      "resident_bytes": 16570616,
+      "capacity_bytes": 18874368,
+      "growths": 2,
+      "different_pixels": 0
+    },
+    {
+      "pose": 5,
+      "resident": 209,
+      "reused": 194,
+      "added": 15,
+      "evicted": 15,
+      "uploaded_bytes": 4187552,
+      "resident_bytes": 16351292,
+      "capacity_bytes": 18874368,
+      "growths": 2,
+      "different_pixels": 0
+    }
+  ],
+  "wsi_live_presents": 37,
+  "validation_errors": 0,
+  "android_arm64_cargo_check_live": true,
+  "physical_android_test": false,
+  "release": false
+}
