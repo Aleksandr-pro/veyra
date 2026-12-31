@@ -1,0 +1,27 @@
+{
+  "stage": "10E",
+  "test_count": 217,
+  "regression_frames_exact": 64,
+  "door_frames": 6,
+  "poses": [
+    {
+      "pose": 0,
+      "closed_vs_open": 84498,
+      "partial_vs_open": 45415,
+      "reflections": 1,
+      "static_cache_hits": 2
+    },
+    {
+      "pose": 1,
+      "closed_vs_open": 22080,
+      "partial_vs_open": 11830,
+      "reflections": 2,
+      "static_cache_hits": 2
+    }
+  ],
+  "wsi_live_presents": 37,
+  "validation_errors": 0,
+  "android_arm64_cargo_check_live": true,
+  "physical_android_test": false,
+  "release": false
+}

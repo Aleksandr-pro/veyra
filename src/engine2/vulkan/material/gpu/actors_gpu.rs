@@ -234,6 +234,7 @@ impl<'a> ActorGpu<'a> {
         cmd: vk::CommandBuffer,
         static_map: &Image<'_>,
         grass: Option<&GrassGpu<'a>>,
+        doors: Option<&DoorGpu<'a>>,
     ) -> LabResult<()> {
         use vk::{AccessFlags as A, ImageLayout as L, PipelineStageFlags as S};
         let d = &self.ctx.device;
@@ -316,6 +317,9 @@ impl<'a> ActorGpu<'a> {
         for r in &self.casters {
             let i = usize::from(r.family == Family::TrafficDepth);
             self.draw(cmd, &self.depth[i], r);
+        }
+        if let Some(doors) = doors {
+            doors.draw_shadow(self.ctx, cmd);
         }
         if let Some(grass) = grass {
             grass.record_depth(cmd);

@@ -3,7 +3,9 @@ use super::*;
 mod actors_gpu;
 mod city_arena;
 mod city_glass;
+mod garage_doors;
 pub(super) use city_arena::CityArena;
+use garage_doors::DoorGpu;
 mod final_gpu;
 mod surfaces;
 mod timing;
@@ -1662,6 +1664,7 @@ pub(super) struct MaterialRenderer<'a> {
     timer: Option<timing::GpuTimer<'a>>,
     city_glass: Option<city_glass::CityGlassGpu<'a>>,
     city_glass_ranges: Vec<Candidate>,
+    doors: Option<DoorGpu<'a>>,
 }
 impl<'a> MaterialRenderer<'a> {
     pub(super) fn new(ctx: &'a Context) -> LabResult<Self> {
@@ -1772,7 +1775,28 @@ impl<'a> MaterialRenderer<'a> {
             timer: None,
             city_glass: None,
             city_glass_ranges: vec![],
+            doors: None,
         })
+    }
+    pub(super) fn enable_garage_doors(&mut self) -> LabResult<()> {
+        let pass = self
+            .actors
+            .as_ref()
+            .ok_or("garage door shadow needs actors")?
+            .shadow_pass();
+        self.doors = Some(DoorGpu::new(
+            self.ctx,
+            pass,
+            &self.bank,
+            &self.depth_uniform,
+        )?);
+        Ok(())
+    }
+    pub(super) fn set_garage_doors(&mut self, open: f32, eye: Vec3) -> LabResult<()> {
+        self.doors
+            .as_mut()
+            .ok_or("garage doors not enabled")?
+            .prepare(self.ctx, open, eye)
     }
     pub(super) fn enable_city_glass(&mut self) -> LabResult<()> {
         self.city_glass = Some(city_glass::CityGlassGpu::new(
@@ -2340,6 +2364,7 @@ impl<'a> MaterialRenderer<'a> {
                         cmd,
                         &self.bank.images["shade"],
                         self.grass.as_ref(),
+                        self.doors.as_ref(),
                     )?;
                 }
                 if let Some(t) = timer {
@@ -2358,6 +2383,7 @@ impl<'a> MaterialRenderer<'a> {
                         } else {
                             None
                         },
+                        self.doors.as_ref(),
                     )?;
                 }
                 if let Some(t) = timer {
@@ -2415,6 +2441,11 @@ impl<'a> MaterialRenderer<'a> {
                         (candidates.len() - start).min(max) as u32,
                         size_of::<DrawCommand>() as u32,
                     );
+                }
+                if view.family != Family::City {
+                    if let Some(doors) = &self.doors {
+                        doors.draw(self.ctx, cmd);
+                    }
                 }
                 if actor_frame.is_some() {
                     self.actors.as_ref().unwrap().record_color(cmd, 0)?;

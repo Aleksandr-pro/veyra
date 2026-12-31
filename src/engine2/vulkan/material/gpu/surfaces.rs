@@ -120,6 +120,7 @@ impl<'a> ReflectionGpu<'a> {
         mesh: &GpuMesh<'_>,
         job: &ReflectionJob,
         actors: Option<&ActorGpu<'_>>,
+        doors: Option<&DoorGpu<'_>>,
     ) -> LabResult<()> {
         let d = &ctx.device;
         if self.count != 0 {
@@ -135,6 +136,12 @@ impl<'a> ReflectionGpu<'a> {
             let p = &self.pipelines[family_index(job.view.family)];
             p.bind(cmd);
             indirect(ctx, cmd, mesh, self.culler.as_ref().unwrap(), self.count);
+        }
+        if job.view.family != Family::City {
+            if let Some(doors) = doors.filter(|d| d.visible()) {
+                self.pipelines[family_index(job.view.family)].bind(cmd);
+                doors.draw(ctx, cmd);
+            }
         }
         if let Some(actors) = actors {
             actors.record_color(cmd, job.kind.index() + 1)?;
@@ -308,6 +315,7 @@ impl<'a> SurfaceGpu<'a> {
         reflection: bool,
         surfaces: bool,
         actors: Option<&ActorGpu<'_>>,
+        doors: Option<&DoorGpu<'_>>,
     ) -> LabResult<()> {
         if reflection {
             for job in plan
@@ -315,7 +323,7 @@ impl<'a> SurfaceGpu<'a> {
                 .iter()
                 .filter(|j| surfaces || j.kind == ReflectionKind::Road)
             {
-                self.reflections[job.kind.index()].record(ctx, cmd, mesh, job, actors)?;
+                self.reflections[job.kind.index()].record(ctx, cmd, mesh, job, actors, doors)?;
             }
         }
         if surfaces && self.water_count != 0 {

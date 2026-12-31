@@ -84,6 +84,7 @@ impl<'a> LiveRenderer<'a> {
         vk.enable_particles()?;
         vk.enable_decals()?;
         vk.enable_city_glass()?;
+        vk.enable_garage_doors()?;
         let timestamp_supported = vk.enable_timer();
         let grass = GrassScene::owned(std::mem::take(&mut prepared.meadow));
         let common = vk.mesh(&prepared.geometry)?;
@@ -190,6 +191,7 @@ impl<'a> LiveRenderer<'a> {
         );
         let actors = ActorPasses::new(&plan, &s, &self.geometry);
         self.vk.set_city_glass(glass);
+        self.vk.set_garage_doors(game.world.garage_open, view.eye)?;
         self.vk.set_grass(&self.grass.frame(&plan))?;
         self.vk.set_particles(&self.effects.frame(&plan))?;
         self.vk.set_decals(&DecalFrame::from_game(game, &plan))?;
@@ -542,5 +544,82 @@ pub fn verify_city_residency() -> LabResult<()> {
         return Err("city glazing did not visibly render".into());
     }
     println!("PASS city glazing {exact_glass} exact reference frames, {visible_glass} visible changed pixels");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub fn verify_garage_doors(output: &std::path::Path) -> LabResult<()> {
+    let ctx = Context::headless_present()?;
+    let mut game = crate::Game::new();
+    let (w, h) = (960, 540);
+    let mut live = LiveRenderer::new(&ctx, &mut game, w, h)?;
+    std::fs::create_dir_all(output).map_err(err)?;
+    let mut total_changed = 0;
+    let mut reflected = 0;
+    for (i, (pos, yaw)) in [
+        (crate::garage::SPAWN, -std::f32::consts::FRAC_PI_2),
+        (glam::vec2(553., 191.), -2.2),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        game.place_car(pos, yaw, crate::physics::Vehicle::Panther);
+        game.world.wet = true;
+        let (view, s) = actors::live_snapshot(&game, Family::Summer, w, h, &live.parked);
+        let ranges = world_candidates(&live.prepared, view, false);
+        let shadows = world_candidates(&live.prepared, view, true);
+        let plan = FramePlan::for_car(
+            &game.world,
+            &live.prepared,
+            &live.surfaces,
+            view,
+            &[],
+            &[],
+            Some(&s.car),
+        );
+        let actors = ActorPasses::new(&plan, &s, &live.geometry);
+        live.vk.set_grass(&live.grass.frame(&plan))?;
+        live.vk.set_particles(&live.effects.frame(&plan))?;
+        live.vk.set_decals(&DecalFrame::from_game(&game, &plan))?;
+        live.vk
+            .set_final(&FinalFrame::from_game(&game, &plan, w, h, true, true))?;
+        let mut frames = vec![];
+        for (j, open) in [0., 0.5, 1.].into_iter().enumerate() {
+            live.vk.set_garage_doors(open, view.eye)?;
+            let b = live.vk.render_actor_frame(
+                &live.common,
+                &ranges,
+                &shadows,
+                &plan,
+                &actors,
+                true,
+            )?;
+            if j > 0 && !live.vk.last_shadow_cache_hit() {
+                return Err("garage door invalidated the unchanged static shadow".into());
+            }
+            write_ppm(&output.join(format!("garage-{i}-{j}.ppm")), &b)?;
+            frames.push(b);
+        }
+        let diff = |a: &[u8], b: &[u8]| {
+            a.chunks_exact(4)
+                .zip(b.chunks_exact(4))
+                .filter(|(a, b)| a != b)
+                .count()
+        };
+        let closed = diff(&frames[0], &frames[2]);
+        let half = diff(&frames[1], &frames[2]);
+        if closed < 100 || half < 20 || diff(&frames[0], &frames[1]) < 20 {
+            return Err(format!(
+                "gate not visible or moving in pose {i}: {closed}/{half}"
+            ));
+        }
+        total_changed += closed;
+        reflected += plan.jobs.len();
+        println!("GARAGE_DOORS pose={i} closed_vs_open={closed} partial_vs_open={half} reflections={} static_cache_hits=2",plan.jobs.len());
+    }
+    if reflected == 0 {
+        return Err("garage reflection prepass not exercised".into());
+    }
+    println!("PASS exact source door geometry, 6 rendered frames, {total_changed} closed-door changed pixels, {reflected} reflection jobs");
     Ok(())
 }
