@@ -19,16 +19,22 @@ extern "C" {
     pub fn glLinkProgram(p: u32);
     pub fn glGetProgramiv(p: u32, k: u32, v: *mut i32);
     pub fn glGetProgramInfoLog(p: u32, n: i32, len: *mut i32, data: *mut u8);
-    pub fn glUseProgram(p: u32);
+    #[link_name = "glUseProgram"]
+    fn raw_glUseProgram(p: u32);
     pub fn glDeleteShader(s: u32);
     pub fn glGetUniformLocation(p: u32, k: *const c_char) -> i32;
-    pub fn glUniformMatrix4fv(l: i32, count: i32, tr: u8, v: *const f32);
-    pub fn glUniform4fv(l: i32, count: i32, v: *const f32);
-    pub fn glUniform1i(l: i32, v: i32);
+    #[link_name = "glUniformMatrix4fv"]
+    fn raw_glUniformMatrix4fv(l: i32, count: i32, tr: u8, v: *const f32);
+    #[link_name = "glUniform4fv"]
+    fn raw_glUniform4fv(l: i32, count: i32, v: *const f32);
+    #[link_name = "glUniform1i"]
+    fn raw_glUniform1i(l: i32, v: i32);
     pub fn glGenVertexArrays(n: i32, out: *mut u32);
-    pub fn glBindVertexArray(v: u32);
+    #[link_name = "glBindVertexArray"]
+    fn raw_glBindVertexArray(v: u32);
     pub fn glGenBuffers(n: i32, out: *mut u32);
-    pub fn glBindBuffer(t: u32, b: u32);
+    #[link_name = "glBindBuffer"]
+    fn raw_glBindBuffer(t: u32, b: u32);
     pub fn glBufferData(t: u32, n: isize, p: *const c_void, usage: u32);
     pub fn glBufferSubData(t:u32,offset:isize,n:isize,p:*const c_void);
     pub fn glEnableVertexAttribArray(i: u32);
@@ -39,7 +45,8 @@ extern "C" {
     pub fn glDrawArraysInstanced(mode: u32, first: i32, count: i32, instances: i32);
     pub fn glVertexAttribDivisor(index: u32, divisor: u32);
     pub fn glGenTextures(n: i32, out: *mut u32);
-    pub fn glBindTexture(t: u32, tex: u32);
+    #[link_name = "glBindTexture"]
+    fn raw_glBindTexture(t: u32, tex: u32);
     pub fn glTexParameteri(t: u32, k: u32, v: i32);
     #[cfg(not(target_arch="wasm32"))]
     pub fn glGetString(k: u32) -> *const u8;
@@ -68,14 +75,164 @@ extern "C" {
     pub fn glInvalidateFramebuffer(t:u32,n:i32,attachments:*const u32);
     pub fn glDrawBuffers(n: i32, mode: *const u32);
     pub fn glReadBuffer(mode: u32);
-    pub fn glActiveTexture(t: u32);
+    #[link_name = "glActiveTexture"]
+    fn raw_glActiveTexture(t: u32);
     pub fn glViewport(x: i32, y: i32, w: i32, h: i32);
     pub fn glClear(mask: u32);
-    pub fn glEnable(t: u32);
-    pub fn glDisable(t: u32);
-    pub fn glDepthFunc(t: u32);
-    pub fn glDepthMask(on: u8);
-    pub fn glBlendFunc(a: u32, b: u32);
+    #[link_name = "glEnable"]
+    fn raw_glEnable(t: u32);
+    #[link_name = "glDisable"]
+    fn raw_glDisable(t: u32);
+    #[link_name = "glDepthFunc"]
+    fn raw_glDepthFunc(t: u32);
+    #[link_name = "glDepthMask"]
+    fn raw_glDepthMask(on: u8);
+    #[link_name = "glBlendFunc"]
+    fn raw_glBlendFunc(a: u32, b: u32);
+}
+type MultiDrawElements=unsafe extern "C" fn(u32,*const i32,u32,*const *const c_void,i32);
+#[cfg(any(target_os="android",target_os="linux"))]
+#[cfg_attr(target_os="android",link(name="EGL"))]
+#[cfg_attr(target_os="linux",link(name="libEGL.so.1",kind="dylib",modifiers="+verbatim"))]
+extern "C"{fn eglGetProcAddress(name:*const c_char)->*const c_void;}
+unsafe fn multi_draw_extension()->Option<MultiDrawElements>{
+    #[cfg(any(target_os="android",target_os="linux"))]
+    {
+        #[cfg(target_os="linux")]
+        if std::env::var_os("VEYRA_DISABLE_MULTIDRAW").is_some(){return None;}
+        let ext=glGetString(0x1f03);
+        if ext.is_null()||!std::ffi::CStr::from_ptr(ext.cast()).to_bytes().split(|&c|c==b' ')
+            .any(|e|e==b"GL_EXT_multi_draw_arrays"){return None;}
+        let p=eglGetProcAddress(c"glMultiDrawElementsEXT".as_ptr());
+        if !p.is_null(){return Some(std::mem::transmute::<*const c_void,MultiDrawElements>(p));}
+    }
+    None
+}
+// GLES state is local to the current context/render thread. Every state
+// mutation used by the engine passes through these wrappers. Reinitialize
+// on context creation (Android surface recreation included); the optional
+// WebGL host forwards directly because it can also own GL state.
+#[derive(Default, Clone, Copy, Debug)]
+pub struct DriverStats { pub requested: u64, pub submitted: u64, pub uniform_requested: u64, pub uniform_submitted: u64, pub logical_draws:u64, pub actual_draws:u64 }
+#[derive(Default)]
+struct DriverState {
+    program: Option<u32>, vao: Option<u32>, array: Option<u32>,
+    active_texture: Option<usize>, textures: [[Option<u32>;2];32],
+    depth: Option<bool>, blend: Option<bool>,
+    depth_func: Option<u32>, depth_mask: Option<u8>, blend_func: Option<(u32,u32)>,
+    // Only setters for the engine's linked uniform locations occur here.
+    // Same location + bit-identical values (including array length) is a no-op.
+    uniforms: std::collections::HashMap<(u32,i32,u8),Vec<u32>>,
+    stats: DriverStats,
+    multi:Option<MultiDrawElements>,
+}
+thread_local! { static DRIVER: std::cell::RefCell<DriverState> = Default::default(); }
+#[inline]
+fn changed<T:Copy+PartialEq>(slot:&mut Option<T>,value:T)->bool{
+    if *slot==Some(value){false}else{*slot=Some(value);true}
+}
+pub unsafe fn reset_driver_cache(){
+    let mut state=DriverState::default();state.active_texture=Some(0);state.multi=multi_draw_extension();
+    DRIVER.with(|s|*s.borrow_mut()=state);
+}
+pub(crate) fn multi_draw_enabled()->bool{DRIVER.with(|s|s.borrow().multi.is_some())}
+pub fn frame_driver_stats()->DriverStats{DRIVER.with(|s|std::mem::take(&mut s.borrow_mut().stats))}
+#[inline]
+fn state_change(f:impl FnOnce(&mut DriverState)->bool)->bool{
+    if cfg!(target_arch="wasm32"){return true;}
+    DRIVER.with(|state|{
+        let mut s=state.borrow_mut();let issue=f(&mut s);
+        s.stats.requested+=1;s.stats.submitted+=issue as u64;issue
+    })
+}
+#[inline]
+pub unsafe fn glUseProgram(p:u32){if state_change(|s|changed(&mut s.program,p)){raw_glUseProgram(p)}}
+#[inline]
+pub unsafe fn glBindVertexArray(v:u32){if state_change(|s|changed(&mut s.vao,v)){raw_glBindVertexArray(v)}}
+#[inline]
+pub unsafe fn glBindBuffer(t:u32,b:u32){
+    // Element bindings belong to VAOs, not global driver state.
+    if t!=0x8892||state_change(|s|changed(&mut s.array,b)){raw_glBindBuffer(t,b)}
+}
+#[inline]
+pub unsafe fn glActiveTexture(t:u32){
+    let i=t.wrapping_sub(0x84c0) as usize;
+    if state_change(|s|changed(&mut s.active_texture,i)){raw_glActiveTexture(t)}
+}
+#[inline]
+pub unsafe fn glBindTexture(t:u32,tex:u32){
+    if state_change(|s|{
+        let target=match t{0x0de1=>0,0x8c1a=>1,_=>return true};
+        if let Some(i)=s.active_texture.filter(|&i|i<s.textures.len()){
+            changed(&mut s.textures[i][target],tex)
+        }else{true}
+    }){raw_glBindTexture(t,tex)}
+}
+#[inline]
+fn cap_change(s:&mut DriverState,t:u32,value:bool)->bool{
+    match t{0x0b71=>changed(&mut s.depth,value),0x0be2=>changed(&mut s.blend,value),_=>true}
+}
+pub unsafe fn glEnable(t:u32){if state_change(|s|cap_change(s,t,true)){raw_glEnable(t)}}
+pub unsafe fn glDisable(t:u32){if state_change(|s|cap_change(s,t,false)){raw_glDisable(t)}}
+pub unsafe fn glDepthFunc(t:u32){if state_change(|s|changed(&mut s.depth_func,t)){raw_glDepthFunc(t)}}
+pub unsafe fn glDepthMask(on:u8){if state_change(|s|changed(&mut s.depth_mask,on)){raw_glDepthMask(on)}}
+pub unsafe fn glBlendFunc(a:u32,b:u32){if state_change(|s|changed(&mut s.blend_func,(a,b))){raw_glBlendFunc(a,b)}}
+#[inline]
+fn uniform_change(l:i32,kind:u8,bits:&[u32])->bool{
+    if cfg!(target_arch="wasm32"){return true;}
+    DRIVER.with(|state|{
+        let mut s=state.borrow_mut();s.stats.uniform_requested+=1;
+        if l<0{return false;} // GLES specifies inactive locations are ignored.
+        let Some(p)=s.program else{s.stats.uniform_submitted+=1;return true};
+        // No uniform is written through an offset location in the renderer:
+        // scalar locations and whole/base arrays are the only callers.
+        let entry=s.uniforms.entry((p,l,kind)).or_default();
+        if entry.as_slice()==bits{return false;}
+        entry.clear();entry.extend_from_slice(bits);
+        s.stats.uniform_submitted+=1;true
+    })
+}
+pub unsafe fn glUniform1i(l:i32,v:i32){
+    if uniform_change(l,0,&[v as u32]){raw_glUniform1i(l,v)}
+}
+pub unsafe fn glUniform4fv(l:i32,count:i32,v:*const f32){
+    if count<=0{raw_glUniform4fv(l,count,v);return;}
+    let bits=std::slice::from_raw_parts(v.cast::<u32>(),count as usize*4);
+    if uniform_change(l,1,bits){raw_glUniform4fv(l,count,v)}
+}
+pub unsafe fn glUniformMatrix4fv(l:i32,count:i32,tr:u8,v:*const f32){
+    if count<=0||tr!=0{raw_glUniformMatrix4fv(l,count,tr,v);return;}
+    let bits=std::slice::from_raw_parts(v.cast::<u32>(),count as usize*16);
+    if uniform_change(l,2,bits){raw_glUniformMatrix4fv(l,count,tr,v)}
+}
+/// Ordered indexed draws on a single bound VAO/program. Optional extension
+/// represents the same sequence of GLES DrawElements commands. On unsupported
+/// drivers, run the exact original commands (including WebGL).
+pub(crate) struct DrawBatch{
+    counts:[i32;64],offsets:[*const c_void;64],len:usize,kind:u32,index_bytes:usize,
+}
+impl DrawBatch{
+    pub(crate) fn new(index_bytes:usize)->Self{
+        Self{counts:[0;64],offsets:[null();64],len:0,kind:if index_bytes==2{0x1403}else{0x1405},index_bytes}
+    }
+    pub(crate) unsafe fn push(&mut self,first:usize,count:usize)->usize{
+        if count==0{return 0}
+        let flushed=if self.len==self.counts.len(){self.flush()}else{0};
+        self.counts[self.len]=count as i32;self.offsets[self.len]=(first*self.index_bytes)as *const c_void;
+        self.len+=1;flushed
+    }
+    pub(crate) unsafe fn flush(&mut self)->usize{
+        if self.len==0{return 0}
+        let n=self.len;self.len=0;
+        let multi=DRIVER.with(|s|s.borrow().multi);
+        let calls=if n>1&&multi.is_some(){
+            multi.unwrap()(4,self.counts.as_ptr(),self.kind,self.offsets.as_ptr(),n as i32);1
+        }else{
+            for i in 0..n{glDrawElements(4,self.counts[i],self.kind,self.offsets[i]);}n
+        };
+        DRIVER.with(|s|{let mut s=s.borrow_mut();s.stats.logical_draws+=n as u64;s.stats.actual_draws+=calls as u64;});
+        calls
+    }
 }
 pub const FB: u32 = 0x8d40;
 pub const TEX: u32 = 0x0de1;
@@ -218,12 +375,14 @@ impl IndexedBuffer{
         self.count=g.indices.len().try_into().expect("indexed mesh too large");
     }
     pub fn bytes(&self)->usize{self.buffer.count as usize*20+self.count as usize*self.index_bytes}
+    pub(crate) fn index_savings(&self)->usize{self.count as usize*(4-self.index_bytes)}
     fn index_type(&self)->u32{if self.index_bytes==2{0x1403}else{0x1405}}
     pub unsafe fn instances(&self,n:i32){
         glDrawElementsInstanced(4,self.count,self.index_type(),null(),n);
     }
     pub unsafe fn from_vertices(v:&[crate::mesh::Vertex])->Self{
-        let g=crate::indexed::Geometry::single(v);let mut b=Self::new();b.set(&g);b
+        let g=crate::indexed::Geometry::single(v);let mut b=Self::new();b.set_compact(&g,false);
+        let mut bounds=crate::visibility::Bounds::empty();for v in &g.vertices{bounds.add(glam::Vec3::from(v.p));}b.bounds=bounds.padded(0.025);b
     }
     pub unsafe fn bind(&self){self.buffer.bind();}
     pub unsafe fn range(&self,first:usize,count:usize){
@@ -231,6 +390,7 @@ impl IndexedBuffer{
         glDrawElements(4,count as i32,self.index_type(),(first*self.index_bytes) as *const c_void);
     }
     pub unsafe fn all(&self){self.bind();self.range(0,self.count as usize);}
+    pub(crate) fn draw_batch(&self)->DrawBatch{DrawBatch::new(self.index_bytes)}
 }
 // One shared world VBO/EBO, small VAOs offset into vertex pages. GLES 3.0
 // has no base-vertex draw call; the attribute offset provides the same
@@ -271,23 +431,27 @@ impl WorldIndexed{
         }
     }
     pub fn bytes(&self)->usize{self.bytes}
-    pub unsafe fn range(&self,first:usize,count:usize,bound:&mut Option<usize>)->usize{
-        if count==0{return 0;}
-        if self.pages.is_empty(){
-            if bound.is_none(){self.mesh.bind();*bound=Some(0);}
-            self.mesh.range(first,count);return 1;
+    pub(crate) fn index_savings(&self)->usize{self.mesh.count as usize*(4-self.mesh.index_bytes)}
+    pub unsafe fn ranges(&self,ranges:&[(usize,usize,u8)],bound:&mut Option<usize>)->usize{
+        let mut batch=DrawBatch::new(self.mesh.index_bytes);let mut calls=0;
+        for &(first,count,_) in ranges{
+            if count==0{continue}
+            if self.pages.is_empty(){
+                if bound.is_none(){self.mesh.bind();*bound=Some(0);}
+                calls+=batch.push(first,count);continue;
+            }
+            let mut i=self.pages.partition_point(|(p,_)|p.first+p.count<=first);
+            let end=first+count;let mut cursor=first;
+            while cursor<end{
+                let (page,vao)=self.pages[i];debug_assert!(page.first<=cursor);
+                let stop=end.min(page.first+page.count);
+                if *bound!=Some(i){
+                    calls+=batch.flush();glBindVertexArray(vao);*bound=Some(i);
+                }
+                calls+=batch.push(cursor,stop-cursor);cursor=stop;i+=1;
+            }
         }
-        let mut i=self.pages.partition_point(|(p,_)|p.first+p.count<=first);
-        let end=first+count;let mut cursor=first;let mut calls=0;
-        while cursor<end{
-            let (page,vao)=self.pages[i];
-            debug_assert!(page.first<=cursor);
-            let stop=end.min(page.first+page.count);
-            if *bound!=Some(i){glBindVertexArray(vao);*bound=Some(i);}
-            glDrawElements(4,(stop-cursor) as i32,0x1403,(cursor*2) as *const c_void);
-            calls+=1;cursor=stop;i+=1;
-        }
-        calls
+        calls+batch.flush()
     }
 }
 pub unsafe fn bind(unit: u32, t: u32) {

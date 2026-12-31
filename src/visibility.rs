@@ -32,25 +32,35 @@ impl Bounds {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Visibility {Outside,Intersect,Inside}
 #[derive(Clone, Copy)]
-pub(crate) struct Frustum {planes:[Vec4;6]}
+pub(crate) struct Frustum {planes:[Vec4;6],abs_normals:[Vec3;6]}
 impl Frustum {
     pub(crate) fn from_matrix(vp:Mat4)->Self{
         // OpenGL clip space: -w <= x,y,z <= w. Using rows, not columns.
         let r=vp.transpose();let w=r.w_axis;
         let mut planes=[w+r.x_axis,w-r.x_axis,w+r.y_axis,w-r.y_axis,w+r.z_axis,w-r.z_axis];
         for p in &mut planes {let len=p.truncate().length();if len.is_finite()&&len>1e-8{*p/=len;}}
-        Self{planes}
+        Self{planes,abs_normals:planes.map(|p|p.truncate().abs())}
     }
     pub(crate) fn classify(self,b:Bounds)->Visibility{
+        match self.mask(b,0b111111){None=>Visibility::Outside,Some(0)=>Visibility::Inside,_=>Visibility::Intersect}
+    }
+    // Inherited plane mask: when a node is wholly inside one clip plane,
+    // every child is also inside that plane. Preserve the exact original
+    // conservative margins and re-use centers/radii for remaining planes.
+    fn mask(self,b:Bounds,mut mask:u8)->Option<u8>{
         // Fail open for malformed input; a rounding error may never hide a pixel.
-        if !b.lo.is_finite()||!b.hi.is_finite()||b.lo.cmpgt(b.hi).any(){return Visibility::Intersect;}
-        let mut partial=false;
-        for p in self.planes {
-            let (min,max)=b.projection(p);
-            if max.is_finite()&&max< -0.002{return Visibility::Outside;}
-            if !min.is_finite()||min<0.002{partial=true;}
+        if !b.lo.is_finite()||!b.hi.is_finite()||b.lo.cmpgt(b.hi).any(){return Some(mask);}
+        let center=b.center();let extent=b.extent();
+        for i in 0..6{
+            let bit=1<<i;if mask&bit==0{continue}
+            let p=self.planes[i];
+            let d=p.truncate().dot(center)+p.w;
+            let r=self.abs_normals[i].dot(extent);
+            let min=d-r;let max=d+r;
+            if max.is_finite()&&max< -0.002{return None;}
+            if min.is_finite()&&min>=0.002{mask&=!bit;}
         }
-        if partial{Visibility::Intersect}else{Visibility::Inside}
+        Some(mask)
     }
     pub(crate) fn sphere(self,center:Vec3,radius:f32)->bool{
         self.planes.iter().all(|p| {
@@ -122,16 +132,28 @@ impl Bvh {
     }
     pub(crate) fn query(&self,frustum:Frustum,out:&mut Vec<usize>)->(usize,usize){
         out.clear();let mut visited=0;let mut rejected=0;
-        if !self.nodes.is_empty(){self.search(0,frustum,out,&mut visited,&mut rejected);}
+        if !self.nodes.is_empty(){self.search(0,frustum,0b111111,out,&mut visited,&mut rejected);}
         out.sort_unstable();(visited,rejected)
     }
-    fn search(&self,i:usize,f:Frustum,out:&mut Vec<usize>,visited:&mut usize,rejected:&mut usize){
+    pub(crate) fn any_near(&self,f:Frustum,pos:Vec3,radius:f32,mut test:impl FnMut(usize)->bool)->bool{
+        !self.nodes.is_empty()&&self.any_node(0,f,0b111111,pos,radius*radius,&mut test)
+    }
+    fn any_node(&self,i:usize,f:Frustum,mask:u8,pos:Vec3,r2:f32,test:&mut impl FnMut(usize)->bool)->bool{
+        let n=self.nodes[i];
+        if n.bounds.lo.is_finite()&&n.bounds.hi.is_finite()&&n.bounds.lo.cmple(n.bounds.hi).all()
+            &&n.bounds.distance_squared(pos)>=r2{return false}
+        let Some(mask)=f.mask(n.bounds,mask)else{return false};
+        if let Some((left,right))=n.children{
+            self.any_node(left,f,mask,pos,r2,test)||self.any_node(right,f,mask,pos,r2,test)
+        }else{self.ids[n.start..n.end].iter().copied().any(test)}
+    }
+    fn search(&self,i:usize,f:Frustum,mask:u8,out:&mut Vec<usize>,visited:&mut usize,rejected:&mut usize){
         *visited+=1;let n=self.nodes[i];
-        match f.classify(n.bounds){
-            Visibility::Outside=>*rejected+=n.end-n.start,
-            Visibility::Inside=>out.extend_from_slice(&self.ids[n.start..n.end]),
-            Visibility::Intersect=>if let Some((l,r))=n.children{
-                self.search(l,f,out,visited,rejected);self.search(r,f,out,visited,rejected);
+        match f.mask(n.bounds,mask){
+            None=>*rejected+=n.end-n.start,
+            Some(0)=>out.extend_from_slice(&self.ids[n.start..n.end]),
+            Some(mask)=>if let Some((l,r))=n.children{
+                self.search(l,f,mask,out,visited,rejected);self.search(r,f,mask,out,visited,rejected);
             }else{out.extend_from_slice(&self.ids[n.start..n.end]);}
         }
     }
@@ -158,4 +180,26 @@ fn affine_bounds_contain_all_mirrored_vehicle_vertices(){
     for x in [b.lo.x,b.hi.x]{for y in [b.lo.y,b.hi.y]{for z in [b.lo.z,b.hi.z]{
       let p=m.transform_point3(Vec3::new(x,y,z));assert!(p.cmpge(transformed.lo-Vec3::splat(0.001)).all()&&p.cmple(transformed.hi+Vec3::splat(0.001)).all());
     }}}
+}
+
+#[cfg(test)]
+#[test]
+fn masked_bvh_near_query_matches_brute_force_for_reflection_views(){
+    use glam::vec3;
+    let boxes:Vec<_>=(-25..26).flat_map(|i|(-25..26).map(move|j|{
+        let p=vec3(i as f32*16.,3.,j as f32*16.);
+        Bounds{lo:p-6.,hi:p+6.}
+    })).collect();
+    let tree=Bvh::new(&boxes);
+    for i in 0..80{
+        let angle=i as f32*0.197;let pos=vec3(angle.sin()*350.,9.,angle.cos()*330.);
+        let f=Frustum::from_matrix(Mat4::perspective_rh_gl(1.2,2.,0.1,420.)*
+            Mat4::look_at_rh(pos,pos+vec3(angle.cos(),-0.15,angle.sin()),Vec3::Y));
+        for radius in [30.,50.,90.,410.]{
+            let test=|id:usize|id%7==3&&boxes[id].distance_squared(pos)<radius*radius&&f.classify(boxes[id])!=Visibility::Outside;
+            assert_eq!(tree.any_near(f,pos,radius,test),(0..boxes.len()).any(test));
+        }
+        let mut found=vec![];tree.query(f,&mut found);
+        assert!(boxes.iter().enumerate().all(|(id,b)|f.classify(*b)==Visibility::Outside||found.binary_search(&id).is_ok()));
+    }
 }

@@ -948,12 +948,14 @@ fn main() {
             let n=std::env::var("VEYRA_BENCH_FRAMES").unwrap().parse::<u32>().unwrap_or(5).clamp(1,30);
             let start=std::time::Instant::now();
             let mut frame_ms=Vec::with_capacity(n as usize);
-            let mut sum_tri=0usize;let mut sum_draw=0usize;
-            for _ in 0..n {let f=std::time::Instant::now();game.frame(&mut renderer,w as u32,h as u32,0.);glFinish();assert_eq!(glGetError(),0);frame_ms.push(f.elapsed().as_secs_f64()*1000.);sum_tri+=renderer.triangles;sum_draw+=renderer.draws;}
+            let mut sum_tri=0usize;let mut sum_draw=0usize;let(mut requested,mut submitted,mut uniforms,mut writes,mut logical,mut actual)=(0,0,0,0,0,0);
+            for _ in 0..n {let f=std::time::Instant::now();game.frame(&mut renderer,w as u32,h as u32,0.);glFinish();assert_eq!(glGetError(),0);frame_ms.push(f.elapsed().as_secs_f64()*1000.);sum_tri+=renderer.triangles;sum_draw+=renderer.draws;let stat=renderer.driver_stats;requested+=stat.requested;submitted+=stat.submitted;uniforms+=stat.uniform_requested;writes+=stat.uniform_submitted;logical+=stat.logical_draws;actual+=stat.actual_draws;}
+            eprintln!("Driver per frame: state {}/{} issued, uniforms {}/{} issued",submitted/n as u64,requested/n as u64,writes/n as u64,uniforms/n as u64);
+            eprintln!("Ordered indexed batches: {}/{} actual/individual draws per frame",actual/n as u64,logical/n as u64);
             frame_ms.sort_by(|a,b|a.total_cmp(b));
             eprintln!("Steady software EGL {} frames: {:.1} ms/frame, p50 {:.1} ms, p95 {:.1} ms, {} tris/frame, {} draws/frame",n,start.elapsed().as_secs_f64()*1000./n as f64,frame_ms[n as usize/2],frame_ms[((n as f64*0.95).ceil()as usize).saturating_sub(1).min(n as usize-1)],sum_tri/n as usize,sum_draw/n as usize);
         }
-        eprintln!("Urban sector VBO bytes {}",renderer.metro_gpu_bytes);
+        eprintln!("Urban sector VBO bytes {}; static car/sea index bytes saved {}",renderer.metro_gpu_bytes,renderer.static_index_savings());
         let mut file = std::fs::File::create(format!("{mode}.ppm")).unwrap();
         write!(file, "P6\n{w} {h}\n255\n").unwrap();
         for row in pixels.chunks_exact(w as usize * 4).rev() {

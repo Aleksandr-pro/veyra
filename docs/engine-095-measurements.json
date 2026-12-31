@@ -1,0 +1,317 @@
+{
+  "baseline_source": "6aea762d19b955facbc3b8753b97536639cfbf4a",
+  "candidate_version": "0.9.5",
+  "capture": "native EGL Mesa software, 1440x720",
+  "static_frames": [
+    {
+      "scene": "drivecabin",
+      "sha256": "77f84c69d5d638154293f802648f4243f92b03e7fbd0d70a727e9dce64c1ff63",
+      "exact": true,
+      "baseline": {
+        "draw_calls": 152,
+        "triangles": 332056
+      },
+      "candidate": {
+        "draw_calls": 41,
+        "triangles": 329206
+      }
+    },
+    {
+      "scene": "harbor-marina",
+      "sha256": "6ab796712f0a59aeef8eb18fb7ac979f3c0322a27648369519fae2643bb0245d",
+      "exact": true,
+      "baseline": {
+        "draw_calls": 91,
+        "triangles": 235645
+      },
+      "candidate": {
+        "draw_calls": 37,
+        "triangles": 234246
+      }
+    },
+    {
+      "scene": "meridian-restaurant-lumen-parking",
+      "sha256": "90f66244e2bf163e5ffb1ff5c9ec0e2dfe956769bc3686e8b666afcef6086c03",
+      "exact": true,
+      "baseline": {
+        "draw_calls": 130,
+        "triangles": 332788
+      },
+      "candidate": {
+        "draw_calls": 65,
+        "triangles": 331181
+      }
+    },
+    {
+      "scene": "meridian-street-detail",
+      "sha256": "7481094701c7e9204a9d15f8c7456657111b6aa7d7363bb00dc8f87c157eb553",
+      "exact": true,
+      "baseline": {
+        "draw_calls": 226,
+        "triangles": 256248
+      },
+      "candidate": {
+        "draw_calls": 121,
+        "triangles": 254586
+      }
+    },
+    {
+      "scene": "meridian-street-night",
+      "sha256": "f098cd0fbdadcf9bf8c3c6ac5ffc478ce3b52deb529088497c4655ef6d41d79b",
+      "exact": true,
+      "baseline": {
+        "draw_calls": 226,
+        "triangles": 286468
+      },
+      "candidate": {
+        "draw_calls": 123,
+        "triangles": 284472
+      }
+    },
+    {
+      "scene": "meridian-street-rain",
+      "sha256": "586a793fdb319f8bc49242cad7174f1b5b1b54cf4c0878f9d14845fb6e375cb7",
+      "exact": true,
+      "baseline": {
+        "draw_calls": 261,
+        "triangles": 428498
+      },
+      "candidate": {
+        "draw_calls": 153,
+        "triangles": 425938
+      }
+    },
+    {
+      "scene": "mygarage-glass-north",
+      "sha256": "944062af6cf0e7c2bce9fcab68209d1957da4d15a7204fc148f0fbe9d33131da",
+      "exact": true,
+      "baseline": {
+        "draw_calls": 163,
+        "triangles": 724045
+      },
+      "candidate": {
+        "draw_calls": 72,
+        "triangles": 681241
+      }
+    },
+    {
+      "scene": "start",
+      "sha256": "eefb8c47b0be8ba4277593e320a36e3832a5af8b2c8449c435064a1f52994b99",
+      "exact": true,
+      "baseline": {
+        "draw_calls": 140,
+        "triangles": 322667
+      },
+      "candidate": {
+        "draw_calls": 44,
+        "triangles": 316530
+      }
+    },
+    {
+      "scene": "taiga-quarry-ultra",
+      "sha256": "55253678de3624119468bf6c6d1a84f2fef9bfcbab33efe32d0fb1abd0b55f3f",
+      "exact": true,
+      "baseline": {
+        "draw_calls": 167,
+        "triangles": 445353
+      },
+      "candidate": {
+        "draw_calls": 60,
+        "triangles": 425611
+      }
+    },
+    {
+      "scene": "wetpad",
+      "sha256": "abef2a5269d8a55655d37ab3c4726b670718b24c8b05d080fad4ee21c71b5637",
+      "exact": true,
+      "baseline": {
+        "draw_calls": 236,
+        "triangles": 360378
+      },
+      "candidate": {
+        "draw_calls": 106,
+        "triangles": 350618
+      }
+    },
+    {
+      "scene": "winter-forest-ultra",
+      "sha256": "c02009f99626abe6a9553ec68aa20ccf8ad22b86d86d6fbc787b2ac3633e7560",
+      "exact": true,
+      "baseline": {
+        "draw_calls": 265,
+        "triangles": 253571
+      },
+      "candidate": {
+        "draw_calls": 34,
+        "triangles": 242098
+      }
+    },
+    {
+      "scene": "winter-road",
+      "sha256": "91be988114035d8cb463636c86ba58466d6a9fcb1e5ce6f3e1de8dbfc04d8434",
+      "exact": true,
+      "baseline": {
+        "draw_calls": 759,
+        "triangles": 534564
+      },
+      "candidate": {
+        "draw_calls": 50,
+        "triangles": 498110
+      }
+    }
+  ],
+  "timings": [
+    {
+      "baseline": {
+        "frames": 24.0,
+        "mean_ms": 197.4,
+        "p50_ms": 200.1,
+        "p95_ms": 243.1,
+        "triangles": 461801.0,
+        "draw_calls": 718.0,
+        "sha256": "91be988114035d8cb463636c86ba58466d6a9fcb1e5ce6f3e1de8dbfc04d8434"
+      },
+      "candidate": {
+        "frames": 24.0,
+        "mean_ms": 200.1,
+        "p50_ms": 190.7,
+        "p95_ms": 241.4,
+        "triangles": 437122.0,
+        "draw_calls": 43.0,
+        "sha256": "91be988114035d8cb463636c86ba58466d6a9fcb1e5ce6f3e1de8dbfc04d8434",
+        "driver": [
+          123,
+          151,
+          18,
+          116
+        ],
+        "batches": [
+          33,
+          733
+        ]
+      },
+      "mode": "winter-road",
+      "exact": true,
+      "no_extra_triangles": true
+    },
+    {
+      "candidate": {
+        "frames": 24.0,
+        "mean_ms": 201.8,
+        "p50_ms": 202.0,
+        "p95_ms": 228.4,
+        "triangles": 425611.0,
+        "draw_calls": 60.0,
+        "sha256": "55253678de3624119468bf6c6d1a84f2fef9bfcbab33efe32d0fb1abd0b55f3f",
+        "driver": [
+          126,
+          151,
+          18,
+          113
+        ],
+        "batches": [
+          51,
+          190
+        ]
+      },
+      "baseline": {
+        "frames": 24.0,
+        "mean_ms": 197.2,
+        "p50_ms": 197.0,
+        "p95_ms": 214.6,
+        "triangles": 445353.0,
+        "draw_calls": 167.0,
+        "sha256": "55253678de3624119468bf6c6d1a84f2fef9bfcbab33efe32d0fb1abd0b55f3f"
+      },
+      "mode": "taiga-quarry-ultra",
+      "exact": true,
+      "no_extra_triangles": true
+    },
+    {
+      "baseline": {
+        "frames": 24.0,
+        "mean_ms": 111.6,
+        "p50_ms": 107.4,
+        "p95_ms": 133.6,
+        "triangles": 351052.0,
+        "draw_calls": 210.0,
+        "sha256": "586a793fdb319f8bc49242cad7174f1b5b1b54cf4c0878f9d14845fb6e375cb7"
+      },
+      "candidate": {
+        "frames": 24.0,
+        "mean_ms": 111.2,
+        "p50_ms": 106.6,
+        "p95_ms": 118.9,
+        "triangles": 349000.0,
+        "draw_calls": 143.0,
+        "sha256": "586a793fdb319f8bc49242cad7174f1b5b1b54cf4c0878f9d14845fb6e375cb7",
+        "driver": [
+          233,
+          265,
+          115,
+          247
+        ],
+        "batches": [
+          45,
+          262
+        ]
+      },
+      "mode": "meridian-street-rain",
+      "exact": true,
+      "no_extra_triangles": true
+    },
+    {
+      "candidate": {
+        "frames": 24.0,
+        "mean_ms": 163.2,
+        "p50_ms": 160.6,
+        "p95_ms": 187.0,
+        "triangles": 288110.0,
+        "draw_calls": 33.0,
+        "sha256": "eefb8c47b0be8ba4277593e320a36e3832a5af8b2c8449c435064a1f52994b99",
+        "driver": [
+          96,
+          119,
+          18,
+          118
+        ],
+        "batches": [
+          21,
+          122
+        ]
+      },
+      "baseline": {
+        "frames": 24.0,
+        "mean_ms": 187.9,
+        "p50_ms": 188.5,
+        "p95_ms": 223.4,
+        "triangles": 293348.0,
+        "draw_calls": 122.0,
+        "sha256": "eefb8c47b0be8ba4277593e320a36e3832a5af8b2c8449c435064a1f52994b99"
+      },
+      "mode": "start",
+      "exact": true,
+      "no_extra_triangles": true
+    }
+  ],
+  "motion": {
+    "perf-sweep": {
+      "baseline": [
+        "48 moving 360-degree frames, dry/wet; tris 417404..721342, 210884 rejected tiles, p50 232.5 ms, p95 296.5 ms, position Vec2(1480.6354, 201.34103)"
+      ],
+      "candidate": [
+        "48 moving 360-degree frames, dry/wet; tris 396600..693242, 210884 rejected tiles, p50 234.7 ms, p95 278.8 ms, position Vec2(1480.6354, 201.34103)"
+      ]
+    },
+    "meridian-sweep": {
+      "baseline": [
+        "30 moving EGL frames at 1440x720, p50 126.83 ms, p95 193.88 ms, peak 562127 tris, 16696402 bytes of streamed meshes, end Vec2(106.03787, -2058.2163)"
+      ],
+      "candidate": [
+        "30 moving EGL frames at 1440x720, p50 130.01 ms, p95 153.12 ms, peak 558338 tris, 16696402 bytes of streamed meshes, end Vec2(106.03787, -2058.2163)"
+      ]
+    }
+  },
+  "unit_tests_passed": 159,
+  "physical_android_fps_measured": false
+}

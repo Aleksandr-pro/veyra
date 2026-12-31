@@ -97,21 +97,21 @@ fn spectrum() -> Vec<u8> {
 pub struct Sea {
     program: Program,
     summer_program:Program,
-    mesh: IndexedBuffer,
+    mesh: WorldIndexed,
     chunks:Vec<crate::indexed::Chunk>,
     summer_count:usize,
-    bvh:crate::visibility::Bvh, candidates:Vec<usize>,
+    bvh:crate::visibility::Bvh, candidates:Vec<usize>, commands:Vec<(usize,usize,u8)>,
     waves: u32,
     bed: u32,
     winter_bed:u32,
 }
 impl Sea {
+    pub(crate) fn index_savings(&self)->usize{self.mesh.index_savings()}
     pub(crate) fn reflection_visible(&mut self,vp:glam::Mat4,pos:glam::Vec3,range:f32)->bool{
         // Beyond 410 m the existing shader has zero scene-reflection weight.
         // Conservative test only of camera-visible water that could sample it.
         let f=crate::visibility::Frustum::from_matrix(vp);
-        self.bvh.query(f,&mut self.candidates);
-        self.candidates.iter().any(|&id|{if pos.x<1690.&&id>=self.summer_count{return false;}let c=&self.chunks[id];c.bounds.distance_squared(pos)<range*range&&f.classify(c.bounds)!=crate::visibility::Visibility::Outside})
+        self.bvh.any_near(f,pos,range,|id|{if pos.x<1690.&&id>=self.summer_count{return false;}let c=&self.chunks[id];c.bounds.distance_squared(pos)<range*range&&f.classify(c.bounds)!=crate::visibility::Visibility::Outside})
     }
     pub unsafe fn new() -> Self {
         let program = Program::new(
@@ -151,10 +151,10 @@ impl Sea {
         let mut chunks=g.append(&legacy.0,96.,1,0.30);let summer_count=chunks.len();
         chunks.extend(g.append(&extension.0,96.,1,0.30));
         let bvh=crate::visibility::Bvh::new(&chunks.iter().map(|c|c.bounds).collect::<Vec<_>>());
-        let mut mesh=IndexedBuffer::new();mesh.set(&g);
+        let mut mesh=WorldIndexed::new();mesh.set(&g);
         Self {
             program,summer_program,
-            mesh,chunks,summer_count,bvh,candidates:Vec::new(),
+            mesh,chunks,summer_count,bvh,candidates:Vec::new(),commands:Vec::new(),
             waves,
             bed: 0, winter_bed:0,
         }
@@ -202,7 +202,7 @@ impl Sea {
         let storm=if world.wet{0.85+0.15*(eye.w*0.18).sin()}else{0.10+0.07*(eye.w*0.12).sin()};
         vec(program.loc(c"winterWeather"),glam::vec4(cold,storm,410.*(1.-cold*(0.18+0.50*storm)),0.));
         vec(program.loc(c"bedOffset"), glam::vec4(HALF+STEP*0.5,HALF+STEP*0.5,0.,0.));
-        self.mesh.bind();let mut run:Option<(usize,usize)>=None;let mut draws=0;let mut tris=0;
+        self.commands.clear();let mut bound_page=None;let mut run:Option<(usize,usize)>=None;let mut tris=0;
         for &id in &self.candidates {
             if eye.x<1690.&&id>=self.summer_count{continue;}
             let chunk=&self.chunks[id];
@@ -210,11 +210,11 @@ impl Sea {
             tris+=chunk.count/3;
             if let Some((first,count))=run{
                 if first+count==chunk.first{run=Some((first,count+chunk.count));continue;}
-                self.mesh.range(first,count);draws+=1;
+                self.commands.push((first,count,0));
             }
             run=Some((chunk.first,chunk.count));
         }
-        if let Some((first,count))=run{self.mesh.range(first,count);draws+=1;}
-        (draws,tris)
+        if let Some((first,count))=run{self.commands.push((first,count,0));}
+        (self.mesh.ranges(&self.commands,&mut bound_page),tris)
     }
 }

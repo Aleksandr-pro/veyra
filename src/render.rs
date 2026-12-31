@@ -102,8 +102,10 @@ pub struct Renderer {
     fx: Buffer,
     empty: u32,
     tiles: Vec<DrawTile>,
+    micro_chunks:Vec<indexed::Chunk>,
     tile_bvh:Bvh,
     tile_candidates:Vec<usize>,
+    map_commands:Vec<(usize,usize,u8)>,
     pub bvh_nodes:usize,
     pub bvh_rejected_tiles:usize,
     meadow_grid:std::collections::HashMap<(i32,i32),Vec<usize>>,
@@ -140,6 +142,7 @@ pub struct Renderer {
     pub draws: usize,
     pub triangles: usize,
     pub res: (i32, i32),
+    pub driver_stats:DriverStats,
 }
 struct Camera {
     pos: Vec3,
@@ -266,9 +269,14 @@ impl Default for Renderer {
 }
 
 impl Renderer {
+    pub fn static_index_savings(&self)->usize{
+        [&self.body,&self.cockpit,&self.steering,&self.tire,&self.caliper].iter()
+            .map(|b|b.index_savings()).sum::<usize>()+self.sea.index_savings()
+    }
     // Render resources are owned by one EGL/WebGL context and reclaimed with that context.
     pub fn new() -> Self {
         unsafe {
+            reset_driver_cache();
             let scene = WorldProgram::new();
             let road_scene=WorldProgram::new_material(Some(40));
             // IDs 2, 90 and 91 share the exact same natural-ground path.
@@ -362,8 +370,8 @@ impl Renderer {
                 hud: Buffer::new(true),
                 fx: Buffer::new(false),
                 empty,
-                tiles: vec![],
-                tile_bvh:Bvh::default(),tile_candidates:vec![],bvh_nodes:0,bvh_rejected_tiles:0,
+                tiles: vec![],micro_chunks:Vec::new(),
+                tile_bvh:Bvh::default(),tile_candidates:vec![],map_commands:vec![],bvh_nodes:0,bvh_rejected_tiles:0,
                 meadow_grid:std::collections::HashMap::new(),
                 meadow_candidates:vec![],
                 meadow_radius:0.,
@@ -392,6 +400,7 @@ impl Renderer {
                 draws: 0,
                 triangles: 0,
                 res: (0, 0),
+                driver_stats:DriverStats::default(),
             }
         }
     }
@@ -491,7 +500,7 @@ impl Renderer {
         let (s,c)=(vertical*(1.+aspect*aspect).sqrt()).atan().sin_cos();
         let quality=self.quality.clamp(0,2)as usize;
         let mut run:Option<(usize,usize,u8)>=None;
-        let mut bound=255u8;
+        self.map_commands.clear();
         let mut draws=0usize;let mut tris=0usize;
         let mut visible=0usize;let mut culled=0usize;
         let (visited,rejected)=self.tile_bvh.query(frustum,&mut self.tile_candidates);
@@ -527,28 +536,48 @@ impl Renderer {
             }
             let placement=frustum.classify(tile.bounds);
             if placement==Visibility::Outside{culled+=tile.chunks.len();continue;}
-            for chunk in &tile.chunks {
-                if (placement!=Visibility::Inside&&frustum.classify(chunk.bounds)==Visibility::Outside)
-                    // The exact same wholly-outside tests as world.frag.
-                    || (pass==1&&(!chunk.reflects_wet||chunk.bounds.projection(clip).1<0.003))
-                    || (pass==2&&chunk.bounds.hi.y<0.)
-                    || (pass==3&&chunk.bounds.projection(clip).1<0.012) {
-                    culled+=1;continue;
-                }
+            let class=if depth {if tile.shadow_cutout{4}else{3}}
+                else if pass==0{tile.terrain_class}else{0};
+            let mut emit=|chunk:&indexed::Chunk|{
                 visible+=1;tris+=chunk.count/3;
-                let class=if depth {if tile.shadow_cutout{4}else{3}}
-                    else if pass==0{tile.terrain_class}else{0};
-                // Consecutive visible subchunks of the same shader share a
-                // draw. Preserve raster order, including mixed-material tiles.
                 if let Some((first,count,old_class))=run{
-                    if first+count==chunk.first&&class==old_class{run=Some((first,count+chunk.count,class));continue;}
-                    if bound!=old_class{self.map_program(old_class).bind();bound=old_class;}
-                    draws+=self.map.range(first,count,&mut bound_page);
+                    if first+count==chunk.first&&class==old_class{run=Some((first,count+chunk.count,class));return;}
+                    self.map_commands.push((first,count,old_class));
                 }
                 run=Some((chunk.first,chunk.count,class));
+            };
+            let rejected=|chunk:&indexed::Chunk,place:Visibility|{
+                place==Visibility::Outside||
+                (pass==1&&(!chunk.reflects_wet||chunk.bounds.projection(clip).1<0.003))||
+                (pass==2&&chunk.bounds.hi.y<0.)||
+                (pass==3&&chunk.bounds.projection(clip).1<0.012)
+            };
+            for chunk in &tile.chunks{
+                let place=if placement==Visibility::Inside{Visibility::Inside}else{frustum.classify(chunk.bounds)};
+                if rejected(chunk,place){culled+=1;continue;}
+                let clip_boundary=match pass{
+                    1=>true, // skip also material-only discarded runs
+                    2=>chunk.bounds.lo.y<0.,
+                    3=>chunk.bounds.projection(clip).0<0.012,
+                    _=>false
+                };
+                if chunk.sub_count>0&&(place==Visibility::Intersect||clip_boundary){
+                    for c in &self.micro_chunks[chunk.sub_first..chunk.sub_first+chunk.sub_count]{
+                        let p=if place==Visibility::Inside{Visibility::Inside}else{frustum.classify(c.bounds)};
+                        if rejected(c,p){culled+=1;}else{emit(c);}
+                    }
+                }else{emit(chunk);}
             }
         }
-        if let Some((first,count,class))=run{if bound!=class{self.map_program(class).bind();}draws+=self.map.range(first,count,&mut bound_page);}
+        if let Some(command)=run{self.map_commands.push(command);}
+        let mut start=0;
+        while start<self.map_commands.len(){
+            let class=self.map_commands[start].2;
+            let end=start+1+self.map_commands[start+1..].iter().take_while(|r|r.2==class).count();
+            self.map_program(class).bind();
+            draws+=self.map.ranges(&self.map_commands[start..end],&mut bound_page);
+            start=end;
+        }
         // Subsequent door/particle calls still expect the original program.
         if depth{self.depth.bind();}else{self.scene.p.bind();}
         self.draws+=draws;self.triangles+=tris;self.map_triangles+=tris;
@@ -580,6 +609,7 @@ impl Renderer {
         glDepthMask(1);glDisable(BLEND);
     }
     pub fn render(&mut self, g: &mut Game, width: i32, height: i32) {
+        let _=frame_driver_stats();
         unsafe {
             if self.tiles.is_empty() {
                 let map = if let Some(stored) = g.first_map.take() {
@@ -587,13 +617,16 @@ impl Renderer {
                 } else {
                     scenery::build(&mut World::new())
                 };
-                let prepared=indexed::prepare(map);
+                // Fine cuts are most useful when the driver can batch their
+                // disjoint index ranges. Core GLES fallback retains precisely
+                // the old coarse batches and avoids extra CPU metadata.
+                let prepared=indexed::prepare(map,multi_draw_enabled());
                 self.map_source_vertices=prepared.original_vertices;
                 self.map_unique_vertices=prepared.geometry.vertices.len();
                 self.map_chunks=prepared.tiles.iter().map(|t|t.chunks.len()).sum();
                 self.map.set(&prepared.geometry);
                 self.map_gpu_bytes=self.map.bytes();
-                self.tiles=prepared.tiles;
+                self.tiles=prepared.tiles;self.micro_chunks=prepared.micro_chunks;
                 self.tile_bvh=Bvh::new(&self.tiles.iter().map(|t|t.bounds).collect::<Vec<_>>());
                 self.meadow=prepared.meadow;
                 for (i,p) in self.meadow.iter().enumerate(){
@@ -678,10 +711,12 @@ impl Renderer {
             // Those three road materials are the only clients of the local
             // wet mirror. Their shader samples the rendered reflection only
             // within 49m; if none could be visible, omit the complete pass.
-            let reflective_road=wet&&quality>0&&!crate::garage::inside(g.car.pos)&&self.tiles.iter().any(|t|t.bounds.distance_squared(cam.pos)<50.*50.
+            let reflective_road=wet&&quality>0&&!crate::garage::inside(g.car.pos)&&self.tile_bvh.any_near(main_frustum,cam.pos,50.,|id|{
+                let t=&self.tiles[id];t.bounds.distance_squared(cam.pos)<50.*50.
                 && main_frustum.classify(t.bounds)!=Visibility::Outside
                 && t.chunks.iter().any(|c|c.uses_wet&&c.bounds.distance_squared(cam.pos)<50.*50.
-                    && main_frustum.classify(c.bounds)!=Visibility::Outside));
+                    && main_frustum.classify(c.bounds)!=Visibility::Outside)
+            });
             let reflected = wet && quality > 0 && !crate::garage::inside(g.car.pos)&&(reflective_road||urban>0.01&&film>0.08);
             // Keep the road and sea reflection planes independent. Inland and Eco
             // use the sky panorama instead of a second off-screen scene.
@@ -997,6 +1032,7 @@ impl Renderer {
             self.hud.all();
             g.hud = hud;
             glDisable(BLEND);
+            self.driver_stats=frame_driver_stats();
         }
     }
 }

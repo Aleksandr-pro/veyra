@@ -20,8 +20,27 @@ fn key(v:Vertex)->Key{Key([v.p[0].to_bits(),v.p[1].to_bits(),v.p[2].to_bits(),u3
 type Cache=HashMap<Key,u32,BuildHasherDefault<VertexHasher>>;
 #[derive(Default)]
 pub(crate) struct Geometry {pub(crate) vertices:Vec<Vertex>,pub(crate) indices:Vec<u32>}
+// Streaming indexed builder for already ordered triangle lists. Avoid
+// constructing an additional expanded mesh, and avoid computing unused
+// per-triangle bounds/material flags for a single indexed buffer.
+pub(crate) struct GeometryBuilder{g:Geometry,cache:Cache}
+impl GeometryBuilder{
+    pub(crate) fn new(expected:usize)->Self{
+        Self{g:Geometry{vertices:Vec::with_capacity(expected/2),indices:Vec::with_capacity(expected)},
+             cache:Cache::with_capacity_and_hasher(expected/2,BuildHasherDefault::default())}
+    }
+    pub(crate) fn triangle(&mut self,tri:&[Vertex]){
+        debug_assert_eq!(tri.len(),3);
+        for &v in tri{
+            let next=self.g.vertices.len() as u32;
+            let id=*self.cache.entry(key(v)).or_insert_with(||{self.g.vertices.push(v);next});
+            self.g.indices.push(id);
+        }
+    }
+    pub(crate) fn finish(self)->Geometry{self.g}
+}
 #[derive(Clone,Copy)]
-pub(crate) struct Chunk {pub(crate) bounds:Bounds,pub(crate) first:usize,pub(crate) count:usize,pub(crate) reflects_wet:bool,pub(crate) uses_wet:bool,pub(crate) terrain_class:u8,pub(crate) shadow_cutout:bool}
+pub(crate) struct Chunk {pub(crate) bounds:Bounds,pub(crate) first:usize,pub(crate) count:usize,pub(crate) reflects_wet:bool,pub(crate) uses_wet:bool,pub(crate) terrain_class:u8,pub(crate) shadow_cutout:bool,pub(crate) sub_first:usize,pub(crate) sub_count:usize}
 pub(crate) struct DrawTile {pub(crate) legacy:Tile,pub(crate) bounds:Bounds,pub(crate) chunks:Vec<Chunk>,pub(crate) terrain_class:u8,pub(crate) shadow_cutout:bool}
 #[derive(Default)]
 struct Flags {reflects:bool,uses:bool,class:Option<u8>,cutout:bool}
@@ -33,9 +52,9 @@ impl Flags{
         self.class=Some(match self.class {None=>class,Some(c) if c==class=>class,_=>0});
         self.cutout|=m==17||m==106||(32..=35).contains(&m);
     }
-    fn chunk(self,bounds:Bounds,first:usize,count:usize)->Chunk{Chunk{bounds,first,count,reflects_wet:self.reflects,uses_wet:self.uses,terrain_class:self.class.unwrap_or(0),shadow_cutout:self.cutout}}
+    fn chunk(self,bounds:Bounds,first:usize,count:usize)->Chunk{Chunk{bounds,first,count,reflects_wet:self.reflects,uses_wet:self.uses,terrain_class:self.class.unwrap_or(0),shadow_cutout:self.cutout,sub_first:0,sub_count:0}}
 }
-pub(crate) struct PreparedWorld {pub(crate) geometry:Geometry,pub(crate) tiles:Vec<DrawTile>,pub(crate) meadow:Vec<crate::scenery::flora::Patch>,pub(crate) original_vertices:usize}
+pub(crate) struct PreparedWorld {pub(crate) geometry:Geometry,pub(crate) tiles:Vec<DrawTile>,pub(crate) meadow:Vec<crate::scenery::flora::Patch>,pub(crate) original_vertices:usize,pub(crate) micro_chunks:Vec<Chunk>}
 
 impl Geometry {
  fn emit(&mut self,cache:&mut Cache,triangle:&[Vertex],bounds:&mut Bounds,flags:&mut Flags){
@@ -50,10 +69,9 @@ impl Geometry {
    }
  }
  pub(crate) fn single(data:&[Vertex])->Self{
-   let mut g=Self::default();let mut cache=Cache::with_capacity_and_hasher(data.len()/2,BuildHasherDefault::default());let mut b=Bounds::empty();let mut flags=Flags::default();
-   g.indices.reserve(data.len());g.vertices.reserve(data.len()/2);
-   for tri in data.chunks_exact(3){g.emit(&mut cache,tri,&mut b,&mut flags);}
-   g
+   let mut builder=GeometryBuilder::new(data.len());
+   for tri in data.chunks_exact(3){builder.triangle(tri);}
+   builder.finish()
  }
  // Spatial subchunks within the original 64m tile. Parent range and LOD
  // decisions remain untouched. Large triangles are assigned by centroid, but
@@ -84,28 +102,52 @@ impl Geometry {
  }
 }
 
-pub(crate) fn prepare(map:MapMesh)->PreparedWorld{
+// Fine ordered runs within large original spatial chunks. They are used
+// only for boundary/clip intersections: fully-in-view chunks keep one draw.
+// Every triangle retains its original index order, vertices and materials.
+fn refine(g:&Geometry,chunk:&mut Chunk,out:&mut Vec<Chunk>){
+    const LIMIT:usize=768; // 256 triangles; no vertex or LOD reduction
+    if chunk.count<=LIMIT{return}
+    let mut first=chunk.first;let mut b=Bounds::empty();let mut flags=Flags::default();
+    let mut previous=Vec3::ZERO;
+    chunk.sub_first=out.len();
+    let end=chunk.first+chunk.count;
+    for i in (chunk.first..end).step_by(3){
+        let v=std::array::from_fn::<_,3,_>(|j|g.vertices[g.indices[i+j]as usize]);
+        let center=(Vec3::from(v[0].p)+Vec3::from(v[1].p)+Vec3::from(v[2].p))/3.;
+        if i>first&&(i-first>=LIMIT||(i-first>=96&&center.distance_squared(previous)>8.*8.)){
+            out.push(flags.chunk(b.padded(0.30),first,i-first));
+            first=i;b=Bounds::empty();flags=Flags::default();
+        }
+        flags.add(v[2].c[3]);for x in v{b.add(Vec3::from(x.p));}
+        previous=center;
+    }
+    if end>first{out.push(flags.chunk(b.padded(0.30),first,end-first));}
+    chunk.sub_count=out.len()-chunk.sub_first;
+}
+pub(crate) fn prepare(map:MapMesh,fine_culling:bool)->PreparedWorld{
     let MapMesh{meadow,blocks,tiles,count}=map;
     // Consuming blocks one by one limits the coexistence of the old and new
     // mesh in CPU memory. GPU only receives compact positions and indices.
     let mut geometry=Geometry::default();geometry.indices.reserve(count);
-    let mut out=Vec::with_capacity(tiles.len());
+    let mut out=Vec::with_capacity(tiles.len());let mut micro_chunks=Vec::new();
     for (legacy,block) in tiles.into_iter().zip(blocks){
         // Winter terrain is already spatially confined by 48m LOD
         // sectors. Use slightly wider batches there to cap Android draw
         // calls; the original 16m grouping remains unchanged everywhere else.
         let cell=if legacy.lod>=7 {32.}else{16.};
-        let chunks=geometry.append(&block.0,cell,1700,0.30);
+        let mut chunks=geometry.append(&block.0,cell,1700,0.30);
         let mut bounds=Bounds::empty();for c in &chunks{bounds.union(c.bounds);}
         // Specialize only homogeneous parent tiles so tiny mixed batches do
         // not pay repeated program switches. Preserve all subchunk culling.
         let class=chunks.first().map_or(0,|c|c.terrain_class);
         let terrain_class=if chunks.iter().all(|c|c.terrain_class==class){class}else{0};
         let shadow_cutout=chunks.iter().any(|c|c.shadow_cutout);
+        if fine_culling{for c in &mut chunks{refine(&geometry,c,&mut micro_chunks);}}
         out.push(DrawTile{legacy,bounds,chunks,terrain_class,shadow_cutout});
     }
     assert_eq!(geometry.indices.len(),count);
-    PreparedWorld{geometry,tiles:out,meadow,original_vertices:count}
+    PreparedWorld{geometry,tiles:out,meadow,original_vertices:count,micro_chunks}
 }
 
 #[cfg(test)]
@@ -143,13 +185,29 @@ mod tests {
 #[test]
 fn complete_world_fits_compact_indexed_storage_without_dropping_triangles(){
     let mut w=crate::road::World::new();let old=crate::scenery::build(&mut w);
-    let count=old.count;let prepared=prepare(old);
+    let count=old.count;let prepared=prepare(old,true);
     assert_eq!(prepared.geometry.indices.len(),count);
     assert_eq!(prepared.original_vertices,count);
     let bytes=prepared.geometry.vertices.len()*20+prepared.geometry.indices.len()*4;
     let chunks:usize=prepared.tiles.iter().map(|t|t.chunks.len()).sum();
     let all_tri:usize=prepared.tiles.iter().flat_map(|t|&t.chunks).map(|c|c.count/3).sum();
     assert_eq!(all_tri,count/3);
+    let mut n=0;
+    for c in prepared.tiles.iter().flat_map(|t|&t.chunks){
+        if c.sub_count==0{continue}
+        let runs=&prepared.micro_chunks[c.sub_first..c.sub_first+c.sub_count];
+        let mut end=c.first;
+        for r in runs{
+            assert_eq!(r.first,end);end+=r.count;
+            assert_eq!(r.count%3,0);
+            for &i in &prepared.geometry.indices[r.first..end]{
+                let p=Vec3::from(prepared.geometry.vertices[i as usize].p);
+                assert!(p.cmpge(r.bounds.lo).all()&&p.cmple(r.bounds.hi).all());
+            }
+        }
+        assert_eq!(end,c.first+c.count);n+=runs.len();
+    }
+    assert!(n>0);eprintln!("Fine conservative index ranges {n}, {} metadata bytes",n*std::mem::size_of::<Chunk>());
     assert!(chunks>2000&&bytes<(count*20)*7/10,"buffer size {bytes}/{}, chunks {chunks}",count*20);
     let pages=index_pages(&prepared.geometry.indices).expect("world fits 16-bit index pages");
     let compact=prepared.geometry.vertices.len()*20+prepared.geometry.indices.len()*2;
