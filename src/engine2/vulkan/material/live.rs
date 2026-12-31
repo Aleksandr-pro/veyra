@@ -4,6 +4,37 @@ use super::super::wsi::{FrameOutcome, Presenter};
 use super::*;
 use crate::meridian::traffic::Visible;
 
+/// Keep the same camera and shared weather/shadow/reflective planes, changing
+/// only the material family and source candidate list for the other layer.
+fn other_layer_plan(
+    primary: &FramePlan,
+    family: Family,
+    prepared: &indexed::PreparedWorld,
+    city: &[Candidate],
+    distances: &[f32],
+) -> FramePlan {
+    let mut plan = primary.clone();
+    plan.view.family = family;
+    for job in &mut plan.jobs {
+        job.view.family = family;
+        job.candidates = if family == Family::City {
+            let max = match job.kind {
+                ReflectionKind::Road => 395.,
+                ReflectionKind::Sea => 720.,
+                ReflectionKind::Window => f32::MAX,
+            };
+            city.iter()
+                .zip(distances)
+                .filter(|(_, d)| **d <= max)
+                .map(|(c, _)| *c)
+                .collect()
+        } else {
+            world_pass_candidates(prepared, job.view, false, job.kind.pass(), job.clip)
+        };
+    }
+    plan
+}
+
 #[derive(Default)]
 struct ProfileWindow {
     count: u64,
@@ -85,6 +116,7 @@ impl<'a> LiveRenderer<'a> {
         vk.enable_decals()?;
         vk.enable_city_glass()?;
         vk.enable_garage_doors()?;
+        vk.enable_mixed_layers()?;
         let timestamp_supported = vk.enable_timer();
         let grass = GrassScene::owned(std::mem::take(&mut prepared.meadow));
         let common = vk.mesh(&prepared.geometry)?;
@@ -156,28 +188,49 @@ impl<'a> LiveRenderer<'a> {
             Family::Summer
         };
         let (view, s) = actors::live_snapshot(game, family, w, h, &self.parked);
-        let (mesh, ranges, distances, shadows, glass) = if family == Family::City {
+        // Original GLES streams Meridian even when the player is on the
+        // coast; visibility culling, not a region toggle, decides what draws.
+        let city_frame = if crate::meridian::engine2_city_specs(view.eye).is_empty() {
+            self.city = None;
+            None
+        } else {
             let arena = self.city.get_or_insert_with(gpu::CityArena::default);
             let frame = self.vk.stream_city(arena, view.eye)?;
             if frame.changed {
                 self.city_uploads += 1;
             }
-            let shadows = frame.ranges.clone();
+            Some(frame)
+        };
+        let city_mesh = self.city.as_ref().map(|a| a.mesh()).transpose()?;
+        let city_ranges = city_frame.as_ref().map_or(&[][..], |f| f.ranges.as_slice());
+        let city_distances = city_frame
+            .as_ref()
+            .map_or(&[][..], |f| f.distances.as_slice());
+        let city_glass = city_frame.as_ref().map_or(&[][..], |f| f.glass.as_slice());
+        let world_family = if self.winter {
+            Family::Winter
+        } else {
+            Family::Summer
+        };
+        let world_view = View {
+            family: world_family,
+            ..view
+        };
+        let world_ranges = world_candidates(&self.prepared, world_view, false);
+        let world_shadows = world_candidates(&self.prepared, world_view, true);
+        let (mesh, ranges, distances, shadows) = if family == Family::City {
             (
-                arena.mesh()?,
-                frame.ranges,
-                frame.distances,
-                shadows,
-                frame.glass,
+                city_mesh.ok_or("city geometry unavailable")?,
+                city_ranges,
+                city_distances,
+                city_ranges,
             )
         } else {
-            self.city = None;
             (
                 &self.common,
-                world_candidates(&self.prepared, view, false),
-                vec![],
-                world_candidates(&self.prepared, view, true),
-                vec![],
+                world_ranges.as_slice(),
+                &[][..],
+                world_shadows.as_slice(),
             )
         };
         let plan = FramePlan::for_car(
@@ -185,27 +238,74 @@ impl<'a> LiveRenderer<'a> {
             &self.prepared,
             &self.surfaces,
             view,
-            &ranges,
-            &distances,
+            ranges,
+            distances,
             Some(&s.car),
         );
-        let actors = ActorPasses::new(&plan, &s, &self.geometry);
-        self.vk.set_city_glass(glass);
+        let mixed_plan = if family == Family::City {
+            Some(other_layer_plan(
+                &plan,
+                Family::Summer,
+                &self.prepared,
+                city_ranges,
+                city_distances,
+            ))
+        } else if city_mesh.is_some() {
+            Some(other_layer_plan(
+                &plan,
+                Family::City,
+                &self.prepared,
+                city_ranges,
+                city_distances,
+            ))
+        } else {
+            None
+        };
+        let mixed = mixed_plan.as_ref().map(|p| {
+            if p.view.family == Family::City {
+                gpu::MixedInput {
+                    mesh: city_mesh.unwrap(),
+                    candidates: city_ranges,
+                    shadows: city_ranges,
+                    glass: city_glass,
+                    plan: p,
+                }
+            } else {
+                gpu::MixedInput {
+                    mesh: &self.common,
+                    candidates: &world_ranges,
+                    shadows: &world_shadows,
+                    glass: &[],
+                    plan: p,
+                }
+            }
+        });
+        let actor_plan = mixed_plan
+            .as_ref()
+            .filter(|p| p.view.family == Family::City)
+            .unwrap_or(&plan);
+        let actors = ActorPasses::new(actor_plan, &s, &self.geometry);
+        self.vk.set_city_glass(if family == Family::City {
+            city_glass.to_vec()
+        } else {
+            vec![]
+        });
         self.vk.set_garage_doors(game.world.garage_open, view.eye)?;
         self.vk.set_grass(&self.grass.frame(&plan))?;
         self.vk.set_particles(&self.effects.frame(&plan))?;
         self.vk.set_decals(&DecalFrame::from_game(game, &plan))?;
         self.vk
             .set_final(&FinalFrame::from_game(game, &plan, w, h, true, true))?;
-        self.vk.present_actor_frame(
+        self.vk.present_actor_frame_mixed(
             mesh,
-            &ranges,
-            &shadows,
+            ranges,
+            shadows,
             &plan,
             &actors,
             &mut self.presenter,
             &mut self.display,
             self.extent,
+            mixed.as_ref(),
         )
     }
     fn collect_profile(&mut self) {
@@ -621,5 +721,192 @@ pub fn verify_garage_doors(output: &std::path::Path) -> LabResult<()> {
         return Err("garage reflection prepass not exercised".into());
     }
     println!("PASS exact source door geometry, 6 rendered frames, {total_changed} closed-door changed pixels, {reflected} reflection jobs");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub fn verify_mixed_layers(output: &std::path::Path) -> LabResult<()> {
+    let ctx = Context::headless_present()?;
+    let mut game = crate::Game::new();
+    let (w, h) = (960, 540);
+    let mut live = LiveRenderer::new(&ctx, &mut game, w, h)?;
+    let mut arena = gpu::CityArena::default();
+    std::fs::create_dir_all(output).map_err(err)?;
+    let mut reflections = 0usize;
+    for (i, (pos, yaw, family)) in [
+        (glam::vec2(103., -315.), 0., Family::Summer),
+        (glam::vec2(103., -342.), std::f32::consts::PI, Family::City),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        game.place_car(pos, yaw, crate::physics::Vehicle::X6);
+        game.camera = 3;
+        game.world.wet = true;
+        game.climate.preset(5);
+        let (view, s) = actors::live_snapshot(&game, family, w, h, &live.parked);
+        let city = live.vk.stream_city(&mut arena, view.eye)?;
+        let world_view = View {
+            family: Family::Summer,
+            ..view
+        };
+        let world = world_candidates(&live.prepared, world_view, false);
+        let world_shadow = world_candidates(&live.prepared, world_view, true);
+        let (mesh, ranges, distances, shadows) = if family == Family::City {
+            (
+                arena.mesh()?,
+                city.ranges.as_slice(),
+                city.distances.as_slice(),
+                city.ranges.as_slice(),
+            )
+        } else {
+            (
+                &live.common,
+                world.as_slice(),
+                &[][..],
+                world_shadow.as_slice(),
+            )
+        };
+        let plan = FramePlan::for_car(
+            &game.world,
+            &live.prepared,
+            &live.surfaces,
+            view,
+            ranges,
+            distances,
+            Some(&s.car),
+        );
+        let other = other_layer_plan(
+            &plan,
+            if family == Family::City {
+                Family::Summer
+            } else {
+                Family::City
+            },
+            &live.prepared,
+            &city.ranges,
+            &city.distances,
+        );
+        let mixed = if family == Family::City {
+            gpu::MixedInput {
+                mesh: &live.common,
+                candidates: &world,
+                shadows: &world_shadow,
+                glass: &[],
+                plan: &other,
+            }
+        } else {
+            gpu::MixedInput {
+                mesh: arena.mesh()?,
+                candidates: &city.ranges,
+                shadows: &city.ranges,
+                glass: &city.glass,
+                plan: &other,
+            }
+        };
+        let actors = ActorPasses::new(
+            if family == Family::City {
+                &plan
+            } else {
+                &other
+            },
+            &s,
+            &live.geometry,
+        );
+        live.vk.set_city_glass(if family == Family::City {
+            city.glass.clone()
+        } else {
+            vec![]
+        });
+        live.vk.set_garage_doors(game.world.garage_open, view.eye)?;
+        live.vk.set_grass(&live.grass.frame(&plan))?;
+        live.vk.set_particles(&live.effects.frame(&plan))?;
+        live.vk.set_decals(&DecalFrame::from_game(&game, &plan))?;
+        live.vk
+            .set_final(&FinalFrame::from_game(&game, &plan, w, h, true, true))?;
+        let a = live
+            .vk
+            .render_actor_frame_mixed(mesh, ranges, shadows, &plan, &actors, None)?;
+        let b = live.vk.render_actor_frame_mixed(
+            mesh,
+            ranges,
+            shadows,
+            &plan,
+            &actors,
+            Some(&mixed),
+        )?;
+        let repeated = live.vk.render_actor_frame_mixed(
+            mesh,
+            ranges,
+            shadows,
+            &plan,
+            &actors,
+            Some(&mixed),
+        )?;
+        if b != repeated || !live.vk.last_shadow_cache_hit() {
+            return Err("mixed layer is not stable at a fixed camera".into());
+        }
+        let different = a
+            .chunks_exact(4)
+            .zip(b.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        write_ppm(&output.join(format!("bridge-{i}-primary.ppm")), &a)?;
+        write_ppm(&output.join(format!("bridge-{i}-mixed.ppm")), &b)?;
+        let plane = PlaneSet::from_matrix(view.vp, ClipDepth::GlMinusOneToOne);
+        println!(
+            "MIXED_DEBUG pose={i} eye={:?} dir={:?} secondary_visible={} secondary_count={}",
+            view.eye,
+            view.dir,
+            mixed.candidates.iter().filter(|c| plane.visible(c)).count(),
+            mixed.candidates.len()
+        );
+        if different < 100 {
+            return Err(format!(
+                "missing visible mixed layer at pose {i}: {different}"
+            ));
+        }
+        reflections += other
+            .jobs
+            .iter()
+            .filter(|j| !j.candidates.is_empty())
+            .count();
+        write_ppm(&output.join(format!("bridge-{i}-primary.ppm")), &a)?;
+        write_ppm(&output.join(format!("bridge-{i}-mixed.ppm")), &b)?;
+        println!("MIXED_WORLD pose={i} primary={family:?} source_world_ranges={} source_city_ranges={} changed_pixels={different} reflected_jobs={} static_cache_hit=true",world.len(),city.ranges.len(),other.jobs.len());
+    }
+    if reflections == 0 {
+        return Err("no mixed reflection geometry was exercised".into());
+    }
+    // Actual continuous physics and WSI across the region boundary.
+    game.place_car(glam::vec2(103., -315.), 0., crate::physics::Vehicle::X6);
+    game.car.vel = crate::road::forward(game.car.yaw) * 20.;
+    game.key(0, true);
+    let mut presented = 0;
+    for _ in 0..20 {
+        let mut done = false;
+        for attempt in 0..120 {
+            if matches!(
+                live.step(&mut game, if attempt == 0 { 1. / 30. } else { 0. })?,
+                FrameOutcome::Presented { .. }
+            ) {
+                done = true;
+                presented += 1;
+                break;
+            }
+        }
+        if !done {
+            return Err("mixed world live presentation stalled".into());
+        }
+    }
+    game.key(0, false);
+    if game.car.pos.y >= -316. {
+        return Err(format!(
+            "vehicle did not cross bridge boundary: {:?}",
+            game.car.pos
+        ));
+    }
+    live.suspend()?;
+    println!("PASS mixed world and city two visible layers, {reflections} reflection jobs, {presented} live bridge frames, final_z={:.3}",game.car.pos.y);
     Ok(())
 }

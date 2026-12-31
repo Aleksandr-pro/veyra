@@ -65,6 +65,7 @@ struct ReflectionGpu<'a> {
     sky: Vec<Pipeline<'a>>,
     culler: Option<ComputeCuller<'a>>,
     count: usize,
+    layer: Option<LayerGpu<'a>>,
 }
 impl<'a> ReflectionGpu<'a> {
     fn new(ctx: &'a Context, bank: &Bank<'a>, kind: ReflectionKind) -> LabResult<Self> {
@@ -96,6 +97,7 @@ impl<'a> ReflectionGpu<'a> {
             sky,
             culler: None,
             count: 0,
+            layer: None,
         })
     }
     fn prepare(
@@ -121,6 +123,7 @@ impl<'a> ReflectionGpu<'a> {
         job: &ReflectionJob,
         actors: Option<&ActorGpu<'_>>,
         doors: Option<&DoorGpu<'_>>,
+        mixed: Option<&MixedInput<'_, 'a>>,
     ) -> LabResult<()> {
         let d = &ctx.device;
         if self.count != 0 {
@@ -131,11 +134,26 @@ impl<'a> ReflectionGpu<'a> {
                 crate::engine2::graph::Access::IndirectRead,
             )?;
         }
+        if let (Some(gpu), Some(layer)) = (&self.layer, mixed) {
+            if let Some(mixed_job) = layer.plan.job(job.kind) {
+                gpu.compute(cmd, mixed_job.view)?;
+            }
+        }
         self.target.begin(cmd);
+        if let (Some(gpu), Some(layer)) = (&self.layer, mixed) {
+            if layer.plan.view.family == Family::Summer {
+                gpu.draw(ctx, cmd, layer.mesh);
+            }
+        }
         if self.count != 0 {
             let p = &self.pipelines[family_index(job.view.family)];
             p.bind(cmd);
             indirect(ctx, cmd, mesh, self.culler.as_ref().unwrap(), self.count);
+        }
+        if let (Some(gpu), Some(layer)) = (&self.layer, mixed) {
+            if layer.plan.view.family == Family::City {
+                gpu.draw(ctx, cmd, layer.mesh);
+            }
         }
         if job.view.family != Family::City {
             if let Some(doors) = doors.filter(|d| d.visible()) {
@@ -244,6 +262,12 @@ impl<'a> SurfaceGpu<'a> {
             glass_uniforms,
         })
     }
+    pub(super) fn enable_mixed(&mut self, ctx: &'a Context, bank: &Bank<'a>) -> LabResult<()> {
+        for r in &mut self.reflections {
+            r.layer = Some(LayerGpu::new(ctx, bank, &r.target)?);
+        }
+        Ok(())
+    }
     pub(super) fn desc(&self, kind: ReflectionKind) -> vk::DescriptorImageInfo {
         self.reflections[kind.index()].target.desc()
     }
@@ -252,6 +276,10 @@ impl<'a> SurfaceGpu<'a> {
     }
     pub(super) fn set_shade(&self, desc: vk::DescriptorImageInfo) {
         for r in &self.reflections {
+            if let Some(layer) = &r.layer {
+                layer.set_shade(desc);
+            }
+
             for (f, p) in [Family::Summer, Family::Winter, Family::City]
                 .into_iter()
                 .zip(&r.pipelines)
@@ -268,14 +296,33 @@ impl<'a> SurfaceGpu<'a> {
         reflection: bool,
         surfaces: bool,
         bank: &Bank<'a>,
+        mixed: Option<&MixedInput<'_, 'a>>,
     ) -> LabResult<()> {
+        for r in &mut self.reflections {
+            if let Some(layer) = r.layer.as_mut() {
+                layer.clear();
+            }
+        }
         if reflection {
             for job in plan
                 .jobs
                 .iter()
                 .filter(|j| surfaces || j.kind == ReflectionKind::Road)
             {
-                self.reflections[job.kind.index()].prepare(ctx, mesh, plan, job)?;
+                let r = &mut self.reflections[job.kind.index()];
+                r.prepare(ctx, mesh, plan, job)?;
+                if let (Some(gpu), Some(layer)) = (r.layer.as_mut(), mixed) {
+                    if let Some(mixed_job) = layer.plan.job(job.kind) {
+                        gpu.prepare(
+                            ctx,
+                            layer,
+                            Some(mixed_job),
+                            false,
+                            bank.desc("shade"),
+                            bank.desc("mirror"),
+                        )?;
+                    }
+                }
             }
         }
         self.water_count = 0;
@@ -316,6 +363,7 @@ impl<'a> SurfaceGpu<'a> {
         surfaces: bool,
         actors: Option<&ActorGpu<'_>>,
         doors: Option<&DoorGpu<'_>>,
+        mixed: Option<&MixedInput<'_, 'a>>,
     ) -> LabResult<()> {
         if reflection {
             for job in plan
@@ -323,7 +371,8 @@ impl<'a> SurfaceGpu<'a> {
                 .iter()
                 .filter(|j| surfaces || j.kind == ReflectionKind::Road)
             {
-                self.reflections[job.kind.index()].record(ctx, cmd, mesh, job, actors, doors)?;
+                self.reflections[job.kind.index()]
+                    .record(ctx, cmd, mesh, job, actors, doors, mixed)?;
             }
         }
         if surfaces && self.water_count != 0 {

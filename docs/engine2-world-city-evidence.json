@@ -1,0 +1,32 @@
+{
+  "stage": "10F",
+  "test_count": 217,
+  "regression_frames_exact": 64,
+  "mixed_bridge_poses": [
+    {
+      "pose": "0",
+      "primary": "Summer",
+      "source_world_ranges": "51",
+      "source_city_ranges": "1077",
+      "changed_pixels": "277384",
+      "reflected_jobs": "2",
+      "static_cache_hit": "true"
+    },
+    {
+      "pose": "1",
+      "primary": "City",
+      "source_world_ranges": "1478",
+      "source_city_ranges": "1081",
+      "changed_pixels": "224649",
+      "reflected_jobs": "2",
+      "static_cache_hit": "true"
+    }
+  ],
+  "live_bridge_presents": 20,
+  "live_bridge_final_z": -328.344,
+  "wsi_live_presents": 37,
+  "validation_errors": 0,
+  "android_arm64_cargo_check_live": true,
+  "physical_android_test": false,
+  "release": false
+}

@@ -4,8 +4,11 @@ mod actors_gpu;
 mod city_arena;
 mod city_glass;
 mod garage_doors;
+mod mixed_layer;
 pub(super) use city_arena::CityArena;
 use garage_doors::DoorGpu;
+use mixed_layer::LayerGpu;
+pub(super) use mixed_layer::MixedInput;
 mod final_gpu;
 mod surfaces;
 mod timing;
@@ -1630,6 +1633,7 @@ struct ShadowKey {
     generation: u64,
     light: [f32; 16],
     candidates: Vec<Candidate>,
+    mixed: Option<(u64, Vec<Candidate>)>,
 }
 struct LivePresent<'b, 'a> {
     presenter: &'b mut Presenter<'a>,
@@ -1665,6 +1669,7 @@ pub(super) struct MaterialRenderer<'a> {
     city_glass: Option<city_glass::CityGlassGpu<'a>>,
     city_glass_ranges: Vec<Candidate>,
     doors: Option<DoorGpu<'a>>,
+    mixed: Option<LayerGpu<'a>>,
 }
 impl<'a> MaterialRenderer<'a> {
     pub(super) fn new(ctx: &'a Context) -> LabResult<Self> {
@@ -1776,7 +1781,16 @@ impl<'a> MaterialRenderer<'a> {
             city_glass: None,
             city_glass_ranges: vec![],
             doors: None,
+            mixed: None,
         })
+    }
+    pub(super) fn enable_mixed_layers(&mut self) -> LabResult<()> {
+        self.mixed = Some(LayerGpu::new(self.ctx, &self.bank, &self.target)?);
+        self.surface
+            .as_mut()
+            .ok_or("mixed reflections need surface renderer")?
+            .enable_mixed(self.ctx, &self.bank)?;
+        Ok(())
     }
     pub(super) fn enable_garage_doors(&mut self) -> LabResult<()> {
         let pass = self
@@ -2034,6 +2048,7 @@ impl<'a> MaterialRenderer<'a> {
             None,
             None,
             None,
+            None,
         )
     }
     pub(super) fn render_surface_frame(
@@ -2052,6 +2067,7 @@ impl<'a> MaterialRenderer<'a> {
             plan.view,
             true,
             Some((plan, reflection, surfaces)),
+            None,
             None,
             None,
         )
@@ -2074,6 +2090,7 @@ impl<'a> MaterialRenderer<'a> {
             Some((plan, true, true)),
             Some((passes, dynamic)),
             None,
+            None,
         )
     }
     pub(super) fn display(&self) -> LabResult<DisplayGpu<'a>> {
@@ -2090,6 +2107,22 @@ impl<'a> MaterialRenderer<'a> {
         display: &mut DisplayGpu<'a>,
         extent: vk::Extent2D,
     ) -> LabResult<FrameOutcome> {
+        self.present_actor_frame_mixed(
+            mesh, candidates, shadows, plan, passes, presenter, display, extent, None,
+        )
+    }
+    pub(super) fn present_actor_frame_mixed(
+        &mut self,
+        mesh: &GpuMesh<'a>,
+        candidates: &[Candidate],
+        shadows: &[Candidate],
+        plan: &FramePlan,
+        passes: &ActorPasses,
+        presenter: &mut Presenter<'a>,
+        display: &mut DisplayGpu<'a>,
+        extent: vk::Extent2D,
+        mixed: Option<&MixedInput<'_, 'a>>,
+    ) -> LabResult<FrameOutcome> {
         let mut outcome = None;
         self.render_inner(
             mesh,
@@ -2105,8 +2138,31 @@ impl<'a> MaterialRenderer<'a> {
                 extent,
                 outcome: &mut outcome,
             }),
+            mixed,
         )?;
         outcome.ok_or("missing live present outcome".into())
+    }
+    #[cfg(target_os = "linux")]
+    pub(super) fn render_actor_frame_mixed(
+        &mut self,
+        mesh: &GpuMesh<'a>,
+        candidates: &[Candidate],
+        shadows: &[Candidate],
+        plan: &FramePlan,
+        passes: &ActorPasses,
+        mixed: Option<&MixedInput<'_, 'a>>,
+    ) -> LabResult<Vec<u8>> {
+        self.render_inner(
+            mesh,
+            candidates,
+            shadows,
+            plan.view,
+            true,
+            Some((plan, true, true)),
+            Some((passes, true)),
+            None,
+            mixed,
+        )
     }
     fn render_inner(
         &mut self,
@@ -2118,6 +2174,7 @@ impl<'a> MaterialRenderer<'a> {
         extra: Option<(&FramePlan, bool, bool)>,
         actor_frame: Option<(&ActorPasses, bool)>,
         present: Option<LivePresent<'_, 'a>>,
+        mixed: Option<&MixedInput<'_, 'a>>,
     ) -> LabResult<Vec<u8>> {
         let readback = present.is_none();
         let _ = &self.bank; // Keep textures alive until pipelines/descriptors are retired.
@@ -2171,7 +2228,9 @@ impl<'a> MaterialRenderer<'a> {
                 .surface
                 .as_mut()
                 .ok_or("surface renderer not initialized")?;
-            ext.prepare(self.ctx, mesh, plan, reflection, surfaces, &self.bank)?;
+            ext.prepare(
+                self.ctx, mesh, plan, reflection, surfaces, &self.bank, mixed,
+            )?;
             ext.set_shade(shade);
             let road = if reflection && plan.job(ReflectionKind::Road).is_some() {
                 ext.desc(ReflectionKind::Road)
@@ -2183,6 +2242,22 @@ impl<'a> MaterialRenderer<'a> {
             pipeline.image(view.family, "mirror", self.bank.desc("mirror"));
         }
 
+        if let Some(gpu) = self.mixed.as_mut() {
+            if let Some(layer) = mixed {
+                let mirror = if let Some((plan, true, _)) = extra {
+                    if plan.job(ReflectionKind::Road).is_some() {
+                        self.surface.as_ref().unwrap().desc(ReflectionKind::Road)
+                    } else {
+                        self.bank.desc("mirror")
+                    }
+                } else {
+                    self.bank.desc("mirror")
+                };
+                gpu.prepare(self.ctx, layer, None, true, shade, mirror)?;
+            } else {
+                gpu.clear();
+            }
+        }
         if let Some(glass) = self.city_glass.as_mut() {
             let mirror = if let Some((plan, true, _)) = extra {
                 if plan.job(ReflectionKind::Road).is_some() {
@@ -2211,6 +2286,7 @@ impl<'a> MaterialRenderer<'a> {
             generation: mesh.generation,
             light: lighting.light.to_cols_array(),
             candidates: shadow_candidates.to_vec(),
+            mixed: mixed.map(|l| (l.mesh.generation, l.shadows.to_vec())),
         };
         let cached = self.shadow_key.as_ref() == Some(&key);
         self.last_cache_hit = false;
@@ -2273,6 +2349,10 @@ impl<'a> MaterialRenderer<'a> {
                 if let Some(glass) = &self.city_glass {
                     glass.compute(cmd, &planes)?;
                 }
+                if let (Some(gpu), Some(layer)) = (&self.mixed, mixed) {
+                    gpu.compute(cmd, layer.plan.view)?;
+                }
+
                 let uniform_barrier = [vk::MemoryBarrier::default()
                     .src_access_mask(vk::AccessFlags::HOST_WRITE)
                     .dst_access_mask(
@@ -2292,6 +2372,9 @@ impl<'a> MaterialRenderer<'a> {
                 // Never reuse the camera's visibility list for shadows. Two
                 // independent indirect buffers, evaluated against light and camera.
                 if !cached {
+                    if let (Some(gpu), Some(_)) = (&self.mixed, mixed) {
+                        gpu.compute_shadow(cmd, lighting.light)?;
+                    }
                     let shadow_culler = self
                         .shadow_culler
                         .as_ref()
@@ -2354,6 +2437,9 @@ impl<'a> MaterialRenderer<'a> {
                             );
                         }
                     }
+                    if let (Some(gpu), Some(layer)) = (&self.mixed, mixed) {
+                        gpu.draw_shadow(self.ctx, cmd, layer.mesh, &self.shadow_pipeline);
+                    }
                     d.cmd_end_render_pass(cmd);
                 }
                 if let Some(t) = timer {
@@ -2384,6 +2470,7 @@ impl<'a> MaterialRenderer<'a> {
                             None
                         },
                         self.doors.as_ref(),
+                        mixed,
                     )?;
                 }
                 if let Some(t) = timer {
@@ -2417,6 +2504,11 @@ impl<'a> MaterialRenderer<'a> {
                         .clear_values(&clears),
                     vk::SubpassContents::INLINE,
                 );
+                if let (Some(gpu), Some(layer)) = (&self.mixed, mixed) {
+                    if layer.plan.view.family == Family::Summer {
+                        gpu.draw(self.ctx, cmd, layer.mesh);
+                    }
+                }
                 d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline.pipeline);
                 d.cmd_bind_descriptor_sets(
                     cmd,
@@ -2442,7 +2534,15 @@ impl<'a> MaterialRenderer<'a> {
                         size_of::<DrawCommand>() as u32,
                     );
                 }
+                if let (Some(gpu), Some(layer)) = (&self.mixed, mixed) {
+                    if layer.plan.view.family == Family::City {
+                        gpu.draw(self.ctx, cmd, layer.mesh);
+                    }
+                }
                 if view.family != Family::City {
+                    // Secondary pipeline can change the bound descriptors;
+                    // restore the primary material before source gate draws.
+                    pipeline.bind(cmd);
                     if let Some(doors) = &self.doors {
                         doors.draw(self.ctx, cmd);
                     }
@@ -2471,6 +2571,10 @@ impl<'a> MaterialRenderer<'a> {
                 if let Some(glass) = &self.city_glass {
                     glass.draw(self.ctx, cmd, mesh);
                 }
+                if let (Some(gpu), Some(layer)) = (&self.mixed, mixed) {
+                    gpu.draw_glass(self.ctx, cmd, layer.mesh);
+                }
+
                 if let Some((plan, reflection, surfaces)) = extra {
                     self.surface
                         .as_ref()
