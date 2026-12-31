@@ -16,6 +16,14 @@ extern "C" {
     fn glGetError() -> u32;
     fn glFinish();
 }
+unsafe fn frame_digest(w:i32,h:i32,i:usize){
+    if std::env::var_os("VEYRA_FRAME_DIGEST").is_none(){return;}
+    use std::hash::{Hash,Hasher};
+    let mut pixels=vec![0u8;(w*h*4) as usize];
+    glReadPixels(0,0,w,h,0x1908,0x1401,pixels.as_mut_ptr());assert_eq!(glGetError(),0);
+    let mut hash=std::collections::hash_map::DefaultHasher::new();pixels.hash(&mut hash);
+    eprintln!("FRAME {i:03} {:016x}",hash.finish());
+}
 fn main() {
     let args = std::env::args().collect::<Vec<_>>();
     let w = args.get(1).and_then(|x| x.parse().ok()).unwrap_or(1440);
@@ -62,7 +70,8 @@ fn main() {
                 let t=std::time::Instant::now();
                 game.frame(&mut renderer,w as u32,h as u32,1./60.);glFinish();
                 assert_eq!(glGetError(),0);assert!(game.car.pos.is_finite());
-                ms.push(t.elapsed().as_secs_f64()*1000.);
+                let elapsed=t.elapsed();ms.push(elapsed.as_secs_f64()*1000.);
+                renderer.set_stream_headroom(elapsed.as_micros()<28_000);frame_digest(w,h,i);
                 min=min.min(renderer.triangles);max=max.max(renderer.triangles);cuts+=renderer.bvh_rejected_tiles;
             }
             ms.sort_by(|a,b|a.total_cmp(b));
@@ -933,7 +942,9 @@ fn main() {
                         let start=std::time::Instant::now();
                         game.frame(&mut renderer,w as u32,h as u32,0.);
                         glFinish();assert_eq!(glGetError(),0);
-                        timings.push(start.elapsed().as_secs_f64()*1000.);
+                        let elapsed=start.elapsed();timings.push(elapsed.as_secs_f64()*1000.);
+                        renderer.set_stream_headroom(elapsed.as_micros()<28_000);
+                        frame_digest(w,h,pass*10+i);
                         max_bytes=max_bytes.max(renderer.metro_gpu_bytes);
                         peak=peak.max(renderer.triangles);
                     }

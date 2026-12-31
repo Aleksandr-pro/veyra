@@ -15,13 +15,18 @@ struct Cell {
     glass_ranges:Vec<Range>,
     bounds: Bounds,
     lod: i8,
+    resident: i8,
+    cutout: bool,
     d: f32,
     walls: Vec<[Vec3; 4]>,
+    staged: Option<Box<Cell>>,
+    stage_frame:u64,
 }
 pub(crate) struct Metro {
     cells: Vec<Cell>,
     order: Vec<usize>,
     shader: Program,
+    solid_shader: Option<Program>,
     sign_atlas:u32,
     canopy_atlas:u32,
     warehouse_relief:u32,
@@ -45,6 +50,14 @@ pub(crate) struct Metro {
     contact:Buffer,
     pub shadow_sun: Vec3,
     pub bytes: usize,
+    warm_bytes: usize,
+    warm_profile: Option<(usize,bool)>,
+    warm_uploads: usize,
+    active_uploads: usize,
+    staged_promotions: usize,
+    warm_last: Option<Vec2>,
+    warm_headroom: bool,
+    frame_seq:u64,
     last: Vec2,
     active: bool,
     prefetch:stream_mesh::Prefetch,
@@ -132,6 +145,22 @@ impl Metro {
             include_str!("../../shaders/meridian.vert"),
             include_str!("../../shaders/meridian.frag"),
         );
+        // Same city shading for opaque cells. Remove the three discard
+        // paths only from the main view, and only if the complete cell has
+        // no cutout material. This allows early depth rejection on mobile.
+        let solid_shader=cfg!(feature="opaque-early-z").then(||{
+        let mut solid=include_str!("../../shaders/meridian.frag").to_owned();
+        for statement in [
+            "if(dyn.w==1.&&dot(clipPlane,vec4(xyz,1.))<.015)discard;",
+            "if(leafSample.a<mix(.46,.22,smoothstep(22.,180.,dist)))discard;",
+            "if(mask.r<.46-.18*smoothstep(26.,142.,dist))discard;",
+        ] {
+            assert!(solid.contains(statement));
+            solid=solid.replace(statement,"");
+        }
+        assert!(!solid.contains("discard;"),"unknown city discard");
+        Program::new(include_str!("../../shaders/meridian.vert"), &solid)
+        });
         for (name, unit) in [
             (c"grain", 0),
             (c"shade", 1),
@@ -149,7 +178,7 @@ impl Metro {
             (c"trafficAtlas",8),
             (c"warehouseRelief",10),
         ] {
-            shader.sampler(name, unit);
+            for shader in std::iter::once(&shader).chain(solid_shader.iter()) { shader.bind(); shader.sampler(name, unit); }
         }
         let sign_atlas=texture();
         let mut decoder=jpeg_decoder::Decoder::new(&include_bytes!("../../assets/meridian/street_signs.jpg")[..]);
@@ -219,15 +248,27 @@ impl Metro {
                     ranges:vec![],glass_ranges:vec![],
                     bounds: Bounds::empty(),
                     lod: -1,
+                    resident: -1,
+                    cutout: true,
                     d: 0.,
                     walls: vec![],
+                    staged:None,
+                    stage_frame:0,
                 })
                 .collect(),
             order: (0..SECTORS).collect(),
-            shader,
+            shader,solid_shader,
             studs,
             shadow_sun: Vec3::ZERO,
             bytes: car_bytes,
+            warm_bytes: 0,
+            warm_profile: None,
+            warm_uploads: 0,
+            active_uploads: 0,
+            staged_promotions: 0,
+            warm_last: None,
+            warm_headroom: true,
+            frame_seq:0,
             last: Vec2::ZERO,
             active: false,
             prefetch:stream_mesh::Prefetch::new(),
@@ -236,40 +277,155 @@ impl Metro {
     pub unsafe fn bind_canopy(&self){bind(15,self.canopy_atlas);}
     fn schedule(&mut self) {
         self.prefetch_candidates.sort_unstable_by(|a,b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut issued=0;
         for &(_, id, tier) in &self.prefetch_candidates {
+            if !self.warm_headroom&&issued>=1{break;}
             if !self.prefetch.room() { break; }
+            if self.cells[id].resident == tier as i8 || self.cells[id].staged.as_ref().is_some_and(|c|c.resident==tier as i8) { continue; }
             self.prefetch.request(id, tier);
+            issued+=1;
         }
     }
 
-    // Anticipate crossing into the city before its original activation plane.
-    // No prewarmed geometry is uploaded, drawn or used for collisions here.
-    fn warm_approach(&mut self, p: Vec2, rings: Rings) {
-        let entry = vec2(p.x.clamp(-1380.,1580.), p.y.min(-128.));
-        if entry.distance_squared(p) > 88. * 88. {
-            if self.warming { self.prefetch.clear(); self.warming = false; }
+    pub fn resident_bytes(&self) -> usize { self.bytes + self.warm_bytes }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn set_warm_headroom(&mut self,ok:bool){self.warm_headroom=ok;}
+    fn gpu_bytes(c: &Cell) -> usize {
+        c.mesh.as_ref().map_or(0, IndexedBuffer::bytes) + c.glass.as_ref().map_or(0, IndexedBuffer::bytes)
+    }
+    unsafe fn clear_resident(c: &mut Cell) {
+        let empty = crate::indexed::Geometry::default();
+        if let Some(g) = &mut c.mesh { g.set_compact(&empty, true); }
+        if let Some(g) = &mut c.glass { g.set_compact(&empty, true); }
+        c.ranges.clear(); c.glass_ranges.clear(); c.walls.clear();
+        c.resident = -1;
+    }
+    unsafe fn discard_warm(&mut self) {
+        for c in &mut self.cells {
+            if c.lod < 0 && c.resident >= 0 { Self::clear_resident(c); }
+            if let Some(stage)=c.staged.as_mut(){if stage.resident>=0{Self::clear_resident(stage);}}
+        }
+        self.warm_bytes = 0;
+        self.warm_profile = None;
+    }
+    unsafe fn upload(c: &mut Cell, lod: i8, prep: &stream_mesh::SectorUpload) {
+        c.bounds = prep.bounds;
+        c.cutout = prep.cutout;
+        c.walls.clone_from(&prep.walls);
+        c.ranges.clone_from(&prep.ranges);
+        c.glass_ranges.clone_from(&prep.glass_ranges);
+        c.mesh.get_or_insert_with(|| IndexedBuffer::new()).stream(&prep.opaque);
+        if !prep.glass.is_empty() {
+            c.glass.get_or_insert_with(|| IndexedBuffer::new()).stream(&prep.glass);
+        } else if let Some(g) = &mut c.glass {
+            if g.count != 0 { g.stream(&prep.glass); }
+        }
+        c.resident = lod;
+    }
+    fn empty_stage()->Box<Cell>{
+        Box::new(Cell{mesh:None,glass:None,ranges:Vec::new(),glass_ranges:Vec::new(),bounds:Bounds::empty(),
+            lod:-1,resident:-1,cutout:true,d:0.,walls:Vec::new(),staged:None,stage_frame:0})
+    }
+    // Swap only the exact uploaded representation, not visible LOD,
+    // distance, or predicted residency. Both VAOs remain reusable.
+    fn swap_mesh(a:&mut Cell,b:&mut Cell){
+        std::mem::swap(&mut a.mesh,&mut b.mesh);std::mem::swap(&mut a.glass,&mut b.glass);
+        std::mem::swap(&mut a.ranges,&mut b.ranges);std::mem::swap(&mut a.glass_ranges,&mut b.glass_ranges);
+        std::mem::swap(&mut a.bounds,&mut b.bounds);std::mem::swap(&mut a.walls,&mut b.walls);
+        std::mem::swap(&mut a.resident,&mut b.resident);std::mem::swap(&mut a.cutout,&mut b.cutout);
+    }
+    unsafe fn stage_crossing(&mut self) {
+        const CAP:usize=12*1024*1024;
+        const FRAME_UPLOAD:usize=768*1024;
+        if !self.warm_headroom{return;}
+        // Clear at most one obsolete staged representation per frame.
+        // This makes direction reversals bounded and avoids a burst of
+        // GPU buffer reallocations. Idle buffer names stay reusable.
+        for (id,c) in self.cells.iter_mut().enumerate(){
+            if let Some(stage)=c.staged.as_mut(){
+                if stage.resident>=0&&self.frame_seq.saturating_sub(stage.stage_frame)>=3&&!self.prefetch_candidates.iter().any(|&(_,i,l)|i==id&&l as i8==stage.resident){
+                    self.warm_bytes-=Self::gpu_bytes(stage);
+                    Self::clear_resident(stage);break;
+                }
+            }
+        }
+        let budget=FRAME_UPLOAD.min(CAP.saturating_sub(self.warm_bytes));
+        if budget==0{return;}
+        for &(_,id,lod) in &self.prefetch_candidates{
+            let c=&mut self.cells[id];
+            if c.resident==lod as i8||c.staged.as_ref().is_some_and(|s|s.resident==lod as i8){continue;}
+            if let Some(prep)=self.prefetch.try_take(id,lod,budget){
+                let stage=c.staged.get_or_insert_with(Self::empty_stage);
+                self.warm_bytes-=Self::gpu_bytes(stage);
+                Self::upload(stage,lod as i8,&prep);
+                stage.stage_frame=self.frame_seq;
+                self.warm_bytes+=Self::gpu_bytes(stage);
+                self.active_uploads+=1;
+                break;
+            }
+        }
+    }
+    // GPU residency and visible LOD are independent. Prewarm a bounded amount
+    // of EXACT existing geometry before crossing the activation plane. This
+    // avoids a burst of synchronous GL allocations on the first city frame.
+    // No material, reflection, shadow, collision or draw order is changed.
+    unsafe fn warm_approach(&mut self, p: Vec2, rings: Rings, profile: (usize,bool)) {
+        const MAX_BYTES: usize = 12 * 1024 * 1024;
+        const MAX_UPLOAD: usize = 512 * 1024;
+        let entry_point = |p:Vec2| vec2(p.x.clamp(-1380.,1580.),p.y.min(-128.));
+        let entry=entry_point(p);
+        let distance=entry.distance(p);
+        let approaching=self.warm_last.replace(p).is_some_and(|old|entry_point(old).distance(old)>distance+0.02);
+        // 384m lead time gives >4s at 300 km/h. Actual visual activation
+        // remains at the legacy plane. Far from the plane release staging.
+        if distance > 384. || (!self.warming&&!approaching&&distance>88.) {
+            if self.warming { self.prefetch.clear(); self.discard_warm(); self.warming = false; }
             return;
+        }
+        if self.warm_profile != Some(profile) {
+            self.discard_warm();
+            self.prefetch.clear();
+            self.warm_profile = Some(profile);
         }
         self.warming = true;
         self.prefetch.poll();
-        if !self.prefetch.warm_room() { return; }
         self.prefetch_candidates.clear();
         for (i, center) in self.centers.iter().enumerate() {
             let d = entry.distance(*center);
             let lod = rings.tier(d, -1);
-            if lod >= 0 { self.prefetch_candidates.push((d, i, lod as u8)); }
+            if lod >= 0 && self.cells[i].resident != lod {
+                self.prefetch_candidates.push((d, i, lod as u8));
+            }
         }
-        self.schedule();
+        self.prefetch_candidates.sort_unstable_by(|a,b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        // Maximum one upload per frame, only if an asynchronous result
+        // already exists. A large sector stays in the CPU cache for demand.
+        if self.warm_headroom { for &(_, i, lod) in &self.prefetch_candidates {
+            if let Some(prep) = self.prefetch.try_take(i,lod,MAX_UPLOAD.min(MAX_BYTES.saturating_sub(self.warm_bytes))) {
+                if prep.bytes() <= MAX_UPLOAD && self.warm_bytes + prep.bytes() <= MAX_BYTES {
+                    let c = &mut self.cells[i];
+                    self.warm_bytes -= Self::gpu_bytes(c);
+                    Self::upload(c, lod as i8, &prep);
+                    self.warm_bytes += Self::gpu_bytes(c);
+                    self.warm_uploads += 1;
+                    break;
+                }
+                self.prefetch.recycle(i,lod,prep);
+            }
+        }
+        }
+        if self.warm_bytes < MAX_BYTES && self.prefetch.warm_room() { self.schedule(); }
     }
 
     pub unsafe fn stream(&mut self, p: Vec2, q: usize, scale: f32) -> bool {
+        self.frame_seq=self.frame_seq.saturating_add(1);
         let rings = Rings::new(q, scale);
         let active = p.y < -128. && (p.x - 100.).abs() < 1480.;
+        let profile = (q, scale < 0.8);
         if !active && !self.active {
-            self.warm_approach(p, rings);
+            self.warm_approach(p, rings, profile);
             return false;
         }
-        let profile = (q, scale < 0.8);
         if active && self.active && p == self.last && self.settled == Some(profile) {
             self.prefetch.poll();
             return false;
@@ -278,6 +434,7 @@ impl Metro {
         let jump = movement.length_squared() > 180. * 180. || !self.active;
         if !active || (jump && !self.warming) { self.prefetch.clear(); }
         self.warming = false;
+        self.warm_last=None;
         self.prefetch.poll();
         self.active = active;
         self.last = p;
@@ -311,34 +468,42 @@ impl Metro {
                 }
             }
             let c = &mut self.cells[i];
-            let gpu = c.mesh.get_or_insert_with(|| IndexedBuffer::new());
-            self.bytes -= gpu.bytes() + c.glass.as_ref().map_or(0, IndexedBuffer::bytes);
+            let old_bytes = Self::gpu_bytes(c);
+            if c.lod < 0 { self.warm_bytes -= old_bytes; }
+            else { self.bytes -= old_bytes; }
             c.lod = desired;
             if desired < 0 {
-                let empty = crate::indexed::Geometry::default();
-                gpu.set_compact(&empty, true);
-                if let Some(g) = &mut c.glass { g.set_compact(&empty, true); }
-                c.ranges.clear();
-                c.glass_ranges.clear();
-                c.walls.clear();
+                Self::clear_resident(c);
+                if let Some(stage)=c.staged.as_mut(){self.warm_bytes-=Self::gpu_bytes(stage);Self::clear_resident(stage);}
                 continue;
             }
-            let prep = self.prefetch.take(i, desired as u8);
-            c.bounds = prep.bounds;
-            c.walls.clone_from(&prep.walls);
-            c.ranges.clone_from(&prep.ranges);
-            c.glass_ranges.clone_from(&prep.glass_ranges);
             rebuild_shadow |= desired == 2;
-            gpu.stream(&prep.opaque);
-            if !prep.glass.is_empty() {
-                c.glass.get_or_insert_with(|| IndexedBuffer::new()).stream(&prep.glass);
-            } else if let Some(g) = &mut c.glass {
-                if g.count != 0 { g.stream(&prep.glass); }
+            if c.resident != desired && c.staged.as_ref().is_some_and(|s|s.resident==desired) {
+                let mut stage=c.staged.take().unwrap();
+                self.warm_bytes-=Self::gpu_bytes(&stage);
+                Self::swap_mesh(c,&mut stage);
+                // Reuse the former visible LOD for a direction reversal.
+                // Free it on a later low-pressure frame, not on promotion.
+                // Keep the shared staging cap strictly bounded.
+                let old=Self::gpu_bytes(&stage);
+                if self.warm_bytes+old<=12*1024*1024{
+                    self.warm_bytes+=old;
+                    stage.stage_frame=self.frame_seq;
+                }else{Self::clear_resident(&mut stage);}
+                c.staged=Some(stage);
+                self.staged_promotions+=1;
             }
-            self.bytes += gpu.bytes() + c.glass.as_ref().map_or(0, IndexedBuffer::bytes);
-            self.prefetch.recycle(i, desired as u8, prep);
+            if c.resident != desired {
+                let prep = self.prefetch.take(i, desired as u8);
+                Self::upload(c, desired, &prep);
+                self.prefetch.recycle(i, desired as u8, prep);
+            }
+            self.bytes += Self::gpu_bytes(c);
         }
-        if active && !jump && movement.length_squared() > 0.0001 && self.prefetch.room() {
+        // A teleport or a changed approach may invalidate staged tiers.
+        // Drop unused staging only after the original visible LOD decisions.
+        if jump || !active { self.discard_warm(); }
+        if active && !jump && movement.length_squared() > 0.0001 {
             let direction = movement.normalize_or_zero();
             self.prefetch_candidates.clear();
             for &i in &self.order {
@@ -347,7 +512,9 @@ impl Metro {
                     self.prefetch_candidates.push((distance, i, lod));
                 }
             }
-            self.schedule();
+            self.prefetch_candidates.sort_unstable_by(|a,b|a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            self.stage_crossing();
+            if self.prefetch.room(){self.schedule();}
         }
         rebuild_shadow
     }
@@ -375,13 +542,29 @@ impl Metro {
                 continue;
             }
             let gpu = c.mesh.as_ref().unwrap();
-            if planes == 0 && clip.is_none() {
+            if pass == 0 {
+                if let Some(q)=self.solid_shader.as_ref(){if c.cutout { self.shader.bind(); } else { q.bind(); }}
+            }
+            // Test only occluder volumes intersecting this whole cell, then
+            // cull ordered sub-ranges fully behind already submitted opaque
+            // walls. Reflection, shadow and transparent passes stay unchanged.
+            let mut relevant = [0usize;24];
+            let mut relevant_len = 0;
+            if pass==0 && c.d>190. {
+                for (j,m) in masks[..mask_count].iter().enumerate() {
+                    if m.iter().all(|&p|c.bounds.projection(p).1>0.16) {
+                        relevant[relevant_len]=j; relevant_len+=1;
+                    }
+                }
+            }
+            if planes == 0 && clip.is_none() && relevant_len==0 {
                 gpu.all();calls+=1;triangles+=gpu.count as usize/3;
             }else{
                 gpu.bind();let mut batch=gpu.draw_batch();
-                stream_mesh::visible_runs(&c.ranges,f,planes,clip,if multi_draw_enabled(){0}else{384},|first,count|{
-                    calls+=batch.push(first,count);triangles+=count/3;
-                });
+                stream_mesh::visible_runs_filtered(&c.ranges,f,planes,clip,if multi_draw_enabled(){0}else{384},
+                    |bounds| relevant[..relevant_len].iter().any(|&j|masks[j].iter().all(|&p|bounds.projection(p).0>0.16)),
+                    |first,count|{calls+=batch.push(first,count);triangles+=count/3;}
+                );
                 calls+=batch.flush();
             }
             if pass == 0 && c.lod == 2 && mask_count < 24 {
@@ -395,6 +578,7 @@ impl Metro {
                 }
             }
         }
+        if pass==0 { self.shader.bind(); }
         if pass == 0 && island(eye.xz()) && (eye.x - 100.).abs() < 120. {
             self.studs.bind();
             let center = ((eye.z + 2304.) / 128.).round().clamp(-6., 6.);
@@ -491,6 +675,18 @@ impl Metro {
 
 
 
+        if let Some(q)=self.solid_shader.as_ref().filter(|_|pass==0) {
+            q.bind();
+            mat(q.loc(c"vp"),vp);mat(q.loc(c"light"),light);mat(q.loc(c"mirroredVP"),mirror);
+            vec(q.loc(c"eye"),eye);vec(q.loc(c"sun"),sun);vec(q.loc(c"weather"),weather);
+            vec(q.loc(c"clipPlane"),plane);vec(q.loc(c"car"),car);vec(q.loc(c"dyn"),dynamics);
+            vec(q.loc(c"instance"),Vec4::ZERO);
+            glUniform4fv(q.loc(c"lamps[0]"),4,lamps.as_ptr().cast());
+            glUniform4fv(q.loc(c"dockLamps[0]"),8,dock.as_ptr().cast());
+            glUniform4fv(q.loc(c"craneLamps[0]"),4,cranes.as_ptr().cast());
+            glUniform4fv(q.loc(c"restaurantLamps[0]"),6,restaurant.as_ptr().cast());
+            p.bind();
+        }
         let (mut calls, mut tris) = self.draw(vp, eye, pass, (pass==1).then_some(plane));
         let frustum=Frustum::from_matrix(vp);
         parked_near(&self.parked_grid,&mut self.parked_candidates,eye.xz(),if pass==0{335.}else{210.});
@@ -676,3 +872,7 @@ mod visibility_tests{
         assert!(!covered(vec3(9.9,0.,-20.),1.));
     }
 }
+
+#[cfg(all(test,target_os="linux",feature="engine-probe"))]
+#[path="../../tools/residency_probe.rs"]
+mod residency_probe;

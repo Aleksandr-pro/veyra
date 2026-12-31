@@ -25,6 +25,14 @@ if (( $# == 0 )); then
         *) echo "Use Linux or macOS for this script." >&2; exit 1 ;;
     esac
     llvm="$ndk/toolchains/llvm/prebuilt/$host/bin"
+    # Compile immutable world sectors on the host before applying Android
+    # linker flags. The archive is optional until target-device validation.
+    if [[ "${VEYRA_COMPILED_CITY:-0}" == 1 ]]; then
+        cache="$target/city-cache.bin"
+        env -u VEYRA_CITY_CACHE cargo run --manifest-path "$root/Cargo.toml" --target-dir "$target" \
+            --locked --release --features asset-baker --example bake_city -- "$cache"
+        export VEYRA_CITY_CACHE="$cache"
+    fi
     export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$llvm/aarch64-linux-android26-clang"
     export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
     cargo build --manifest-path "$root/Cargo.toml" --target-dir "$target" \

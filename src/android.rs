@@ -6,6 +6,8 @@ use crate::pacing::{Cadence, FrameStats};
 use std::cell::Cell;
 #[path = "haptics.rs"]
 mod haptics;
+#[path="android_performance.rs"]
+mod performance;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
@@ -145,6 +147,7 @@ struct Egl {
     context: Handle,
     gpu: Option<Renderer>,
     stats: FrameStats,
+    hints: Option<performance::Hints>,
 }
 
 unsafe fn egl_error(op: &str) {
@@ -164,6 +167,7 @@ impl Egl {
             context: null_mut(),
             gpu: None,
             stats: FrameStats::default(),
+            hints: None,
         };
         let mut cfg = null_mut();
         let mut count = 0;
@@ -209,6 +213,7 @@ impl Egl {
             egl_error("eglSwapInterval");
         }
         egl.gpu = Some(Renderer::load(game));
+        egl.hints=Some(performance::Hints::new(window));
         Some(egl)
     }
 
@@ -233,9 +238,20 @@ impl Egl {
             return false;
         }
         let wait = swap.elapsed().as_micros() as u32;
-        let submit = swap.duration_since(start).as_micros() as u32;
+        let work=swap.duration_since(start);
+        let submit = work.as_micros() as u32;
+        // Optional lookahead upload only uses headroom from the preceding
+        // real frame. Required geometry keeps its original visibility/LOD.
+        gpu.set_stream_headroom(submit.saturating_add(wait) < 28_000);
+        if !game.paused {
+            if let Some(hints)=self.hints.as_mut(){hints.report_work(work.as_nanos().min(u64::MAX as u128) as u64);}
+        }
         let interval = if game.paused { 0 } else { (dt * 1e6) as u32 };
         if let Some(report) = self.stats.record(interval, submit, wait, gpu.stream_us) {
+            // This is CPU-side diagnostics, not screen FPS. Record exact
+            // quality/render resolution to catch accidental scale reductions.
+            let report=format!("{report} quality={} scale={:.3} render={}x{} surface={}x{} tris={} draws={} city_bytes={}",
+                game.quality,game.scale,gpu.res.0,gpu.res.1,width,height,gpu.triangles,gpu.draws,gpu.metro_gpu_bytes);
             if let Ok(line) = CString::new(report) {
                 __android_log_write(4, c"VeyraFrame".as_ptr(), line.as_ptr());
             }

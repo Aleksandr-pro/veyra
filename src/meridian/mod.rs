@@ -362,3 +362,9 @@ mod street_detail_tests {
         assert_eq!((info.width,info.height),(1024,512));
     }
 }
+
+/// Offline compiler entry point, not enabled in a shipping Android build.
+#[cfg(feature="asset-baker")]
+pub fn bake_city_cache(path: &std::path::Path) -> std::io::Result<()> {
+    stream_mesh::cache::bake(path)
+}

@@ -27,6 +27,9 @@ impl Cache {
         self.entries.iter().any(|&(k, _)| k == key)
     }
 
+    fn fits(&self,key:Key,max_bytes:usize)->bool{
+        self.entries.iter().any(|(k,m)|*k==key&&m.bytes()<=max_bytes)
+    }
     fn take(&mut self, key: Key) -> Option<Mesh> {
         let i = self.entries.iter().position(|&(k, _)| k == key)?;
         let (_, mesh) = self.entries.remove(i)?;
@@ -106,6 +109,13 @@ impl Prefetch {
                 return;
             }
         }
+    }
+
+    // Render-thread lookahead may only consume completed jobs. It never waits
+    // on OnceLock or starts procedural mesh generation while rendering.
+    pub(in crate::meridian) fn try_take(&mut self, id: usize, lod: u8, max_bytes:usize) -> Option<Mesh> {
+        let key = (id, lod);
+        if self.ready.fits(key,max_bytes){self.ready.take(key)}else if self.recent.fits(key,max_bytes){self.recent.take(key)}else{None}
     }
 
     pub(in crate::meridian) fn take(&mut self, id: usize, lod: u8) -> Mesh {

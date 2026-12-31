@@ -8,6 +8,11 @@ publish = false
 [lib]
 crate-type = ["cdylib","rlib"]
 
+[features]
+asset-baker = []
+engine-probe = []
+opaque-early-z = []
+
 [dependencies]
 glam = "=0.30.5"
 jpeg-decoder = { version = "0.3.1", default-features = false }

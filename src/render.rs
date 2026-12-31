@@ -18,21 +18,36 @@ struct WorldProgram {
 impl WorldProgram {
     unsafe fn new() -> Self {Self::new_material(None)}
     unsafe fn new_material(material:Option<i32>)->Self {
-        Self::from_source(material,include_str!("../shaders/world_summer.frag"))
+        Self::from_source(material,include_str!("../shaders/world_summer.frag"),false)
     }
     unsafe fn new_winter_material(material:Option<i32>)->Self {
-        Self::from_source(material,include_str!("../shaders/world.frag"))
+        Self::from_source(material,include_str!("../shaders/world.frag"),false)
     }
-    unsafe fn from_source(material:Option<i32>,original:&str)->Self {
+    unsafe fn solid(winter:bool)->Self {
+        Self::from_source(None,if winter{include_str!("../shaders/world.frag")}else{include_str!("../shaders/world_summer.frag")},true)
+    }
+    unsafe fn from_source(material:Option<i32>,original:&str,solid:bool)->Self {
         // Compile the exact same shader math with a constant material ID.
         // These are main-view-only opaque terrain variants. Constant-folding
         // removes the unrelated vehicle/foliage/architecture shader paths and
         // all clip/discard operations, enabling normal early depth testing.
-        let variant=material.map(|m|{
-            let mut src=original.replace(" int m=materialId;",&format!(" const int m={m};"));
+        let variant=(material.is_some()||solid).then(||{
+            let mut src=if let Some(m)=material { original.replace(" int m=materialId;",&format!(" const int m={m};")) } else { original.to_owned() };
             let a=src.find(" bool mirrored=dynamics.w>.5;").expect("world shader mirror block");
             let b=src.find(" bool panel=").expect("world shader panel block");
-            src.replace_range(a..b," const bool mirrored=false;\n");src
+            src.replace_range(a..b," const bool mirrored=false;\n");
+            if solid {
+                for statement in [
+                    "if(mask.r<.46-.18*smoothstep(26.,142.,dist))discard;",
+                    "if(border>(.25+leaf*.97))discard;",
+                    "if(bar>.103 && abs(panelUV.y)<.82)discard;",
+                ] {
+                    assert!(src.contains(statement));
+                    src=src.replace(statement,"");
+                }
+                assert!(!src.contains("discard;"),"opaque shader has an unclassified discard");
+            }
+            src
         });
         let p=Program::new(include_str!("../shaders/world.vert"),variant.as_deref().unwrap_or(original));
         p.sampler(c"grain", 0);
@@ -70,6 +85,8 @@ pub struct Renderer {
     road_scene:WorldProgram,
     ground_scene:WorldProgram,
     winter_scene:WorldProgram,
+    solid_scene:Option<WorldProgram>,
+    seasonal_solid:Option<WorldProgram>,
     seasonal:[WorldProgram;3],
     winter_active:bool,
     other_sky:Program,
@@ -368,11 +385,12 @@ impl Renderer {
                 metro:crate::meridian::render::Metro::new(),metro_gpu_bytes:0,
                 #[cfg(not(target_arch = "wasm32"))]
                 stream_us: 0,
-                scene,road_scene,ground_scene,winter_scene,seasonal,winter_active:false,other_sky,
+                scene,road_scene,ground_scene,winter_scene,solid_scene:cfg!(feature="opaque-early-z").then(||WorldProgram::solid(false)),seasonal_solid:cfg!(feature="opaque-early-z").then(||WorldProgram::solid(true)),seasonal,winter_active:false,other_sky,
                 sky,
                 post,winter_post,winter_ao,
-                // AO samples view.depth and writes color with depth testing off.
-                ao_target:Target::color_only(),
+                // The AO depth attachment is required for strict image parity on
+                // tested drivers, even with depth testing disabled.
+                ao_target:Target::new(false),
                 ui,
                 depth,depth_solid,
                 map: WorldIndexed::new(),
@@ -505,10 +523,10 @@ impl Renderer {
         self.triangles += 4 * self.visible.len();
     }
     fn map_program(&self,class:u8)->&Program{
-        match class {1=>&self.road_scene.p,2=>&self.ground_scene.p,5=>&self.winter_scene.p,3=>&self.depth_solid,4=>&self.depth,_=>&self.scene.p}
+        match class {1=>&self.road_scene.p,2=>&self.ground_scene.p,5=>&self.winter_scene.p,6=>&self.solid_scene.as_ref().unwrap().p,3=>&self.depth_solid,4=>&self.depth,_=>&self.scene.p}
     }
-    unsafe fn setup_terrain_programs(&self,camera:&Camera,eye:Vec4,sun:Vec4,car:Vec4,dyns:Vec4,lamps:&[Vec4;4],mirror:Mat4,garage:Vec4,quarry:Vec4,weather:Vec4){
-        for p in [&self.road_scene,&self.ground_scene,&self.winter_scene]{
+    unsafe fn setup_terrain_programs(&self,camera:&Camera,eye:Vec4,sun:Vec4,car:Vec4,dyns:Vec4,lamps:&[Vec4;4],mirror:Mat4,garage:Vec4,quarry:Vec4,weather:Vec4,urban_light:Vec4){
+        for p in [&self.road_scene,&self.ground_scene,&self.winter_scene].into_iter().chain(self.solid_scene.iter()){
             p.p.bind();mat(p.vp,camera.vp);mat(p.model,Mat4::IDENTITY);
             vec(p.eye,eye);vec(p.sun,sun);vec(p.car,car);vec(p.dyns,dyns);vec(p.cockpit_light,Vec4::ZERO);
             mat(p.light,self.light);mat(p.p.loc(c"mirroredVP"),mirror);
@@ -516,6 +534,7 @@ impl Renderer {
             glUniform4fv(p.p.loc(c"lamps[0]"),4,lamps.as_ptr().cast());
             vec(p.p.loc(c"garageInfo"),garage);vec(p.p.loc(c"quarryInfo"),quarry);
             vec(p.p.loc(c"vehicleDirt"),Vec4::ZERO);vec(p.p.loc(c"winterWeather"),weather);
+            if self.solid_scene.as_ref().is_some_and(|q|std::ptr::eq(p,q)){vec(p.p.loc(c"urbanLight"),urban_light);}
         }
         self.scene.p.bind();
     }
@@ -567,7 +586,7 @@ impl Renderer {
                 continue;
             };
             let class=if depth {if tile.shadow_cutout{4}else{3}}
-                else if pass==0{tile.terrain_class}else{0};
+                else if pass==0{if tile.terrain_class==0&&!tile.color_cutout&&self.solid_scene.is_some() {6}else{tile.terrain_class}}else{0};
             let mut emit = |offset: usize, size: usize| {
                 visible += 1;
                 tris += size / 3;
@@ -693,6 +712,11 @@ impl Renderer {
         }
     }
 
+    /// Notify optional streaming jobs that the preceding real frame had budget.
+    /// The Android presenter supplies submit+swap; native probes may supply
+    /// completion time instead. This never changes visual settings.
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn set_stream_headroom(&mut self,ok:bool){self.metro.set_warm_headroom(ok);}
     pub fn render(&mut self, g: &mut Game, width: i32, height: i32) {
         let _=frame_driver_stats();
         unsafe {
@@ -725,6 +749,7 @@ impl Renderer {
                 std::mem::swap(&mut self.scene,&mut self.seasonal[0]);
                 std::mem::swap(&mut self.road_scene,&mut self.seasonal[1]);
                 std::mem::swap(&mut self.ground_scene,&mut self.seasonal[2]);
+                std::mem::swap(&mut self.solid_scene,&mut self.seasonal_solid);
                 std::mem::swap(&mut self.sky,&mut self.other_sky);
                 self.winter_active=winter;
             }
@@ -739,7 +764,7 @@ impl Renderer {
             let city_change=self.metro.stream(cam.pos.xz(),quality as usize,g.scale);
             #[cfg(not(target_arch = "wasm32"))]
             { self.stream_us = stream_start.elapsed().as_micros() as u32; }
-            self.metro_gpu_bytes=self.metro.bytes;
+            self.metro_gpu_bytes=self.metro.resident_bytes();
             if crate::meridian::tunnel(g.car.pos)&&g.car.ride.height<11. {city_light.w=0.;}
             let night=urban*(1.-city_light.x);
             let gate_open=g.world.garage_open;
@@ -1034,7 +1059,7 @@ impl Renderer {
                 mat(self.scene.model, Mat4::IDENTITY);
                 vec(self.scene.p.loc(c"vehicleDirt"),Vec4::ZERO);
 
-                if pass==0{self.setup_terrain_programs(camera,eye,l,car,dyns,&lamps,mirrored.vp,garage_info,quarry,weather);}
+                if pass==0{self.setup_terrain_programs(camera,eye,l,car,dyns,&lamps,mirrored.vp,garage_info,quarry,weather,vec4(urban,city_light.x,city_light.y,city_light.z));}
                 self.draw_map(camera, aspect, false, pass,if pass==3{window_clip}else{plane});
                 if door_in_view && self.garage_doors.count>0 {
                     self.garage_doors.all();self.draws+=1;self.triangles+=self.garage_doors.count as usize/3;

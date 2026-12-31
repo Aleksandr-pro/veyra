@@ -28,10 +28,10 @@ impl GeometryBuilder{
     pub(crate) fn finish(self)->Geometry{self.g}
 }
 #[derive(Clone,Copy)]
-pub(crate) struct Chunk {pub(crate) bounds:Bounds,pub(crate) first:usize,pub(crate) count:usize,pub(crate) reflects_wet:bool,pub(crate) uses_wet:bool,pub(crate) terrain_class:u8,pub(crate) shadow_cutout:bool,pub(crate) sub_first:usize,pub(crate) sub_count:usize}
-pub(crate) struct DrawTile {pub(crate) legacy:Tile,pub(crate) bounds:Bounds,pub(crate) chunks:Vec<Chunk>,pub(crate) terrain_class:u8,pub(crate) shadow_cutout:bool}
+pub(crate) struct Chunk {pub(crate) bounds:Bounds,pub(crate) first:usize,pub(crate) count:usize,pub(crate) reflects_wet:bool,pub(crate) uses_wet:bool,pub(crate) terrain_class:u8,pub(crate) shadow_cutout:bool,pub(crate) color_cutout:bool,pub(crate) sub_first:usize,pub(crate) sub_count:usize}
+pub(crate) struct DrawTile {pub(crate) legacy:Tile,pub(crate) bounds:Bounds,pub(crate) chunks:Vec<Chunk>,pub(crate) terrain_class:u8,pub(crate) shadow_cutout:bool,pub(crate) color_cutout:bool}
 #[derive(Default)]
-struct Flags {reflects:bool,uses:bool,class:Option<u8>,cutout:bool}
+struct Flags {reflects:bool,uses:bool,class:Option<u8>,cutout:bool,color_cutout:bool}
 impl Flags{
     fn add(&mut self,m:u8){
         self.reflects|=!matches!(m,1|2|13|40|90|91|100);
@@ -39,8 +39,10 @@ impl Flags{
         let class=match m{40=>1,2|90|91=>2,100=>5,_=>0};
         self.class=Some(match self.class {None=>class,Some(c) if c==class=>class,_=>0});
         self.cutout|=m==17||m==106||(32..=35).contains(&m);
+        // Material 25 has a fence/panel discard in the color shader only.
+        self.color_cutout |= matches!(m,17|25|32..=35|106);
     }
-    fn chunk(self,bounds:Bounds,first:usize,count:usize)->Chunk{Chunk{bounds,first,count,reflects_wet:self.reflects,uses_wet:self.uses,terrain_class:self.class.unwrap_or(0),shadow_cutout:self.cutout,sub_first:0,sub_count:0}}
+    fn chunk(self,bounds:Bounds,first:usize,count:usize)->Chunk{Chunk{bounds,first,count,reflects_wet:self.reflects,uses_wet:self.uses,terrain_class:self.class.unwrap_or(0),shadow_cutout:self.cutout,color_cutout:self.color_cutout,sub_first:0,sub_count:0}}
 }
 pub(crate) struct PreparedWorld {pub(crate) geometry:Geometry,pub(crate) tiles:Vec<DrawTile>,pub(crate) meadow:Vec<crate::scenery::flora::Patch>,pub(crate) original_vertices:usize,pub(crate) micro_chunks:Vec<MicroChunk>}
 
@@ -162,7 +164,8 @@ pub(crate) fn prepare(map:MapMesh,fine_culling:bool)->PreparedWorld{
         let terrain_class=if chunks.iter().all(|c|c.terrain_class==class){class}else{0};
         let shadow_cutout=chunks.iter().any(|c|c.shadow_cutout);
         if fine_culling{for c in &mut chunks{refine(&geometry,c,&mut micro_chunks);}}
-        out.push(DrawTile{legacy,bounds,chunks,terrain_class,shadow_cutout});
+        let color_cutout=chunks.iter().any(|c|c.color_cutout);
+        out.push(DrawTile{legacy,bounds,chunks,terrain_class,shadow_cutout,color_cutout});
     }
     assert_eq!(geometry.indices.len(),count);
     PreparedWorld{geometry,tiles:out,meadow,original_vertices:count,micro_chunks}

@@ -12,6 +12,7 @@ pub(super) struct Prepared {
     pub glass_ranges:Vec<Range>,
     pub bounds:Bounds,
     pub walls:Vec<[Vec3;4]>,
+    pub cutout:bool,
 }
 use crate::indexed::Upload;
 use std::sync::Arc;
@@ -23,22 +24,27 @@ pub(super) struct SectorUpload {
     pub glass_ranges: Vec<Range>,
     pub bounds: Bounds,
     pub walls: Vec<[Vec3; 4]>,
+    pub cutout: bool,
 }
 
 impl SectorUpload {
     fn build(id: usize, lod: u8) -> Arc<Self> {
+        Arc::new(cache::load(id,lod).unwrap_or_else(||Self::build_live(id,lod)))
+    }
+    fn build_live(id: usize,lod:u8)->Self {
         let p = prepare(id, lod);
-        Arc::new(Self {
+        Self {
             opaque: Upload::pack(p.opaque),
             glass: Upload::pack(p.glass),
             ranges: p.ranges,
             glass_ranges: p.glass_ranges,
             bounds: p.bounds,
             walls: p.walls,
-        })
+            cutout: p.cutout,
+        }
     }
 
-    fn bytes(&self) -> usize {
+    pub(super) fn bytes(&self) -> usize {
         self.opaque.bytes() + self.glass.bytes()
             + (self.ranges.capacity() + self.glass_ranges.capacity()) * std::mem::size_of::<Range>()
             + self.walls.capacity() * std::mem::size_of::<[Vec3; 4]>()
@@ -92,8 +98,10 @@ pub(super) fn prepare(id:usize,lod:u8)->Prepared{
     // one subsequent pass. Previously the entire expanded sector was copied
     // into opaque/glass arrays, then both traversed twice more.
     let mut glass_size = 0;
+    let mut cutout = false;
     for tri in mesh.0.chunks_exact(3) {
         glass_size += 3 * is_glass(tri) as usize;
+        if !is_glass(tri) { cutout |= matches!(tri[2].c[3],32..=35|138); }
         for v in tri { bounds.add(v.p.into()); }
     }
     let opaque_size=mesh.0.len()-glass_size;
@@ -105,14 +113,17 @@ pub(super) fn prepare(id:usize,lod:u8)->Prepared{
         if is_glass(tri){glass.triangle(tri);glass_ranges.triangle(tri);}
         else{opaque.triangle(tri);ranges.triangle(tri);}
     }
-    Prepared{ranges:ranges.finish(),glass_ranges:glass_ranges.finish(),opaque:opaque.finish(),glass:glass.finish(),bounds,walls}
+    Prepared{ranges:ranges.finish(),glass_ranges:glass_ranges.finish(),opaque:opaque.finish(),glass:glass.finish(),bounds,walls,cutout}
 }
-pub(super) fn visible_runs(ranges:&[Range],f:Frustum,planes:u8,clip:Option<Vec4>,merge_gap:usize,mut draw:impl FnMut(usize,usize)){
+pub(super) fn visible_runs(ranges:&[Range],f:Frustum,planes:u8,clip:Option<Vec4>,merge_gap:usize,draw:impl FnMut(usize,usize)){
+    visible_runs_filtered(ranges,f,planes,clip,merge_gap,|_|false,draw);
+}
+pub(super) fn visible_runs_filtered(ranges:&[Range],f:Frustum,planes:u8,clip:Option<Vec4>,merge_gap:usize,mut occluded:impl FnMut(Bounds)->bool,mut draw:impl FnMut(usize,usize)){
     let mut run:Option<(usize,usize)>=None; // first, end
     for r in ranges{
         let outside=f.mask(r.bounds,planes).is_none()
             || clip.is_some_and(|p|r.bounds.projection(p).1<0.014);
-        if outside{continue;}
+        if outside||occluded(r.bounds){continue;}
         if let Some((first,end))=run{
             // A mobile GLES draw call has a fixed cost. Bridge tiny holes
             // instead of flooding the driver with miniature draws; the
@@ -240,9 +251,13 @@ impl Prefetch {
     pub(super) fn new() -> Self { Self }
     pub(super) fn take(&mut self, id: usize, lod: u8) -> Arc<SectorUpload> { SectorUpload::build(id, lod) }
     pub(super) fn recycle(&mut self, _: usize, _: u8, _: Arc<SectorUpload>) {}
+    pub(super) fn try_take(&mut self, _: usize, _: u8, _:usize) -> Option<Arc<SectorUpload>> { None }
     pub(super) fn poll(&mut self) {}
     pub(super) fn request(&mut self, _: usize, _: u8) {}
     pub(super) fn clear(&mut self) {}
     pub(super) fn warm_room(&self) -> bool { false }
     pub(super) fn room(&self) -> bool { false }
 }
+
+#[path="sector_cache.rs"]
+pub(super) mod cache;

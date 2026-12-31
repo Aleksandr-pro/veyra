@@ -542,12 +542,6 @@ pub struct Target {
 }
 impl Target {
     pub unsafe fn new(shadow: bool) -> Self {
-        Self::create(shadow, true)
-    }
-    pub unsafe fn color_only() -> Self {
-        Self::create(false, false)
-    }
-    unsafe fn create(shadow: bool, with_depth: bool) -> Self {
         let mut fb = 0;
         glGenFramebuffers(1, &mut fb);
         glBindFramebuffer(FB, fb);
@@ -558,11 +552,11 @@ impl Target {
         } else {
             texture()
         };
-        let depth = if with_depth { texture() } else { 0 };
+        let depth = texture();
         if shadow {
             glTexParameteri(TEX, 0x884c, 0x884e);
             glTexParameteri(TEX, 0x884d, 0x0203);
-        } else if with_depth {
+        } else {
             glTexParameteri(TEX, 0x2801, 0x2600);
             glTexParameteri(TEX, 0x2800, 0x2600);
         }
@@ -581,11 +575,9 @@ impl Target {
         self.w = w;
         self.h = h;
         glBindFramebuffer(FB, self.fb);
-        if self.depth != 0 {
-            bind(0, self.depth);
-            glTexImage2D(TEX, 0, 0x81a6, w, h, 0, 0x1902, 0x1405, null());
-            glFramebufferTexture2D(FB, 0x8d00, TEX, self.depth, 0);
-        }
+        bind(0, self.depth);
+        glTexImage2D(TEX, 0, 0x81a6, w, h, 0, 0x1902, 0x1405, null());
+        glFramebufferTexture2D(FB, 0x8d00, TEX, self.depth, 0);
         if self.color != 0 {
             bind(0, self.color);
             glTexImage2D(TEX, 0, 0x8058, w, h, 0, 0x1908, 0x1401, null());
