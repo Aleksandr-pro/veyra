@@ -76,6 +76,18 @@ fn map_layout(layout:Vec2)->(Vec2,Vec2,f32) {
 fn garage_cards(layout:Vec2)->(Vec2,Vec2,Vec2){
     (vec2(layout.x*0.5-218.,layout.y*0.5),vec2(layout.x*0.5+218.,layout.y*0.5),vec2(layout.x*0.5,layout.y-72.))
 }
+#[cfg(feature="vulkan-lab")]
+#[derive(Clone,Copy,Debug)]
+pub(crate) struct VulkanHudStats{
+    pub(crate) submit_fps:Option<f32>,
+    pub(crate) display_fps:Option<f32>,
+    pub(crate) display_p95_ms:Option<f32>,
+    pub(crate) gpu_ms:Option<f32>,
+    pub(crate) route_seconds:Option<f32>,
+    pub(crate) route_result:Option<crate::engine2::vulkan::wsi::DisplayRoute>,
+    pub(crate) scene:(u32,u32),
+    pub(crate) screen:(u32,u32),
+}
 pub struct Game {
     garage_menu:bool,
     map_open: bool,
@@ -121,6 +133,8 @@ pub struct Game {
     slow: u32,
     fast: u32,
     stats: bool,
+    #[cfg(feature="vulkan-lab")]
+    vulkan_stats:Option<VulkanHudStats>,
 }
 impl Default for Game {
     fn default() -> Self {
@@ -178,6 +192,8 @@ impl Game {
             slow: 0,
             fast: 0,
             stats: false,
+            #[cfg(feature="vulkan-lab")]
+            vulkan_stats:None,
         }
     }
     fn reset(&mut self, destination: i32) {

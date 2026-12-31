@@ -1,0 +1,18 @@
+{
+  "stage": "10H",
+  "test_count": 221,
+  "regression_frames_exact": 64,
+  "headless_hud_gpu_timing_available": true,
+  "headless_physical_display_fps": null,
+  "hud_extra_vertices": 606,
+  "wsi_presents": 6,
+  "validation_errors": 0,
+  "arm64_native_sha256": "46dd09e596a30db1ecb8e733c802706c5f41e03837c9021ad919e00bc623ce6b",
+  "arm64_load_alignment": 16384,
+  "side_by_side_local_apk_sha256": "700a516616c1db35211c067822f6023bb764178de5b4b8964fcbf61bd12fce27",
+  "side_by_side_label": "VEYRA Engine 2 Test",
+  "side_by_side_signed_v2_v3": true,
+  "physical_android_test": false,
+  "private_apk_delivered": false,
+  "release": false
+}

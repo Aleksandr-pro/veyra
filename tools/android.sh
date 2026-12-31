@@ -91,11 +91,18 @@ if [[ "${VEYRA_SIDE_BY_SIDE:-0}" == 1 ]]; then
     version=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$root/android/AndroidManifest.xml")
     suffix=$(printf '%s' "$version" | tr -cd '0-9')
     [[ -n "$suffix" ]] || { echo "Missing preview version" >&2; exit 1; }
+    label="VEYRA $version Preview"
+    if [[ -n "${VEYRA_DEVICE_TEST_ID:-}" ]]; then
+        [[ "$VEYRA_DEVICE_TEST_ID" =~ ^[a-z0-9_]{1,48}$ ]] || { echo "Invalid device-test suffix" >&2; exit 1; }
+        suffix="${suffix}_${VEYRA_DEVICE_TEST_ID}"
+        label="VEYRA Engine 2 Test"
+    fi
     sed -e "s/package=\"kz.veyra.drive\"/package=\"kz.veyra.drive.preview.v$suffix\"/" \
         -e "s/android:authorities=\"kz.veyra.drive.updates\"/android:authorities=\"kz.veyra.drive.preview.v$suffix.updates\"/" \
-        -e "s/android:label=\"VEYRA\"/android:label=\"VEYRA $version Preview\"/" \
+        -e "s/android:label=\"VEYRA\"/android:label=\"$label\"/" \
         "$root/android/AndroidManifest.xml" > "$manifest"
     apk_name=veyra-preview-arm64.apk
+    if [[ -n "${VEYRA_DEVICE_TEST_ID:-}" ]]; then apk_name=veyra-engine2-device-test-arm64.apk; fi
 fi
 # Direct-download Preview can optionally use Android's supported extracted
 # native library packaging. It reduces transfer size without reducing texture

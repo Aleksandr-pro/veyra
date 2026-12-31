@@ -3,6 +3,8 @@
 //! The production Android gameplay renderer remains GLES until all passes
 //! are ported and physical-device quality/performance gates pass.
 use super::{err, Access, Buffer, ComputeCuller, Context, LabResult, PlaneSet, ProbeVertex};
+use super::display_timing::DisplayHistory;
+pub use super::display_timing::{DisplaySample,DisplayRoute};
 use crate::engine2::culling::{Candidate, ClipDepth, DrawCommand};
 #[cfg(target_os = "linux")]
 use ash::ext;
@@ -632,6 +634,9 @@ pub struct Presenter<'a> {
     poisoned: bool,
     paused: bool,
     pub stats: PresentStats,
+    timing:Option<ash::google::display_timing::Device>,
+    display_history:DisplayHistory,
+    next_present_id:u32,
 }
 impl Drop for Presenter<'_> {
     fn drop(&mut self) {
@@ -674,6 +679,9 @@ impl<'a> Presenter<'a> {
             poisoned: false,
             paused: false,
             stats: PresentStats::default(),
+            timing:ctx.display_timing.then(||ash::google::display_timing::Device::new(&ctx.owner.instance,&ctx.device)),
+            display_history:DisplayHistory::default(),
+            next_present_id:1,
         })
     }
     /// Serial material laboratory reuses the uniform/geometry arenas and
@@ -687,6 +695,21 @@ impl<'a> Presenter<'a> {
             Err(vk::Result::TIMEOUT)=>{self.stats.deferred+=1;Ok(false)}
             Err(e)=>{self.poisoned=true;Err(err(e))}
         }
+    }
+    pub fn actual_display_sample(&self)->Option<DisplaySample>{
+        self.timing.as_ref()?;
+        self.display_history.sample()
+    }
+    pub fn display_route(&self)->Option<DisplayRoute>{
+        self.timing.as_ref()?;
+        self.display_history.route()
+    }
+    pub fn display_route_seconds(&self)->Option<f32>{
+        self.timing.as_ref()?;
+        Some(self.display_history.seconds())
+    }
+    pub fn reset_display_window(&mut self){
+        self.display_history.reset(self.next_present_id);
     }
     pub fn extent(&self) -> Option<vk::Extent2D> {
         self.swap.as_ref().map(|s| s.plan.extent)
@@ -730,6 +753,7 @@ impl<'a> Presenter<'a> {
                 self.ctx.device.device_wait_idle().map_err(err)?;
             }
             self.swap = None;
+            self.reset_display_window();
         }
         Ok(())
     }
@@ -981,16 +1005,20 @@ impl<'a> Presenter<'a> {
             self.slot = (self.slot + 1) % FRAME_SLOTS;
             let chains = [swap.chain];
             let indices = [i];
-            let outcome = decide_present(
-                swap.loader.queue_present(
-                    self.ctx.queue,
-                    &vk::PresentInfoKHR::default()
-                        .wait_semaphores(&signals)
-                        .swapchains(&chains)
-                        .image_indices(&indices),
-                ),
-                suboptimal,
-            )?;
+            let mut info=vk::PresentInfoKHR::default().wait_semaphores(&signals).swapchains(&chains).image_indices(&indices);
+            let present_times=[vk::PresentTimeGOOGLE{present_id:self.next_present_id,desired_present_time:0}];
+            let mut timing_info=vk::PresentTimesInfoGOOGLE::default().times(&present_times);
+            if self.timing.is_some(){info=info.push_next(&mut timing_info);}
+            let outcome=decide_present(swap.loader.queue_present(self.ctx.queue,&info),suboptimal)?;
+            if let Some(timing)=&self.timing{
+                self.next_present_id=self.next_present_id.wrapping_add(1).max(1);
+                if self.next_present_id==1{self.display_history.reset(1);}
+                // Returns past presentation history only. No waits or CPU
+                // estimates of physical refresh are substituted for this.
+                if let Ok(records)=timing.get_past_presentation_timing(swap.chain){
+                    self.display_history.record(records);
+                }
+            }
             match outcome {
                 FrameOutcome::Presented { rebuild_next } => {
                     self.stats.presented += 1;

@@ -311,7 +311,11 @@ enum WindowBackend {
 impl WindowBackend {
     unsafe fn draw(&mut self,game:&mut Game,_window:Handle,dt:f32)->bool{
         match self {
-            Self::Gles(egl)=>egl.draw(game,dt),
+            Self::Gles(egl)=>{
+                #[cfg(feature="android-vulkan-live")]
+                {game.vulkan_stats=None;}
+                egl.draw(game,dt)
+            },
             #[cfg(feature="android-vulkan-live")]
             Self::Vulkan(vk,stats)=>{
                 let began=Instant::now();
@@ -321,7 +325,9 @@ impl WindowBackend {
                     Ok(outcome)=>{
                         stats.report(vk.stats(),outcome,w,h,game.quality,began.elapsed());
                         if let Some(report)=vk.take_profile_report(){
-                            if let Ok(line)=CString::new(format!("surface={}x{} quality={} {}",w,h,game.quality,report)){
+                            let (rw,rh)=vk.scene_extent();
+                            let display=vk.actual_display_sample().map_or("display_timing=unavailable".into(),|s|format!("display_fps={:.2} display_p95_ms={:.2} display_samples={}",s.fps,s.p95_ms,s.count));
+                            if let Ok(line)=CString::new(format!("surface={}x{} internal={}x{} quality={} {} {}",w,h,rw,rh,game.quality,display,report)){
                                 __android_log_write(4,c"VeyraVulkanGpu".as_ptr(),line.as_ptr());
                             }
                         }

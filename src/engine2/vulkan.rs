@@ -2,6 +2,7 @@
 //! compute dispatch and creates correctly ordered indirect-draw records.
 //! WSI calibration remains opt-in; no gameplay GLES replacement is enabled.
 pub mod wsi;
+mod display_timing;
 pub mod material;
 use super::{
     culling::{Candidate, DrawCommand, PlaneSet},
@@ -51,6 +52,7 @@ pub struct Context {
     queue: vk::Queue,
     memory: vk::PhysicalDeviceMemoryProperties,
     rgba8_color: bool,
+    display_timing:bool,
     physical: vk::PhysicalDevice,
     pub caps: Capabilities,
     _not_sync: std::marker::PhantomData<std::cell::Cell<()>>,
@@ -203,19 +205,21 @@ impl Context {
             let enabled = vk::PhysicalDeviceFeatures::default()
                 .multi_draw_indirect(features.multi_draw_indirect != 0)
                 .draw_indirect_first_instance(features.draw_indirect_first_instance != 0);
-            let swapchain_names = [khr::swapchain::NAME.as_ptr()];
-            let names = if owner.surface.is_some() {
-                &swapchain_names[..]
-            } else {
-                &[]
-            };
+            // Optional Android compositor timestamps; do not advertise an
+            // emulated/headless display as physical hardware. No requirement
+            // on old drivers and no change to the fallback graphics path.
+            let display_timing=cfg!(target_os="android") && owner.surface.is_some() &&
+                i.enumerate_device_extension_properties(physical).map_err(err)?.iter().any(|x|CStr::from_ptr(x.extension_name.as_ptr())==ash::google::display_timing::NAME);
+            let mut names=Vec::new();
+            if owner.surface.is_some(){names.push(khr::swapchain::NAME.as_ptr());}
+            if display_timing{names.push(ash::google::display_timing::NAME.as_ptr());}
             let device = i
                 .create_device(
                     physical,
                     &vk::DeviceCreateInfo::default()
                         .queue_create_infos(&queues)
                         .enabled_features(&enabled)
-                        .enabled_extension_names(names),
+                        .enabled_extension_names(&names),
                     None,
                 )
                 .map_err(err)?;
@@ -249,6 +253,7 @@ impl Context {
                 queue,
                 memory,
                 rgba8_color,
+                display_timing,
                 physical,
                 caps,
                 _not_sync: std::marker::PhantomData,

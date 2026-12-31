@@ -74,6 +74,47 @@ impl ProfileWindow {
         format!("gpu_samples={} static_cache_hits={} gpu_total_mean_us={:.1} gpu_total_max_us={:.1} gpu_total_p50_us={:.1} gpu_total_p95_us={:.1} gpu_first_us={:.1} {ranges}",self.count,self.cached,self.total_us/n,self.max_us,percentile(0.50),percentile(0.95),self.totals.first().copied().unwrap_or(0.))
     }
 }
+#[derive(Default)]
+struct LiveRate {
+    stamps: std::collections::VecDeque<std::time::Instant>,
+}
+impl LiveRate {
+    fn reset(&mut self) {
+        self.stamps.clear();
+    }
+    fn observe(&mut self) {
+        let now = std::time::Instant::now();
+        self.stamps.push_back(now);
+        while self.stamps.len() > 240
+            || self
+                .stamps
+                .front()
+                .is_some_and(|t| now.duration_since(*t).as_secs_f32() > 2.)
+        {
+            self.stamps.pop_front();
+        }
+    }
+    fn fps(&self) -> Option<f32> {
+        let span = self
+            .stamps
+            .back()?
+            .duration_since(*self.stamps.front()?)
+            .as_secs_f32();
+        (self.stamps.len() > 1 && span >= 0.5).then(|| (self.stamps.len() - 1) as f32 / span)
+    }
+}
+#[test]
+fn submit_rate_is_wall_clock_not_simulation_delta() {
+    let mut rate = LiveRate::default();
+    let start = std::time::Instant::now();
+    for i in 0..=30 {
+        rate.stamps
+            .push_back(start + std::time::Duration::from_millis(i * 33));
+    }
+    assert!((rate.fps().unwrap() - 30.303).abs() < 0.01);
+    rate.reset();
+    assert!(rate.fps().is_none());
+}
 pub(crate) struct LiveRenderer<'a> {
     // Presenter must retire submitted work before the resources it references.
     presenter: Presenter<'a>,
@@ -96,6 +137,10 @@ pub(crate) struct LiveRenderer<'a> {
     pub(super) city_uploads: usize,
     profile: ProfileWindow,
     timestamp_supported: bool,
+    rate: LiveRate,
+    last_paused: bool,
+    last_stats: bool,
+    last_gpu_ms: Option<f32>,
 }
 impl<'a> LiveRenderer<'a> {
     pub(crate) fn new(ctx: &'a Context, game: &mut crate::Game, w: u32, h: u32) -> LabResult<Self> {
@@ -152,12 +197,29 @@ impl<'a> LiveRenderer<'a> {
             city_uploads: 0,
             profile: ProfileWindow::default(),
             timestamp_supported,
+            rate: LiveRate::default(),
+            last_paused: game.paused,
+            last_stats: game.stats,
+            last_gpu_ms: None,
         })
     }
     pub(crate) fn dimensions(&self) -> (u32, u32) {
         (self.extent.width, self.extent.height)
     }
     pub(crate) fn step(&mut self, game: &mut crate::Game, dt: f32) -> LabResult<FrameOutcome> {
+        if game.stats != self.last_stats {
+            if game.stats {
+                self.presenter.reset_display_window();
+                self.rate.reset();
+            }
+            self.last_stats = game.stats;
+        }
+        if game.paused != self.last_paused {
+            self.rate.reset();
+            self.presenter.reset_display_window();
+            self.last_gpu_ms = None;
+            self.last_paused = game.paused;
+        }
         if game.paused {
             self.pending_dt = 0.;
         } else {
@@ -305,7 +367,7 @@ impl<'a> LiveRenderer<'a> {
             true,
             true,
         ))?;
-        self.vk.present_actor_frame_mixed(
+        let outcome = self.vk.present_actor_frame_mixed(
             mesh,
             ranges,
             shadows,
@@ -315,10 +377,26 @@ impl<'a> LiveRenderer<'a> {
             &mut self.display,
             self.extent,
             mixed.as_ref(),
-        )
+        )?;
+        if !game.paused && matches!(outcome, FrameOutcome::Presented { .. }) {
+            self.rate.observe();
+        }
+        let actual = self.presenter.actual_display_sample();
+        game.vulkan_stats = Some(crate::VulkanHudStats {
+            submit_fps: self.rate.fps(),
+            display_fps: actual.map(|x| x.fps),
+            display_p95_ms: actual.map(|x| x.p95_ms),
+            gpu_ms: self.last_gpu_ms,
+            route_seconds: self.presenter.display_route_seconds(),
+            route_result: self.presenter.display_route(),
+            scene: self.scene_extent,
+            screen: (w, h),
+        });
+        Ok(outcome)
     }
     fn collect_profile(&mut self) {
         if let Some(s) = self.vk.collect_timing() {
+            self.last_gpu_ms = Some((s.total_us / 1000.) as f32);
             self.profile.record(s)
         }
     }
@@ -394,6 +472,9 @@ impl AndroidWindow {
         let (w, h) = live.scene_extent;
         live.take_profile_report()
             .map(|s| format!("scene={}x{} {s}", w, h))
+    }
+    pub(crate) fn actual_display_sample(&self) -> Option<super::super::wsi::DisplaySample> {
+        self.live.as_ref()?.presenter.actual_display_sample()
     }
     pub(crate) fn scene_extent(&self) -> (u32, u32) {
         self.live.as_ref().map_or((0, 0), |l| l.scene_extent)
@@ -1004,8 +1085,10 @@ pub fn verify_split_quality(output: &std::path::Path) -> LabResult<()> {
             .collect::<Vec<_>>();
         f.write_all(&rgb).map_err(err)?;
     }
-    // Actual WSI uses the same split-size final target and real Game input.
-    for _ in 0..3 {
+    // Actual WSI uses the same split-size final target and source stats toggle.
+    // Headless presentation must never produce an actual-display claim.
+    game.stats = true;
+    for _ in 0..6 {
         for attempt in 0..180 {
             if matches!(
                 live.step(&mut game, if attempt == 0 { 1. / 30. } else { 0. })?,
@@ -1018,7 +1101,30 @@ pub fn verify_split_quality(output: &std::path::Path) -> LabResult<()> {
             }
         }
     }
+    let d = game.vulkan_stats.ok_or("missing live HUD diagnostics")?;
+    if d.display_fps.is_some()
+        || d.display_p95_ms.is_some()
+        || d.route_result.is_some()
+        || d.route_seconds.is_some()
+        || d.gpu_ms.is_none()
+        || d.scene != scene
+        || d.screen != screen
+    {
+        return Err("invalid headless HUD diagnostics".into());
+    }
+    let mut hud = crate::hud::Hud::default();
+    hud.draw(&game, (scene.0 as i32, scene.1 as i32));
+    let with_stats = hud.0.len();
+    game.stats = false;
+    hud.draw(&game, (scene.0 as i32, scene.1 as i32));
+    if with_stats <= hud.0.len() {
+        return Err("optional live HUD panel did not add geometry".into());
+    }
     live.suspend()?;
+    println!(
+        "PASS device metrics HUD, gpu query present, display N/A, optional panel {} vertices",
+        with_stats - hud.0.len()
+    );
     println!(
         "PASS split original quality resolve native screen, {} WSI presents",
         live.stats().presented

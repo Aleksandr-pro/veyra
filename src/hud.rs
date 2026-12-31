@@ -853,6 +853,25 @@ impl Hud {
             );
         }
         if g.stats {
+            #[cfg(feature="vulkan-lab")]
+            if let Some(d)=g.vulkan_stats {
+                let submit=d.submit_fps.map_or("-".into(),|f|format!("{f:.1}"));
+                let display=d.display_fps.map_or("N/A".into(),|f|format!("{f:.1} FPS"));
+                let gpu=d.gpu_ms.map_or("-".into(),|ms|format!("{ms:.1} MS"));
+                let p95=d.display_p95_ms.map_or("N/A".into(),|ms|format!("{ms:.1} MS"));
+                self.rounded(vec2(w-240.,156.),vec2(420.,103.),12.,0xd5111b24,0xd5111b24);
+                self.right_text(&format!("VULKAN | DISPLAY {display}"),w-42.,120.,13.,WHITE);
+                self.right_text(&format!("SUBMIT {submit} FPS | GPU {gpu}"),w-42.,140.,13.,WHITE);
+                self.right_text(&format!("DISPLAY P95 {p95} | {}×{} / {}×{}",d.scene.0,d.scene.1,d.screen.0,d.screen.1),w-42.,160.,11.,WHITE);
+                if let Some(r)=d.route_result{
+                    self.right_text(&format!("120S {} | {:.1} FPS | P99 {:.1} MS | {:.1}% JANK",if r.passed{"PASS"}else{"FAIL"},r.fps,r.p99_ms,r.missed_fraction*100.),w-42.,180.,11.,if r.passed{WHITE}else{ACCENT});
+                }else if let Some(t)=d.route_seconds{
+                    self.right_text(&format!("DISPLAY TEST {:.0}/120 S",t),w-42.,180.,11.,WHITE);
+                }else{
+                    self.right_text("DISPLAY TEST N/A",w-42.,180.,11.,SOFT);
+                }
+                return;
+            }
             let fps=g.fps.max(0.);
             let value=if fps>0.1{format!("{:.0} FPS / {:.1} MS",fps,1000./fps)}else{"FPS / - MS".into()};
             self.right_text(&value,w-38.,19.,13.,WHITE);
