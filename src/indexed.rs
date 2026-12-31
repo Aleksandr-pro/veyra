@@ -2,38 +2,26 @@
 //! vertex decimation, texture changes or discarded scene triangles.
 use crate::{mesh::Vertex,scenery::{MapMesh,Tile},visibility::Bounds};
 use glam::Vec3;
-use std::collections::{BTreeMap,HashMap};
-use std::hash::{BuildHasherDefault,Hasher};
+use std::collections::BTreeMap;
+use crate::vertex_table::VertexTable;
+#[cfg(test)]
+use crate::vertex_table::key;
 
-// Fast deterministic hash for generated, trusted mesh vertices. Equality is
-// still all 20 bytes of the original vertex, including normal and material.
-#[derive(Default)]
-struct VertexHasher(u64);
-impl Hasher for VertexHasher{
- fn finish(&self)->u64{let mut x=self.0;x^=x>>33;x=x.wrapping_mul(0xff51afd7ed558ccd);x^=x>>33;x}
- fn write(&mut self,b:&[u8]){for x in b{self.0=self.0.rotate_left(5)^(*x as u64);self.0=self.0.wrapping_mul(0x9e3779b185ebca87);}}
- fn write_u32(&mut self,x:u32){self.0=(self.0.rotate_left(21)^x as u64).wrapping_mul(0x9e3779b185ebca87);}
-}
-#[derive(Clone,Copy,PartialEq,Eq,Hash)]
-struct Key([u32;5]);
-fn key(v:Vertex)->Key{Key([v.p[0].to_bits(),v.p[1].to_bits(),v.p[2].to_bits(),u32::from_ne_bytes(v.n.map(|a|a as u8)),u32::from_ne_bytes(v.c)])}
-type Cache=HashMap<Key,u32,BuildHasherDefault<VertexHasher>>;
 #[derive(Default)]
 pub(crate) struct Geometry {pub(crate) vertices:Vec<Vertex>,pub(crate) indices:Vec<u32>}
 // Streaming indexed builder for already ordered triangle lists. Avoid
 // constructing an additional expanded mesh, and avoid computing unused
 // per-triangle bounds/material flags for a single indexed buffer.
-pub(crate) struct GeometryBuilder{g:Geometry,cache:Cache}
+pub(crate) struct GeometryBuilder{g:Geometry,cache:VertexTable}
 impl GeometryBuilder{
     pub(crate) fn new(expected:usize)->Self{
         Self{g:Geometry{vertices:Vec::with_capacity(expected/2),indices:Vec::with_capacity(expected)},
-             cache:Cache::with_capacity_and_hasher(expected/2,BuildHasherDefault::default())}
+             cache:VertexTable::new(expected)}
     }
     pub(crate) fn triangle(&mut self,tri:&[Vertex]){
         debug_assert_eq!(tri.len(),3);
         for &v in tri{
-            let next=self.g.vertices.len() as u32;
-            let id=*self.cache.entry(key(v)).or_insert_with(||{self.g.vertices.push(v);next});
+            let id=self.cache.intern(&mut self.g.vertices,v);
             self.g.indices.push(id);
         }
     }
@@ -57,14 +45,13 @@ impl Flags{
 pub(crate) struct PreparedWorld {pub(crate) geometry:Geometry,pub(crate) tiles:Vec<DrawTile>,pub(crate) meadow:Vec<crate::scenery::flora::Patch>,pub(crate) original_vertices:usize,pub(crate) micro_chunks:Vec<Chunk>}
 
 impl Geometry {
- fn emit(&mut self,cache:&mut Cache,triangle:&[Vertex],bounds:&mut Bounds,flags:&mut Flags){
+ fn emit(&mut self,cache:&mut VertexTable,triangle:&[Vertex],bounds:&mut Bounds,flags:&mut Flags){
    debug_assert_eq!(triangle.len(),3);
    // Fragment shader uses the last provoking vertex; preserve its order.
    flags.add(triangle[2].c[3]);
    for &v in triangle{
      bounds.add(Vec3::from(v.p));
-     let next=self.vertices.len() as u32;
-     let id=*cache.entry(key(v)).or_insert_with(||{self.vertices.push(v);next});
+     let id=cache.intern(&mut self.vertices,v);
      self.indices.push(id);
    }
  }
@@ -78,7 +65,7 @@ impl Geometry {
  // their COMPLETE bounds are retained (not clipped to the cell).
  pub(crate) fn append(&mut self,data:&[Vertex],cell:f32,min_triangles:usize,pad:f32)->Vec<Chunk>{
    assert_eq!(data.len()%3,0);
-   let mut cache=Cache::default();let mut chunks=Vec::new();
+   let mut cache=VertexTable::new(data.len());let mut chunks=Vec::new();
    let mut bins:BTreeMap<(i32,i32),Vec<usize>>=BTreeMap::new();
    let partition=data.len()/3>min_triangles;
    if partition {
@@ -129,7 +116,10 @@ pub(crate) fn prepare(map:MapMesh,fine_culling:bool)->PreparedWorld{
     let MapMesh{meadow,blocks,tiles,count}=map;
     // Consuming blocks one by one limits the coexistence of the old and new
     // mesh in CPU memory. GPU only receives compact positions and indices.
-    let mut geometry=Geometry::default();geometry.indices.reserve(count);
+    let mut geometry=Geometry::default();
+    geometry.indices.reserve_exact(count);
+    // Avoid relocating a large, half-built VBO on the final capacity jump.
+    geometry.vertices.reserve_exact(count * 3 / 8);
     let mut out=Vec::with_capacity(tiles.len());let mut micro_chunks=Vec::new();
     for (legacy,block) in tiles.into_iter().zip(blocks){
         // Winter terrain is already spatially confined by 48m LOD

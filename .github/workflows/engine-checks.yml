@@ -1,0 +1,94 @@
+name: VEYRA engine checks
+on:
+  push:
+    branches: [engine/streaming-30]
+permissions:
+  contents: read
+concurrency:
+  group: veyra-streaming-checks
+  cancel-in-progress: true
+env:
+  BASE: 6eff6bce874939dde5673db4ca4f2321ff19df8b
+  LIBGL_ALWAYS_SOFTWARE: "1"
+  LP_NUM_THREADS: "4"
+  RUSTUP_TOOLCHAIN: "1.85.1"
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Linux EGL and stable reference
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal
+          if ! ldconfig -p | grep -F 'libGLESv2.so.2' >/dev/null || ! ldconfig -p | grep -F 'libEGL.so.1' >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y libgles2 libegl1 libgl1-mesa-dri
+          fi
+          git fetch --depth=1 origin "$BASE"
+          git worktree add --detach "$RUNNER_TEMP/reference" "$BASE"
+          git diff --exit-code "$BASE" HEAD -- assets shaders
+      - name: Optimized engine tests
+        run: cargo test --release --locked -- --test-threads=2
+      - name: Compare exact world geometry and CPU preparation
+        run: |
+          set -euo pipefail
+          here="$PWD"
+          for build in reference candidate; do
+            if [[ "$build" == reference ]]; then cd "$RUNNER_TEMP/reference"; else cd "$here"; fi
+            printf '\n' >> src/meridian/stream_mesh.rs
+            cat "$here/tools/geometry_probe.rs" >> src/meridian/stream_mesh.rs
+            cargo test --release --locked --lib geometry_probe -- --nocapture | tee "$RUNNER_TEMP/$build.log"
+            git restore src/meridian/stream_mesh.rs
+          done
+          grep '^GEOMETRY ' "$RUNNER_TEMP/reference.log" > "$RUNNER_TEMP/ref.txt"
+          grep '^GEOMETRY ' "$RUNNER_TEMP/candidate.log" | diff "$RUNNER_TEMP/ref.txt" -
+      - name: Compare native RGB captures and run moving camera tests
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/reference" && cargo build --release --locked --example capture)
+          cargo build --release --locked --example capture
+          old="$RUNNER_TEMP/reference/target/release/examples/capture"
+          new="$PWD/target/release/examples/capture"
+          "$new" 800 400 meridian-sweep
+          "$new" 800 400 perf-sweep
+          python3 tools/engine_regression.py "$old" "$new" results --frames 3 --scenes start wetpad mygarage-glass-north drivecabin taiga-quarry-ultra winter-forest-ultra meridian-street-night meridian-restaurant-lumen-parking harbor-marina x6-garage x6-rain
+          python3 tools/engine_regression.py "$old" "$new" fallback --frames 3 --fallback --scenes winter-road meridian-street-rain
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: engine-measurements
+          path: |
+            results/results.json
+            fallback/results.json
+          if-no-files-found: ignore
+          retention-days: 7
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check Rust ARM64
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal --target aarch64-linux-android
+          cargo check --target aarch64-linux-android --locked --release
+      - name: Build independently installable test APK
+        env:
+          VEYRA_SIDE_BY_SIDE: "1"
+          VEYRA_COMPRESSED_NATIVE: "1"
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.3.13750724"
+          if [[ ! -d "$ANDROID_NDK_HOME" || ! -f "$ANDROID_HOME/platforms/android-35/android.jar" || ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]]; then
+            sdkmanager --install "ndk;27.3.13750724" "platforms;android-35" "build-tools;35.0.0"
+          fi
+          bash tools/android.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VEYRA-engine-preview-arm64
+          path: target/android/veyra-preview-arm64.apk
+          if-no-files-found: error
+          retention-days: 7

@@ -17,6 +17,7 @@ pub mod physics;
 mod render;
 mod visibility;
 mod indexed;
+mod vertex_table;
 pub mod road;
 pub mod meridian;
 pub mod terrain;
