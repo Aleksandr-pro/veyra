@@ -295,6 +295,20 @@ void main(){
         float lit=mask.g/mask.r;
         albedo=mix(albedo,vec3(.31,.21,.118),mask.b/mask.r)*(.16+lit*1.55)*(.96+.27*n.y);
         N=normalize(vec3(n.x,.53+n.y,.32)+vec3(.81,.65,-1.13)*(lit-.53));
+    }else if(m>=200&&m<=205){
+        float grain=tex(xyz.xz*5.7+xyz.y*3.2);
+        if(m==200){
+            float band=(1.-smoothstep(.10,.19,xyz.y))*smoothstep(.035,.085,xyz.y);
+            float under=1.-smoothstep(-.03,.065,xyz.y);
+            albedo=mix(albedo*(.94+.10*grain),vec3(.10,.16,.20),band*.85);
+            albedo=mix(albedo,vec3(.14,.23,.25),under*.82);rough=.25;
+        }else if(m==201){albedo*=.38;rough=.13;}
+        else if(m==202){albedo*=.91+.14*grain;rough=.88;}
+        else if(m==203){
+            vec3 wood=texture(ruralColor,vec3(uv*.95,0.)).rgb;
+            albedo=mix(albedo,wood,.47);rough=.81;
+        }else if(m==204){albedo*=.9+.15*grain;rough=.37;}
+        else{rough=.91;}
     }else if(m==40){
         vec3 fld=terrainField(uv);
         vec2 st=terrainWarp(uv);
@@ -660,7 +674,13 @@ void main(){
     skyLight=mix(skyLight,vec3(.70,.70,.67),quarryLight*.82);
     float ambient=terrainMat?.98+.10*quarryLight:.84;
     c=albedo*(skyLight*ambient*soilAO+vec3(1.095,.872,.621)*sqrt(nl)*shadeVal);
-    if(m==4||m==5||m==6||m==14){
+    if(m==200||m==201||m==204){
+        vec3 R=reflect(-V,N);float fres=pow(1.-nv,4.);
+        vec3 env=reflection(R);
+        env=mix(env,vec3(.12,.24,.27),smoothstep(.03,.65,-R.y));
+        float amount=(m==201?.38:m==204?.30:.085)+fres*(m==201?.46:.27);
+        c=mix(c,env,amount)+vec3(.95,.95,.91)*pow(nh,m==201?130.:65.)*.39*shadeVal;
+    }else if(m==4||m==5||m==6||m==14){
         vec3 R=reflect(-V,N);
         vec3 env=reflection(R);
         float fres=pow(1.-nv,4.);

@@ -773,20 +773,7 @@ pub fn build(w: &mut World) -> MapMesh {
             continue;
         }
         let m = b.here(p, false);
-        let begin = m.0.len();
-        m.oval(p, vec3(3.6, 0.87, 1.24), 0xe7ddce, 8);
-        m.pipe(p, p + Y * 9.3, 0.076, 0.04, 0x4a4843, 4);
-        m.tri(
-            p + Y * 1.25,
-            p + Y * 9.13,
-            p + Y * 1.25 + X * 3.24 + Z,
-            0xffefdc,
-        );
-        // Every vertex in a sailboat follows the same wave phase.
-        for v in &mut m.0[begin..] {
-            v.c[3] = 20;
-            v.n[3] = ((p.x * 0.25 + p.z * 0.109).sin() * 126.) as i8;
-        }
+        crate::vessels::coastal_yacht(m,p);
     }
     let mut map=b.pack(flora::meadow(w, &houses));
     winter_scene::append(&mut map,w);

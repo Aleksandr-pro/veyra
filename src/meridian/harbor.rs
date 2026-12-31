@@ -304,7 +304,7 @@ pub(super) fn marina(m:&mut Mesh,o:Vec3,n:Vec3,t:Vec3,lod:u8)->Vec3{
         for z in [-17.,-2.]{
             let a=p+n*z;
             cleat(m,a,t,n,lod);
-            let b=jet+t*side*8.15+n*(z+if z< -10.{1.8}else{-0.8})+Y*0.68;
+            let b=jet+t*side*(if z< -10.{8.82}else{8.29})+n*(if z< -10.{-13.6}else{-3.2})+Y*0.88;
             rope(m,a+Y*0.17,b,lod);
         }
         if lod>0{

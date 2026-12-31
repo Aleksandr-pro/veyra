@@ -12,7 +12,8 @@ out float lateral;
 out vec2 panelUV;
 void main(){
  vec4 p=model*vec4(pos,1.);
- if(abs(color.a*255.-20.)<.25) p.y+=.13*sin(eye.w*1.36+normal.w*4.);
+ float boatMat=color.a*255.;
+ if(abs(boatMat-20.)<.25||(boatMat>199.5&&boatMat<205.5)) p.y+=.13*sin(eye.w*1.36+normal.w*4.);
  float m=color.a*255.; materialId=int(m+.5);
  if(m>31.5 && m<35.5){
     float sway=sin(dot(pos.xz,vec2(.39,.26))-eye.w*1.56)+.46*sin(pos.y*.8-eye.w*2.38);

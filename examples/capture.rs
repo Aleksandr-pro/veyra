@@ -732,6 +732,39 @@ fn main() {
                 }
             }
         }
+        if mode.starts_with("vessel-") {
+            // Native geometry inspection only. These sea/deck poses are
+            // not drivable map pins. Use the unchanged hood camera.
+            let (p,target,ride,preset)=match mode {
+                "vessel-yacht"=>(glam::vec2(37.,-1349.),glam::vec2(29.9,-1335.8),3.1,2),
+                "vessel-sail-moored"=>(glam::vec2(-0.4,-1346.),glam::vec2(9.9,-1335.8),3.5,2),
+                "vessel-motor-side"=>(glam::vec2(43.,-1334.),glam::vec2(29.9,-1335.8),3.6,2),
+                "vessel-marina"=>(glam::vec2(27.,-1368.),glam::vec2(20.,-1335.),6.,2),
+                "vessel-sail"=>(glam::vec2(57.,-1290.),glam::vec2(41.9,-1270.),4.9,2),
+                "vessel-cargo"=>(glam::vec2(-1015.,-2539.),glam::vec2(-976.,-2498.),9.2,2),
+                "vessel-cargo-side"=>(glam::vec2(-965.,-2528.),glam::vec2(-976.,-2496.),6.,2),
+                "vessel-tug"=>(glam::vec2(-997.,-2394.),glam::vec2(-974.,-2370.),5.6,2),
+                "vessel-night"=>(glam::vec2(-1015.,-2539.),glam::vec2(-976.,-2498.),9.2,4),
+                "vessel-rain"=>(glam::vec2(37.,-1349.),glam::vec2(29.9,-1335.8),3.1,5),
+                _=>panic!("unknown vessel pose"),
+            };
+            let yaw=road::heading((target-p).normalize());
+            game.climate.preset(preset);game.world.city_wet=game.climate.film;
+            game.car=physics::Car::on_surface(&game.world,p,yaw);
+            game.car.ride.initialize([ride;4]);
+            for _ in 0..3{game.key(6,true);game.key(6,false);}
+            // Look slightly upward for masts and ship superstructures.
+            game.frame(&mut renderer,w as u32,h as u32,0.);
+            let unit=(h as f32/720.).min(w as f32/1040.);
+            let lw=w as f32/unit;let lh=h as f32/unit;
+            let scale=(lw/1440.).clamp(0.70,1.15);let margin=56.*scale;let gap=23.*scale;
+            let usable=lw-2.*margin-2.*gap;
+            let gx=(margin+usable*0.66+2.*gap+(usable*0.34-16.*scale)/4.)*unit;
+            let gy=(lh*0.5-115.+64.5)*unit;
+            game.pause();game.touch(92,gx,gy,true);game.touch(92,gx,gy,false);game.pause();
+            let x=w as f32*0.48;let y=h as f32*0.29;
+            game.touch(91,x,y,true);game.touch_move(91,x,y+if mode=="vessel-sail"{65.*unit}else if mode=="vessel-cargo"||mode=="vessel-night"{50.*unit}else{24.*unit});
+        }
         if mode.starts_with("harbor-") {
             // Inspection camera via the shipped hood perspective. Poses on
             // visual docks are capture-only, never available as travel pins.

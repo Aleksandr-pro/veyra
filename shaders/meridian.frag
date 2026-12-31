@@ -511,6 +511,55 @@ void main(){
     rough=mix(clamp(.43+.43*bump.b+.24*rust,.40,.91),.29,wet*.68);
     metal=m==182?.18:.36;
     albedo*=1.-wet*.12;
+ }else if(m==195||m==198){
+    // Shaped yacht gelcoat and marine steel, separate anti-fouling band,
+    // actual view-dependent reflections over the curved hull.
+    vec2 metric=up?uv:vec2(abs(N.x)>.7?xyz.z:xyz.x,xyz.y);
+    float field=texture(variation,metric*.21).r;
+    float run=texture(variation,metric*vec2(1.3,.09)).b;
+    float value=texture(grain,metric*7.).r;
+    albedo=base*(.89+.17*field+.06*value);
+    if(m==198){
+      vec3 scan=texture(scans,vec3(metric/1.5,3.)).rgb;
+      float corro=smoothstep(.53,.82,run*.62+field*.46)*(.28+.72*(1.-smoothstep(.2,4.,xyz.y)));
+      albedo=mix(albedo,vec3(.31,.17,.095),corro*.27);
+      albedo*=.82+.36*dot(scan,vec3(.22,.68,.10));
+    }
+    float hull=step(abs(N.y),.84)*step(xyz.y,m==195?1.65:5.65);
+    float stripe=(1.-smoothstep(.26,.40,xyz.y))*smoothstep(.09,.22,xyz.y)*hull;
+    float under=(1.-smoothstep(.02,.16,xyz.y))*hull;
+    albedo=mix(albedo,m==198?vec3(.31,.105,.065):vec3(.11,.185,.23),under);
+    albedo=mix(albedo,vec3(.075,.091,.105),stripe*.88);
+    rough=mix(m==195?.23:.47,.19,wet*.67);
+    metal=m==195?.015:.14;
+    vec3 R=reflect(-V,N);float fres=pow(1.-clamp(abs(dot(N,V)),0.,1.),4.);
+    coatColor=env(R,day,gold,over);
+    coatColor=mix(coatColor,vec3(.08,.20,.24)*(.27+.73*day),smoothstep(.04,.7,-R.y));
+    coatWeight=(m==195?.09:.033)+(m==195?.34:.19)*fres;
+    coatWeight*=1.-under*.50;
+ }else if(m==196){
+    float fres=pow(1.-clamp(abs(dot(N,V)),0.,1.),3.4);
+    vec3 R=reflect(-V,N);vec3 refl=env(R,day,gold,over);
+    refl=mix(refl,vec3(.09,.17,.20)*(.23+.77*day),smoothstep(.03,.7,-R.y));
+    albedo=base*.24;
+    rough=mix(.13,.08,wet);
+    emission=refl*(.32+.52*fres)*(.42+.58*day)+vec3(.19,.139,.085)*dusk*.33;
+    metal=.08;
+ }else if(m==197){
+    // White/warm tensioned canvas with subtle stitched seams and a small
+    // transmission contribution. The billow is geometry, not a flat decal.
+    float fabric=texture(grain,vec2(wall.x*30.,xyz.y*31.)).r;
+    float seam=(1.-smoothstep(.006,.019+fp,abs(fract(xyz.y/2.1)-.5)))*(1.-smoothstep(.045,.20,fp));
+    albedo=base*(.91+.15*fabric)*(1.-seam*.075);
+    rough=.86;metal=0.;emission=base*.055*day*(1.-abs(dot(N,sun.xyz)));
+ }else if(m==199){
+    vec2 metric=up?uv:wall;
+    vec3 wood=texture(scans,vec3(metric*vec2(.85,1.0),0.)).rgb;
+    float row=floor(metric.y/.19);
+    float joint=min(abs(fract(metric.y/.19)-.5)*.19,abs(fract((metric.x+mod(row,3.)*.65)/2.5)-.5)*2.5);
+    float gap=(1.-smoothstep(.003,.010+fp,joint))*(1.-smoothstep(.03,.11,fp));
+    albedo=mix(base,wood,.63)*(1.-gap*.42)*(.9+.17*hash(vec2(row,12.)));
+    rough=mix(.79,.44,wet*.55);metal=.0;
  }else if(m==190){
     // Marine concrete: shot-blast aggregate / salt, vertical rain runs and
     // a tide line, not solid brown paint. Reuses the existing concrete scan.
@@ -948,7 +997,7 @@ void main(){
  // Floodlights share actual model fixture coordinates. Limit light
  // to crane materials and adjacent concrete quay; old world and buildings
  // never evaluate the new loop.
- if((m>=185&&m<=194||m==112)&&dusk>.02&&dist<132.){
+ if((m>=185&&m<=199||m==112)&&dusk>.02&&dist<132.){
     for(int i=0;i<4;i++){
         if(craneLamps[i].w<=0.)continue;
         vec3 q=craneLamps[i].xyz-xyz;

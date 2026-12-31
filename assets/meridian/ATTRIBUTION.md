@@ -47,3 +47,18 @@ copied models): [marine bollards](https://www.trelleborg.com/en/marine-and-infra
 Existing CC0 weathered planks, warehouse concrete, rusty metal and brushed
 steel scans are reused; no additional textures are shipped. Models are
 decorative game scenery, not certified marina engineering designs.
+
+## Meridian Fleet (0.9.2)
+Original native smooth-lofted sailing and motor yachts, ship hulls, deckhouses,
+pulpits, cockpit recesses, sails, masts, rigging, port/coastal fenders, service
+details and mooring lines. General visual references only:
+- [BENETEAU Oceanis 46.1](https://www.beneteau.com/oceanis-2015-2022/oceanis-461)
+  — modern cruising-yacht silhouette, cockpit, portholes and rig details.
+- [Damen ASD Tugs](https://www.damen.com/vessels/tugs/asd-tugs)
+  — broad workboat hull, wheelhouse and deck equipment.
+- [Maersk investor fleet illustration](https://investor.maersk.com/static-files/38a81d96-207c-46a6-82c5-77a38395e06e)
+  — general compact cargo arrangement and bridge position.
+No external CAD, meshes, logos, brands or reference photographs are embedded.
+Deck and weathered steel reuse existing CC0 scanned material arrays; the
+containers on the cargo vessels are the existing original VEYRA models.
+The vessels are scenery, not certified engineering or navigational simulations.

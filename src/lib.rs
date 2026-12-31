@@ -22,6 +22,7 @@ pub mod terrain;
 pub mod taiga;
 pub mod winter;
 pub mod scenery;
+mod vessels;
 mod sea;
 pub mod suspension;
 pub use render::Renderer;

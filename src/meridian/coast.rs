@@ -164,7 +164,10 @@ pub(super) fn build(site: &Site, lod: u8, m: &mut Mesh) {
         }
         if port {
             terminal(m, mid, n, t, lod, idx);
-            harbor::berth(m,a.lerp(b,0.24)+n*depth,a.lerp(b,0.72)+n*depth,n,lod);
+            let berth_a=a.lerp(b,0.24)+n*depth;
+            let berth_b=a.lerp(b,0.72)+n*depth;
+            harbor::berth(m,berth_a,berth_b,n,lod);
+            port_vessels(m,berth_a,berth_b,n,t,idx,lod);
         }
         if marina {
             pier(m, mid + n * depth, n, t, lod);
@@ -277,67 +280,55 @@ fn terminal(m: &mut Mesh, o: Vec3, n: Vec3, t: Vec3, lod: u8, index: i32) {
 
 fn pier(m: &mut Mesh, o: Vec3, n: Vec3, t: Vec3, lod: u8) {
     let jet=harbor::marina(m,o,n,t,lod);
-    if lod==0{return;}
     for d in [-1.,1.] {
-        yacht(m, jet + t * d * 10. - n * 8. - Y * jet.y, n, t, d, lod);
+        let p=jet+t*d*10.-n*8.-Y*jet.y;
+        if d<0.{crate::vessels::yacht(m,p,n,t,d,lod,1.,false);}else{crate::vessels::motor_yacht(m,p,n,t,lod);}
     }
+    // A separate sailing yacht offshore; moored ones have their sails stowed.
+    let sail=jet+n*58.+t*22.-Y*jet.y;
+    crate::vessels::yacht(m,sail,n,t,-1.,lod.min(1),0.86,true);
 }
-
-fn yacht(m: &mut Mesh, p: Vec3, n: Vec3, t: Vec3, side: f32, lod: u8) {
-    let mast = p - n * 1.;
-    let peak = mast + Y * (19. + side * 2.);
-    let sail = if side < 0. { 0xf4eee1 } else { 0xec733b };
-    m.block(mast.lerp(peak, 0.5), vec3(0.156, peak.y, 0.156), IRON);
-    let ribs = [(-8., 0.13), (-4., 1.79), (1., 2.23), (6., 1.72)];
-    for pair in ribs.windows(2) {
-        let (x, w) = pair[0];
-        let (z, r) = pair[1];
-        let a = p + n * x + Y * 1.57;
-        let b = p + n * z + Y * 1.57;
-        m.quad(a - t * w, a + t * w, b + t * r, b - t * r, WHITE);
-        for d in [-1., 1.] {
-            let u = a + t * w * d;
-            let v = b + t * r * d;
-            m.quad(
-                u,
-                v,
-                v - Y * 2.6 - t * d * r * 0.5,
-                u - Y * 2.6 - t * d * w * 0.5,
-                WHITE,
-            );
-            m.beam(u - Y * 0.27, v - Y * 0.27, 0.14, 0.28, IRON);
+fn port_vessels(m:&mut Mesh,a:Vec3,b:Vec3,n:Vec3,t:Vec3,idx:i32,lod:u8){
+    let mid=a.lerp(b,0.5);
+    let cargo=(n == -X && (idx == -2 || idx == -4))||(n == -Z && idx == -6);
+    let tug=(n == -X && (idx == -1 || idx == 0))||(n == -Z && idx == -5);
+    if cargo {
+        // A small 58m coaster fits completely inside the deep straight berth
+        // and rests alongside the existing fenders. No terrain or barrier edits.
+        let o=mid+n*7.02-Y*mid.y;
+        crate::vessels::cargo(m,o,t,n,lod);
+        let colors=[0x92382d,0x1b6378,0x986135,0x4f7a6c,0xd1c8ba,0x384756];
+        for bay in 0..3{
+            let z=-17.2+bay as f32*12.45;
+            let top=if bay==0{5.18}else{4.70};
+            let bottom=4.42;
+            let axis=if t.cross(Y).dot(n)>0.{t}else{-t};
+            m.obb(o+t*z+Y*((top+bottom)*0.5),axis*12.25,Y*(top-bottom),n*7.88,(198<<24)|0x505a58);
+            for row in -1..=1{
+                let z=-17.2+bay as f32*12.45;
+                for level in 0..if row==0{2}else{1}{
+                    let top=if bay==0{5.18}else{4.70};
+                    let p=o+t*z+n*(row as f32*2.58)+Y*(top+level as f32*2.60);
+                    let id=(bay*3+row+1+idx+level).rem_euclid(6)as usize;
+                    containers::build(m,p,t,n,colors[id],lod.min(1),id as u32+100,1.);
+                }
+            }
+        }
+        for s in [-1.,1.]{
+            let count=(a.distance(b)/12.).round().max(3.);
+            let land=mid+t*(s*a.distance(b)*(0.5-0.5/count))-n*1.65+Y*0.72;
+            let aboard=if s<0.{o-t*24.5-n*1.82+Y*5.92}else{o+t*25.-n*3.0+Y*5.59};
+            crate::vessels::mooring(m,land,aboard,lod);
         }
     }
-    let tail = p + n * 6. + Y * 1.57;
-    m.quad(
-        tail - t * 1.72,
-        tail + t * 1.72,
-        tail + t * 0.86 - Y * 2.6,
-        tail - t * 0.86 - Y * 2.6,
-        WHITE,
-    );
-    let boom = mast + Y * 4.1;
-    let foot = boom + n * 6.;
-    let luff = peak - Y * 0.51;
-    let crease = boom + n * 3. + t * side * 0.69;
-    m.tri(luff, boom, crease, sail);
-    m.tri(luff, crease, foot, sail);
-    m.tri(
-        mast + Y * 3. - n * 0.44,
-        luff - Y * 2. - n * 0.44,
-        mast - n * 6.5 + Y * 2.37,
-        0xf4e3c8,
-    );
-    if lod == 2 {
-        m.beam(boom, foot, 0.16, 0.14, IRON);
-        m.beam(peak, mast - n * 7. + Y * 1.57, 0.051, 0.052, IRON);
-        m.obb(
-            p + n + Y * 2.11,
-            t * 2.55,
-            Y * 1.11,
-            n * 3.45,
-            (129 << 24) | 0x354857,
-        );
-        m.obb(p + n + Y * 2.77, t * 2.82, Y * 0.28, n * 3.78, WHITE);
+    if tug{
+        let o=mid+n*5.02-Y*mid.y;
+        crate::vessels::tug(m,o,t,n,lod);
+        for s in [-1.,1.]{
+          let count=(a.distance(b)/12.).round().max(3.);
+          let land=mid+t*s*(a.distance(b)/count)-n*1.65+Y*0.72;
+          let aboard=o+t*s*8.3-n*2.45+Y*(if s<0.{3.29}else{2.66});
+          crate::vessels::mooring(m,land,aboard,lod);
+        }
     }
 }
