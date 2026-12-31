@@ -18,6 +18,8 @@ vulkan-lab = ["dep:ash"]
 android-vulkan-presenter-lab = ["vulkan-lab"]
 # Separate optional native offscreen material diagnostic, not run on startup.
 android-vulkan-material-lab = ["vulkan-lab"]
+# Internal continuous Android backend; not enabled in stable releases.
+android-vulkan-live = ["vulkan-lab"]
 
 [dependencies]
 glam = "=0.30.5"

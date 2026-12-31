@@ -328,12 +328,18 @@ pub(super) struct GrassFrame {
     pub examined: usize,
 }
 pub(super) struct GrassScene<'a> {
-    patches: &'a [crate::scenery::flora::Patch],
+    patches: std::borrow::Cow<'a, [crate::scenery::flora::Patch]>,
     grid: BTreeMap<(i32, i32), Vec<usize>>,
     radius: f32,
 }
 impl<'a> GrassScene<'a> {
     pub fn new(patches: &'a [crate::scenery::flora::Patch]) -> Self {
+        Self::from_patches(std::borrow::Cow::Borrowed(patches))
+    }
+    pub fn owned(patches: Vec<crate::scenery::flora::Patch>) -> GrassScene<'static> {
+        GrassScene::from_patches(std::borrow::Cow::Owned(patches))
+    }
+    fn from_patches(patches: std::borrow::Cow<'a, [crate::scenery::flora::Patch]>) -> Self {
         let mut grid = BTreeMap::<_, Vec<_>>::new();
         let mut radius = 0f32;
         for (i, p) in patches.iter().enumerate() {

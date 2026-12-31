@@ -58,9 +58,9 @@ extern "C" {
     fn ANativeActivity_setWindowFlags(a: Activity, set: u32, clear: u32);
     fn ANativeActivity_finish(a: Activity);
     fn ANativeWindow_setBuffersGeometry(w: Handle, width: i32, height: i32, format: i32) -> i32;
-    #[cfg(feature="android-vulkan-presenter-lab")]
+    #[cfg(any(feature="android-vulkan-presenter-lab",feature="android-vulkan-live"))]
     fn ANativeWindow_getWidth(w:Handle)->i32;
-    #[cfg(feature="android-vulkan-presenter-lab")]
+    #[cfg(any(feature="android-vulkan-presenter-lab",feature="android-vulkan-live"))]
     fn ANativeWindow_getHeight(w:Handle)->i32;
     fn AChoreographer_getInstance() -> Handle;
     // API 24 entry point for the API 26 floor. The callback only signals
@@ -282,6 +282,55 @@ impl Drop for Egl {
     }
 }
 
+#[cfg(feature="android-vulkan-live")]
+struct LiveFrameStats{
+    start:Instant, presents:u32, defers:u32, sum_us:u64, max_us:u64,
+}
+#[cfg(feature="android-vulkan-live")]
+impl LiveFrameStats{
+    fn new()->Self{Self{start:Instant::now(),presents:0,defers:0,sum_us:0,max_us:0}}
+    unsafe fn report(&mut self,stats:crate::engine2::vulkan::wsi::PresentStats,outcome:crate::engine2::vulkan::wsi::FrameOutcome,w:u32,h:u32,quality:i32,wall:std::time::Duration){
+        use crate::engine2::vulkan::wsi::FrameOutcome;
+        match outcome{FrameOutcome::Presented{..}=>self.presents+=1,_=>self.defers+=1}
+        let us=wall.as_micros().min(u64::MAX as u128) as u64;
+        self.sum_us=self.sum_us.saturating_add(us);self.max_us=self.max_us.max(us);
+        let elapsed=self.start.elapsed().as_secs_f32();
+        if elapsed>=1.2{
+            let attempts=(self.presents+self.defers).max(1);
+            let line=format!("submit_rate={:.2} presented={} deferred={} cpu_wall_mean_us={} cpu_wall_max_us={} surface={}x{} quality={} cumulative_rebuilds={}",self.presents as f32/elapsed,self.presents,self.defers,self.sum_us/attempts as u64,self.max_us,w,h,quality,stats.rebuilds);
+            if let Ok(line)=CString::new(line){__android_log_write(4,c"VeyraVulkanLive".as_ptr(),line.as_ptr());}
+            *self=Self::new();
+        }
+    }
+}
+enum WindowBackend {
+    Gles(Egl),
+    #[cfg(feature="android-vulkan-live")]
+    Vulkan(crate::engine2::vulkan::material::AndroidWindow,LiveFrameStats),
+}
+impl WindowBackend {
+    unsafe fn draw(&mut self,game:&mut Game,_window:Handle,dt:f32)->bool{
+        match self {
+            Self::Gles(egl)=>egl.draw(game,dt),
+            #[cfg(feature="android-vulkan-live")]
+            Self::Vulkan(vk,stats)=>{
+                let began=Instant::now();
+                let w=ANativeWindow_getWidth(_window).max(0) as u32;
+                let h=ANativeWindow_getHeight(_window).max(0) as u32;
+                match vk.draw(game,w,h,dt){
+                    Ok(outcome)=>{
+                        stats.report(vk.stats(),outcome,w,h,game.quality,began.elapsed());
+                        true
+                    },
+                    Err(e)=>{error(&format!("Vulkan live backend failed: {e}"));false}
+                }
+            }
+        }
+    }
+    #[cfg(feature="android-vulkan-live")]
+    fn is_vulkan(&self)->bool{matches!(self,Self::Vulkan(..))}
+}
+
 unsafe fn motion(game: &mut Game, e: Handle) -> bool {
     let action = AMotionEvent_getAction(e);
     let count = AMotionEvent_getPointerCount(e);
@@ -391,8 +440,10 @@ unsafe fn render_loop(
     let garage_path=settings_path.as_ref().map(|p|p.with_file_name("garage.v1"));
     if let Some(p)=garage_path.as_deref(){game.restore_vehicle(crate::garage::load_vehicle(p));}
     let mut saved_vehicle=game.car.model;
-    let mut egl: Option<Egl> = None;
-    #[cfg(feature="android-vulkan-presenter-lab")]
+    let mut egl: Option<WindowBackend> = None;
+    #[cfg(feature="android-vulkan-live")]
+    let mut vulkan_failed=false;
+    #[cfg(all(feature="android-vulkan-presenter-lab",not(feature="android-vulkan-live")))]
     let mut vulkan_attempted=false;
     let (mut queue, mut window): (Handle, Handle) = (null_mut(), null_mut());
     let (mut resumed, mut focused) = (false, false);
@@ -486,7 +537,7 @@ unsafe fn render_loop(
                 // destroyed before EGL claims the native window, including
                 // every error path. Never retry a failed calibration during
                 // this NativeActivity lifetime; resume ordinary GLES.
-                #[cfg(feature="android-vulkan-presenter-lab")]
+                #[cfg(all(feature="android-vulkan-presenter-lab",not(feature="android-vulkan-live")))]
                 if !vulkan_attempted{
                     vulkan_attempted=true;
                     let width=ANativeWindow_getWidth(window).max(0) as u32;
@@ -498,7 +549,23 @@ unsafe fn render_loop(
                         Err(e)=>error(&format!("WSI calibration unavailable, continuing GLES: {e}")),
                     }
                 }
-                egl = Egl::open(window, &mut game);
+                #[cfg(feature="android-vulkan-live")]
+                if !vulkan_failed {
+                    let w=ANativeWindow_getWidth(window).max(0) as u32;
+                    let h=ANativeWindow_getHeight(window).max(0) as u32;
+                    if w>0&&h>0{
+                        match crate::engine2::vulkan::material::AndroidWindow::open(window,&mut game,w,h){
+                            Ok(v)=>egl=Some(WindowBackend::Vulkan(v,LiveFrameStats::new())),
+                            Err(e)=>{error(&format!("Vulkan initialization failed, GLES fallback: {e}"));vulkan_failed=true;}
+                        }
+                    }
+                }
+                if egl.is_none(){
+                    #[cfg(feature="android-vulkan-live")]
+                    if vulkan_failed {egl=Egl::open(window,&mut game).map(WindowBackend::Gles);}
+                    #[cfg(not(feature="android-vulkan-live"))]
+                    {egl=Egl::open(window,&mut game).map(WindowBackend::Gles);}
+                }
             }
             timeout = 250; // Back off if Android temporarily has no drawable.
             if let Some(surface) = egl.as_mut() {
@@ -526,7 +593,7 @@ unsafe fn render_loop(
                 let dt = last
                     .replace(now)
                     .map_or(0.0, |t| now.duration_since(t).as_secs_f32());
-                if surface.draw(&mut game, dt) {
+                if surface.draw(&mut game, window, dt) {
                     let pulse = std::mem::take(&mut game.motion.pulse);
                     if pulse > 0 && !game.paused && game.vibration {
                         if let Some(v) = &haptics {
@@ -536,6 +603,8 @@ unsafe fn render_loop(
                     if game.paused { last = None; }
                     timeout = if game.paused { 120 } else { 0 };
                 } else {
+                    #[cfg(feature="android-vulkan-live")]
+                    if surface.is_vulkan(){vulkan_failed=true;}
                     egl = None;
                     game.suspend();
                     last = None;

@@ -5,7 +5,8 @@ mod final_gpu;
 mod surfaces;
 use super::super::wsi::{FrameOutcome, Presenter};
 use actors_gpu::ActorGpu;
-use final_gpu::{DisplayGpu, FinalGpu};
+pub(super) use final_gpu::DisplayGpu;
+use final_gpu::FinalGpu;
 use surfaces::SurfaceGpu;
 
 struct Immediate<'a> {
@@ -1659,17 +1660,24 @@ impl<'a> MaterialRenderer<'a> {
         Self::with_botanical(ctx, false)
     }
     pub(super) fn with_botanical(ctx: &'a Context, botanical: bool) -> LabResult<Self> {
-        Self::with_options(ctx, botanical, false)
+        Self::with_options(ctx, botanical, false, WIDTH, HEIGHT)
     }
     pub(super) fn with_final(ctx: &'a Context) -> LabResult<Self> {
-        Self::with_options(ctx, true, true)
+        Self::with_final_extent(ctx, WIDTH, HEIGHT)
     }
-    fn with_options(ctx: &'a Context, botanical: bool, final_render: bool) -> LabResult<Self> {
+    pub(super) fn with_final_extent(ctx: &'a Context, w: u32, h: u32) -> LabResult<Self> {
+        Self::with_options(ctx, true, true, w, h)
+    }
+    fn with_options(ctx: &'a Context, botanical: bool, final_render: bool, w: u32, h: u32) -> LabResult<Self> {
+        let limit = unsafe { ctx.owner.instance.get_physical_device_properties(ctx.physical).limits.max_image_dimension2_d };
+        if w == 0 || h == 0 || w > limit || h > limit {
+            return Err("invalid renderer extent".into());
+        }
         let mut upload = Upload::new(ctx)?;
         let target = if final_render {
-            Target::with_flags(ctx, WIDTH, HEIGHT, true, true)?
+            Target::with_flags(ctx, w, h, true, true)?
         } else {
-            Target::new(ctx, WIDTH, HEIGHT)?
+            Target::new(ctx, w, h)?
         };
         let uniform = Buffer::new(
             ctx,
@@ -1714,7 +1722,7 @@ impl<'a> MaterialRenderer<'a> {
             .collect::<LabResult<Vec<_>>>()?;
         let readback = Buffer::new(
             ctx,
-            (WIDTH * HEIGHT * 4) as u64,
+            u64::from(w) * u64::from(h) * 4,
             vk::BufferUsageFlags::TRANSFER_DST,
         )?;
         Ok(Self {
@@ -1800,8 +1808,8 @@ impl<'a> MaterialRenderer<'a> {
             let r = [vk::BufferImageCopy::default()
                 .image_subresource(depth.levels(0))
                 .image_extent(vk::Extent3D {
-                    width: WIDTH,
-                    height: HEIGHT,
+                    width: self.target.w,
+                    height: self.target.h,
                     depth: 1,
                 })];
             d.cmd_copy_image_to_buffer(
@@ -1844,7 +1852,7 @@ impl<'a> MaterialRenderer<'a> {
                     vk::MemoryMapFlags::empty(),
                 )
                 .map_err(err)?;
-            let words = std::slice::from_raw_parts(ptr.cast::<u32>(), (WIDTH * HEIGHT) as usize);
+            let words = std::slice::from_raw_parts(ptr.cast::<u32>(), self.target.w as usize * self.target.h as usize);
             let values = words
                 .iter()
                 .map(|&x| {
@@ -2279,8 +2287,8 @@ impl<'a> MaterialRenderer<'a> {
                         .render_area(vk::Rect2D {
                             offset: vk::Offset2D { x: 0, y: 0 },
                             extent: vk::Extent2D {
-                                width: WIDTH,
-                                height: HEIGHT,
+                                width: self.target.w,
+                                height: self.target.h,
                             },
                         })
                         .clear_values(&clears),
@@ -2368,8 +2376,8 @@ impl<'a> MaterialRenderer<'a> {
                 let regions = [vk::BufferImageCopy::default()
                     .image_subresource(result.levels(0))
                     .image_extent(vk::Extent3D {
-                        width: WIDTH,
-                        height: HEIGHT,
+                        width: self.target.w,
+                        height: self.target.h,
                         depth: 1,
                     })];
                 d.cmd_copy_image_to_buffer(
@@ -2420,7 +2428,7 @@ impl<'a> MaterialRenderer<'a> {
         self.upload.0.run(record_main)?;
         self.shadow_key = Some(key);
         self.last_cache_hit = cached;
-        let mut bytes = vec![0u8; (WIDTH * HEIGHT * 4) as usize];
+        let mut bytes = vec![0u8; self.target.w as usize * self.target.h as usize * 4];
         unsafe {
             let ptr = d
                 .map_memory(

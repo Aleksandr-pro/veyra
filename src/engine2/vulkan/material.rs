@@ -20,6 +20,11 @@ mod water;
 mod vegetation;
 mod particles;
 mod final_render;
+mod live;
+#[cfg(target_os="linux")]
+pub use live::verify_live_runtime;
+#[cfg(all(target_os="android",feature="android-vulkan-live"))]
+pub(crate) use live::AndroidWindow;
 pub use actors::render_offscreen_final_scene;
 #[cfg(target_os="linux")]
 pub use actors::{compare_final_scenes,verify_composited_present};
@@ -351,6 +356,8 @@ struct View {
     climate: u8,
     clock: f32,
     fov: f32,
+    aspect: f32,
+    live_climate: Option<crate::meridian::sky::Climate>,
 }
 impl View {
     fn new(family: Family, name: &'static str, eye: Vec3, look: Vec3, w: u32, h: u32) -> Self {
@@ -367,6 +374,8 @@ impl View {
             climate: 2,
             clock: 4.,
             fov: 62f32.to_radians(),
+            aspect: w as f32 / h as f32,
+            live_climate: None,
         }
     }
     fn climate(mut self, mode: u8) -> Self {
@@ -380,6 +389,7 @@ impl View {
     fn lighting(self) -> Lighting {
         let mut climate = crate::meridian::sky::Climate::default();
         climate.preset(self.climate as usize);
+        if let Some(live) = self.live_climate { climate = live; }
         let cold = crate::winter::climate(self.eye.xz());
         let urban = ((-self.eye.z - 325.) / 365.).clamp(0., 1.);
         let urban = urban * urban * (3. - 2. * urban);
@@ -564,7 +574,7 @@ fn world_pass_candidates(
     pass: u32,
     clip: Vec4,
 ) -> Vec<Candidate> {
-    let aspect = WIDTH as f32 / HEIGHT as f32;
+    let aspect = view.aspect;
     let (s, c) = ((view.fov * 0.5).tan() * (1. + aspect * aspect).sqrt())
         .atan()
         .sin_cos();

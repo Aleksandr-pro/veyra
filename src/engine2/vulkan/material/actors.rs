@@ -711,7 +711,7 @@ fn setup_game(g: &mut crate::Game, s: Scene) {
         g.key(0, false);
     }
 }
-fn snapshot(
+pub(super) fn snapshot(
     g: &crate::Game,
     name: &'static str,
     f: Family,
@@ -730,8 +730,19 @@ fn snapshot(
         climate: weather,
         clock: g.clock,
         fov,
+        aspect: WIDTH as f32 / HEIGHT as f32,
+        live_climate: None,
     };
     (view, ActorSnapshot::from_game(g, body, parked))
+}
+pub(super) fn live_snapshot(
+    game: &crate::Game, family: Family, width: u32, height: u32, parked: &[Visible],
+) -> (View, ActorSnapshot) {
+    let aspect = width as f32 / height as f32;
+    let (eye, dir, vp, body, fov) = crate::render::engine2_vehicle_camera(game, aspect);
+    (View { family, name: "live-game", eye, dir, vp, wet: game.world.wet,
+        climate: game.climate.mode as u8, clock: game.clock, fov, aspect,
+        live_climate: Some(game.climate) }, ActorSnapshot::from_game(game, body, parked))
 }
 #[cfg(target_os = "linux")]
 fn motion_sequence<'a>(

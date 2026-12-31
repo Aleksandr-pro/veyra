@@ -620,6 +620,11 @@ impl Game {
         }
     }
     pub fn advance(&mut self, seconds: f32) {
+        self.advance_with(seconds, |_| {});
+    }
+    // One fixed simulation tick is the sole source of contact effects.
+    // Both render backends share input shaping, physics, camera and audio.
+    fn advance_with(&mut self, seconds: f32, mut after_tick: impl FnMut(&Self)) {
         if self.paused {
             return;
         }
@@ -628,11 +633,17 @@ impl Game {
         while self.acc >= DT {
             self.acc -= DT;
             self.simulate();
+            after_tick(self);
         }
     }
     pub fn frame(&mut self, gpu: &mut Renderer, w: u32, h: u32, dt: f32) {
+        if self.prepare_frame(w, h, dt, |_| {}) {
+            gpu.render(self, w as i32, h as i32);
+        }
+    }
+    fn prepare_frame(&mut self, w: u32, h: u32, dt: f32, after_tick: impl FnMut(&Self)) -> bool {
         if w == 0 || h == 0 {
-            return;
+            return false;
         }
         let next_unit = (h as f32 / 720.).min(w as f32 / 1040.);
         let next_layout = vec2(w as f32, h as f32) / next_unit;
@@ -669,13 +680,13 @@ impl Game {
                 }
             }
         }
-        self.advance(dt);
+        self.advance_with(dt, after_tick);
         self.audio.update(
             &self.car,
             self.paused || self.muted,
             self.camera == 2,
             self.world.wetness(self.car.pos)>0.3,
         );
-        gpu.render(self, w as i32, h as i32);
+        true
     }
 }

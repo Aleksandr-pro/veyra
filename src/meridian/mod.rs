@@ -451,3 +451,8 @@ pub(crate) fn engine2_traffic_contact()->crate::mesh::Mesh{automobiles::contact_
 pub(crate) fn engine2_parked()->Vec<traffic::Visible>{
     (0..196).flat_map(|i|street::parking(&address(i))).map(|a|traffic::Visible{pos:a.pos,yaw:a.yaw,id:a.id,angle:0.,brake:0.}).collect()
 }
+
+#[cfg(feature="vulkan-lab")]
+pub(crate) fn engine2_city_tier_key(eye:Vec3)->Vec<i8>{
+    (0..SECTORS).map(|id|render::engine2_initial_tier(center(id).distance(eye.xz()),2)).collect()
+}

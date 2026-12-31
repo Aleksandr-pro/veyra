@@ -259,6 +259,7 @@ fn gradient(w: &World, p: Vec2) -> Vec2 {
     let diff = |d| w.ground(p + d) - w.ground(p - d);
     vec2(diff(Vec2::X * 0.5), diff(Vec2::Y * 0.5))
 }
+#[derive(Clone)]
 pub(crate) struct Patch {
     pub center: Vec3,
     pub radius: f32,
