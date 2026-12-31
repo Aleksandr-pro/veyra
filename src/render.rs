@@ -736,9 +736,8 @@ impl Renderer {
             if self.suv_gpu.is_none()&&(g.car.model.is_x6()||park_near) {self.suv_gpu=Some(crate::suv::Gpu::new());}
             let quality = g.quality;
             let aspect = width as f32 / height as f32;
-            let max_h = [540., 810., 1080.][quality as usize] * g.scale;
-            let h = (height as f32).min(max_h).round() as i32;
-            let w = (h as f32 * aspect).round() as i32;
+            let (w,h)=scene_extent(width as u32,height as u32,quality,g.scale);
+            let(w,h)=(w as i32,h as i32);
             self.view.resize(w, h);
             self.res = (w, h);
             let cam = Camera::from(g, aspect);
@@ -1182,6 +1181,23 @@ impl Renderer {
     }
 }
 
+// Exact original quality ceiling and aspect rounding, shared by both backends.
+pub(crate) fn scene_extent(width:u32,height:u32,quality:i32,scale:f32)->(u32,u32){
+    if width==0||height==0{return (0,0)}
+    let aspect=width as f32/height as f32;
+    let cap=[540.,810.,1080.][quality.clamp(0,2) as usize]*scale;
+    let h=(height as f32).min(cap).round().max(1.) as u32;
+    let w=(h as f32*aspect).round().max(1.) as u32;
+    (w,h)
+}
+#[test]
+fn exact_original_quality_extent(){
+    for (w,h,q,scale,expected) in [
+        (2400,1080,0,1.,(1200,540)),(2400,1080,1,1.,(1800,810)),(2400,1080,2,1.,(2400,1080)),
+        (1229,567,0,1.,(1170,540)),(1229,567,1,1.,(1229,567)),(1040,520,2,1.,(1040,520)),
+        (2400,1080,2,0.8,(1920,864)),
+    ]{assert_eq!(scene_extent(w,h,q,scale),expected);}
+}
 #[cfg(feature="vulkan-lab")]
 pub(crate) fn engine2_vehicle_camera(g:&Game,aspect:f32)->(Vec3,Vec3,Mat4,Mat4,f32){
     let c=Camera::from(g,aspect);(c.pos,c.dir,c.vp,c.body,c.fov)

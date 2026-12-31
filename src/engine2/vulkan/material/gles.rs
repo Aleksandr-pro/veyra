@@ -829,7 +829,19 @@ impl FinalReference {
         depth: &[f32],
         frame: &FinalFrame,
     ) -> LabResult<Vec<u8>> {
-        if raw.len() != (WIDTH * HEIGHT * 4) as usize || depth.len() != (WIDTH * HEIGHT) as usize {
+        self.compose_split(raw, depth, frame, (WIDTH, HEIGHT), (WIDTH, HEIGHT))
+    }
+    pub(super) fn compose_split(
+        &mut self,
+        raw: &[u8],
+        depth: &[f32],
+        frame: &FinalFrame,
+        scene: (u32, u32),
+        display: (u32, u32),
+    ) -> LabResult<Vec<u8>> {
+        let (w, h) = scene;
+        let (dw, dh) = display;
+        if raw.len() != (w * h * 4) as usize || depth.len() != (w * h) as usize {
             return Err("bad final reference inputs".into());
         }
         unsafe {
@@ -839,8 +851,8 @@ impl FinalReference {
                 TEX,
                 0,
                 0x8058,
-                WIDTH as i32,
-                HEIGHT as i32,
+                w as i32,
+                h as i32,
                 0,
                 0x1908,
                 0x1401,
@@ -851,8 +863,8 @@ impl FinalReference {
                 TEX,
                 0,
                 0x822e,
-                WIDTH as i32,
-                HEIGHT as i32,
+                w as i32,
+                h as i32,
                 0,
                 0x1903,
                 0x1406,
@@ -863,14 +875,15 @@ impl FinalReference {
             glDepthMask(0);
             if frame.use_ao {
                 self.ao.resize(
-                    (WIDTH / frame.ao_div) as i32,
-                    (HEIGHT / frame.ao_div) as i32,
+                    (w / frame.ao_div).max(1) as i32,
+                    (h / frame.ao_div).max(1) as i32,
                 );
                 self.ao.begin();
                 self.bind_final(&frame.ao);
                 glBindVertexArray(self.empty);
                 glDrawArrays(4, 0, 3);
             }
+            self.out.resize(dw as i32, dh as i32);
             self.out.begin();
             self.bind_final(&frame.resolve);
             glBindVertexArray(self.empty);
@@ -885,12 +898,12 @@ impl FinalReference {
             }
             glDepthMask(1);
             glFinish();
-            let mut bytes = vec![0u8; raw.len()];
+            let mut bytes = vec![0u8; dw as usize * dh as usize * 4];
             glReadPixels(
                 0,
                 0,
-                WIDTH as i32,
-                HEIGHT as i32,
+                dw as i32,
+                dh as i32,
                 0x1908,
                 0x1401,
                 bytes.as_mut_ptr(),

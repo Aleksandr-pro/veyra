@@ -6,8 +6,8 @@ pub(super) struct ColorTarget<'a> {
     pub(super) color: Image<'a>,
     pass: vk::RenderPass,
     fb: vk::Framebuffer,
-    w: u32,
-    h: u32,
+    pub(super) w: u32,
+    pub(super) h: u32,
 }
 impl Drop for ColorTarget<'_> {
     fn drop(&mut self) {
@@ -173,14 +173,19 @@ pub(super) struct FinalGpu<'a> {
     hud_count: u32,
 }
 impl<'a> FinalGpu<'a> {
-    pub(super) fn new(ctx: &'a Context, bank: &Bank<'a>, scene: &Target<'a>) -> LabResult<Self> {
+    pub(super) fn new(
+        ctx: &'a Context,
+        bank: &Bank<'a>,
+        scene: &Target<'a>,
+        display: (u32, u32),
+    ) -> LabResult<Self> {
         // Diagnostic Ultra matches the existing half-resolution AO path.
         // Runtime resolution/tier will select dynamic sizes when wired to WSI.
         let ao_targets = [
             ColorTarget::new(ctx, (scene.w / 2).max(1), (scene.h / 2).max(1), true)?,
             ColorTarget::new(ctx, (scene.w / 3).max(1), (scene.h / 3).max(1), true)?,
         ];
-        let output = ColorTarget::new(ctx, scene.w, scene.h, false)?;
+        let output = ColorTarget::new(ctx, display.0, display.1, false)?;
         let ao_uniform = Buffer::new(
             ctx,
             layout::FINAL_AO_BYTES as u64,

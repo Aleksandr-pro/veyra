@@ -1,0 +1,19 @@
+{
+  "stage": "10G",
+  "test_count": 218,
+  "regression_frames_exact": 64,
+  "split_parity": {
+    "scene": "1080x540",
+    "screen": "1440x720",
+    "mean": "0.021834",
+    "within8": "99.999904",
+    "within32": "100.000000",
+    "hud_vertices": "24111"
+  },
+  "split_wsi_presents": 3,
+  "live_wsi_presents": 37,
+  "validation_errors": 0,
+  "android_arm64_check": true,
+  "physical_android_test": false,
+  "release": false
+}

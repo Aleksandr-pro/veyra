@@ -88,6 +88,7 @@ pub(crate) struct LiveRenderer<'a> {
     parked: Vec<Visible>,
     effects: particles::System,
     extent: vk::Extent2D,
+    scene_extent: (u32, u32),
     winter: bool,
     last_pos: Vec2,
     last_vehicle: crate::physics::Vehicle,
@@ -108,7 +109,8 @@ impl<'a> LiveRenderer<'a> {
         let mut prepared = indexed::prepare(map, false);
         let mut surfaces = SurfaceGeometry::new();
         let mut geometry = ActorGeometry::new();
-        let mut vk = gpu::MaterialRenderer::with_final_extent(ctx, w, h)?;
+        let scene_extent = crate::render::scene_extent(w, h, game.quality, game.scale);
+        let mut vk = gpu::MaterialRenderer::with_final_split_extent(ctx, scene_extent, (w, h))?;
         vk.enable_surfaces(&game.world, &surfaces)?;
         vk.enable_actors(&geometry)?;
         vk.enable_grass()?;
@@ -142,6 +144,7 @@ impl<'a> LiveRenderer<'a> {
                 width: w,
                 height: h,
             },
+            scene_extent,
             winter: game.car.pos.x > 1690.,
             last_pos: game.car.pos,
             last_vehicle: game.car.model,
@@ -294,8 +297,14 @@ impl<'a> LiveRenderer<'a> {
         self.vk.set_grass(&self.grass.frame(&plan))?;
         self.vk.set_particles(&self.effects.frame(&plan))?;
         self.vk.set_decals(&DecalFrame::from_game(game, &plan))?;
-        self.vk
-            .set_final(&FinalFrame::from_game(game, &plan, w, h, true, true))?;
+        self.vk.set_final(&FinalFrame::from_game_live(
+            game,
+            &plan,
+            self.scene_extent,
+            (w, h),
+            true,
+            true,
+        ))?;
         self.vk.present_actor_frame_mixed(
             mesh,
             ranges,
@@ -364,11 +373,10 @@ impl AndroidWindow {
         Ok(this)
     }
     fn ensure_extent(&mut self, game: &mut crate::Game, w: u32, h: u32) -> LabResult<()> {
-        if self
-            .live
-            .as_ref()
-            .is_some_and(|live| live.dimensions() == (w, h))
-        {
+        if self.live.as_ref().is_some_and(|live| {
+            live.dimensions() == (w, h)
+                && live.scene_extent == crate::render::scene_extent(w, h, game.quality, game.scale)
+        }) {
             return Ok(());
         }
         drop(self.live.take());
@@ -382,7 +390,13 @@ impl AndroidWindow {
             .map_or(Default::default(), LiveRenderer::stats)
     }
     pub(crate) fn take_profile_report(&mut self) -> Option<String> {
-        self.live.as_mut()?.take_profile_report()
+        let live = self.live.as_mut()?;
+        let (w, h) = live.scene_extent;
+        live.take_profile_report()
+            .map(|s| format!("scene={}x{} {s}", w, h))
+    }
+    pub(crate) fn scene_extent(&self) -> (u32, u32) {
+        self.live.as_ref().map_or((0, 0), |l| l.scene_extent)
     }
     pub(crate) fn draw(
         &mut self,
@@ -908,5 +922,106 @@ pub fn verify_mixed_layers(output: &std::path::Path) -> LabResult<()> {
     }
     live.suspend()?;
     println!("PASS mixed world and city two visible layers, {reflections} reflection jobs, {presented} live bridge frames, final_z={:.3}",game.car.pos.y);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub fn verify_split_quality(output: &std::path::Path) -> LabResult<()> {
+    let ctx = Context::headless_present()?;
+    let mut game = crate::Game::new();
+    game.quality = 0;
+    let screen = (1440, 720);
+    game.place_car(glam::vec2(106., -2160.), 0., crate::physics::Vehicle::X6);
+    game.climate.preset(5);
+    game.prepare_frame(screen.0, screen.1, 0., |_| {});
+    let mut live = LiveRenderer::new(&ctx, &mut game, screen.0, screen.1)?;
+    let scene = live.scene_extent;
+    if scene != (1080, 540) {
+        return Err(format!("wrong internal quality extent {scene:?}"));
+    }
+    let (view, s) = actors::live_snapshot(&game, Family::City, screen.0, screen.1, &live.parked);
+    let mut arena = gpu::CityArena::default();
+    let frame = live.vk.stream_city(&mut arena, view.eye)?;
+    let plan = FramePlan::for_car(
+        &game.world,
+        &live.prepared,
+        &live.surfaces,
+        view,
+        &frame.ranges,
+        &frame.distances,
+        Some(&s.car),
+    );
+    let actors = ActorPasses::new(&plan, &s, &live.geometry);
+    live.vk.set_city_glass(frame.glass.clone());
+    live.vk.set_grass(&live.grass.frame(&plan))?;
+    live.vk.set_particles(&live.effects.frame(&plan))?;
+    live.vk.set_decals(&DecalFrame::from_game(&game, &plan))?;
+    let final_frame = FinalFrame::from_game_live(&game, &plan, scene, screen, true, true);
+    live.vk.set_final(&final_frame)?;
+    let real = live.vk.render_actor_frame(
+        arena.mesh()?,
+        &frame.ranges,
+        &frame.ranges,
+        &plan,
+        &actors,
+        true,
+    )?;
+    let raw = live.vk.read_scene_color()?;
+    let depth = live.vk.read_final_depth()?;
+    if real.len() != (screen.0 * screen.1 * 4) as usize
+        || raw.len() != (scene.0 * scene.1 * 4) as usize
+    {
+        return Err("split raster extent mismatch".into());
+    }
+    let mut reference = gles::FinalReference::new()?;
+    let expected = reference.compose_split(&raw, &depth, &final_frame, scene, screen)?;
+    let mut sum = 0u64;
+    let mut within8 = 0usize;
+    let mut within32 = 0usize;
+    for (a, b) in real.chunks_exact(4).zip(expected.chunks_exact(4)) {
+        let dd = std::array::from_fn::<_, 3, _>(|i| a[i].abs_diff(b[i]));
+        sum += dd.iter().map(|x| u64::from(*x)).sum::<u64>();
+        let max = *dd.iter().max().unwrap();
+        within8 += usize::from(max <= 8);
+        within32 += usize::from(max <= 32);
+    }
+    let n = (screen.0 * screen.1) as f64;
+    let mean = sum as f64 / (n * 3.);
+    let p8 = within8 as f64 / n * 100.;
+    let p32 = within32 as f64 / n * 100.;
+    println!("SPLIT_PARITY scene={}x{} screen={}x{} mean={mean:.6} within8={p8:.6} within32={p32:.6} hud_vertices={}",scene.0,scene.1,screen.0,screen.1,final_frame.vertices.len());
+    if mean > 1.25 || p8 < 97. || p32 < 99.5 {
+        return Err("split Vulkan resolve differs from original source".into());
+    }
+    std::fs::create_dir_all(output).map_err(err)?;
+    for (name, bytes) in [("vulkan", real), ("gles-reference", expected)] {
+        use std::io::Write;
+        let mut f = std::fs::File::create(output.join(format!("{name}.ppm"))).map_err(err)?;
+        write!(f, "P6\n{} {}\n255\n", screen.0, screen.1).map_err(err)?;
+        let rgb = bytes
+            .chunks_exact(4)
+            .flat_map(|p| p[..3].iter().copied())
+            .collect::<Vec<_>>();
+        f.write_all(&rgb).map_err(err)?;
+    }
+    // Actual WSI uses the same split-size final target and real Game input.
+    for _ in 0..3 {
+        for attempt in 0..180 {
+            if matches!(
+                live.step(&mut game, if attempt == 0 { 1. / 30. } else { 0. })?,
+                FrameOutcome::Presented { .. }
+            ) {
+                break;
+            }
+            if attempt == 179 {
+                return Err("split live WSI failed".into());
+            }
+        }
+    }
+    live.suspend()?;
+    println!(
+        "PASS split original quality resolve native screen, {} WSI presents",
+        live.stats().presented
+    );
     Ok(())
 }

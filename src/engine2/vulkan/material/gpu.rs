@@ -896,6 +896,11 @@ impl<'a> Target<'a> {
             vk::ImageUsageFlags::COLOR_ATTACHMENT
                 | if sampled {
                     vk::ImageUsageFlags::SAMPLED
+                        | if cfg!(target_os = "linux") && depth_sampled {
+                            vk::ImageUsageFlags::TRANSFER_SRC
+                        } else {
+                            vk::ImageUsageFlags::empty()
+                        }
                 } else {
                     vk::ImageUsageFlags::TRANSFER_SRC
                 },
@@ -1676,13 +1681,20 @@ impl<'a> MaterialRenderer<'a> {
         Self::with_botanical(ctx, false)
     }
     pub(super) fn with_botanical(ctx: &'a Context, botanical: bool) -> LabResult<Self> {
-        Self::with_options(ctx, botanical, false, WIDTH, HEIGHT)
+        Self::with_options(ctx, botanical, false, WIDTH, HEIGHT, None)
     }
     pub(super) fn with_final(ctx: &'a Context) -> LabResult<Self> {
         Self::with_final_extent(ctx, WIDTH, HEIGHT)
     }
     pub(super) fn with_final_extent(ctx: &'a Context, w: u32, h: u32) -> LabResult<Self> {
-        Self::with_options(ctx, true, true, w, h)
+        Self::with_final_split_extent(ctx, (w, h), (w, h))
+    }
+    pub(super) fn with_final_split_extent(
+        ctx: &'a Context,
+        scene: (u32, u32),
+        display: (u32, u32),
+    ) -> LabResult<Self> {
+        Self::with_options(ctx, true, true, scene.0, scene.1, Some(display))
     }
     fn with_options(
         ctx: &'a Context,
@@ -1690,7 +1702,9 @@ impl<'a> MaterialRenderer<'a> {
         final_render: bool,
         w: u32,
         h: u32,
+        display: Option<(u32, u32)>,
     ) -> LabResult<Self> {
+        let display = display.unwrap_or((w, h));
         let limit = unsafe {
             ctx.owner
                 .instance
@@ -1698,7 +1712,15 @@ impl<'a> MaterialRenderer<'a> {
                 .limits
                 .max_image_dimension2_d
         };
-        if w == 0 || h == 0 || w > limit || h > limit {
+        if w == 0
+            || h == 0
+            || w > limit
+            || h > limit
+            || display.0 == 0
+            || display.1 == 0
+            || display.0 > limit
+            || display.1 > limit
+        {
             return Err("invalid renderer extent".into());
         }
         let mut upload = Upload::new(ctx)?;
@@ -1715,7 +1737,7 @@ impl<'a> MaterialRenderer<'a> {
         let mut bank = Bank::new(ctx, &mut upload, botanical)?;
         let final_gpu = if final_render {
             bank.add_final_sources(ctx, &mut upload)?;
-            Some(FinalGpu::new(ctx, &bank, &target)?)
+            Some(FinalGpu::new(ctx, &bank, &target, display)?)
         } else {
             None
         };
@@ -1750,7 +1772,7 @@ impl<'a> MaterialRenderer<'a> {
             .collect::<LabResult<Vec<_>>>()?;
         let readback = Buffer::new(
             ctx,
-            u64::from(w) * u64::from(h) * 4,
+            (u64::from(w) * u64::from(h)).max(u64::from(display.0) * u64::from(display.1)) * 4,
             vk::BufferUsageFlags::TRANSFER_DST,
         )?;
         Ok(Self {
@@ -1862,6 +1884,82 @@ impl<'a> MaterialRenderer<'a> {
             geometry,
         )?);
         Ok(())
+    }
+    /// Diagnostic-only internal source color for an independent split-size
+    /// GLES resolve comparison. Live presentation never calls this.
+    #[cfg(target_os = "linux")]
+    pub(super) fn read_scene_color(&mut self) -> LabResult<Vec<u8>> {
+        if self.final_gpu.is_none() {
+            return Err("sampled scene not initialized".into());
+        }
+        let color = &self.target.color;
+        let d = &self.ctx.device;
+        use vk::{AccessFlags as A, ImageLayout as L, PipelineStageFlags as S};
+        let (w, h) = (self.target.w, self.target.h);
+        self.upload.0.run(|cmd| unsafe {
+            color.barrier(
+                cmd,
+                0,
+                1,
+                L::SHADER_READ_ONLY_OPTIMAL,
+                L::TRANSFER_SRC_OPTIMAL,
+                S::COLOR_ATTACHMENT_OUTPUT | S::FRAGMENT_SHADER,
+                S::TRANSFER,
+                A::COLOR_ATTACHMENT_WRITE | A::SHADER_READ,
+                A::TRANSFER_READ,
+            );
+            let region = [vk::BufferImageCopy::default()
+                .image_subresource(color.levels(0))
+                .image_extent(vk::Extent3D {
+                    width: w,
+                    height: h,
+                    depth: 1,
+                })];
+            d.cmd_copy_image_to_buffer(
+                cmd,
+                color.image,
+                L::TRANSFER_SRC_OPTIMAL,
+                self.readback.handle,
+                &region,
+            );
+            color.barrier(
+                cmd,
+                0,
+                1,
+                L::TRANSFER_SRC_OPTIMAL,
+                L::SHADER_READ_ONLY_OPTIMAL,
+                S::TRANSFER,
+                S::FRAGMENT_SHADER,
+                A::TRANSFER_READ,
+                A::SHADER_READ,
+            );
+            d.cmd_pipeline_barrier(
+                cmd,
+                S::TRANSFER,
+                S::HOST,
+                vk::DependencyFlags::empty(),
+                &[vk::MemoryBarrier::default()
+                    .src_access_mask(A::TRANSFER_WRITE)
+                    .dst_access_mask(A::HOST_READ)],
+                &[],
+                &[],
+            );
+            Ok(())
+        })?;
+        let mut bytes = vec![0; w as usize * h as usize * 4];
+        unsafe {
+            let ptr = d
+                .map_memory(
+                    self.readback.memory,
+                    0,
+                    self.readback.size,
+                    vk::MemoryMapFlags::empty(),
+                )
+                .map_err(err)?;
+            std::ptr::copy_nonoverlapping(ptr.cast::<u8>(), bytes.as_mut_ptr(), bytes.len());
+            d.unmap_memory(self.readback.memory);
+        }
+        Ok(bytes)
     }
     // Linux reference diagnostic only. Runtime composition samples the real
     // depth image directly and never invokes this readback.
@@ -2177,6 +2275,10 @@ impl<'a> MaterialRenderer<'a> {
         mixed: Option<&MixedInput<'_, 'a>>,
     ) -> LabResult<Vec<u8>> {
         let readback = present.is_none();
+        let (read_w, read_h) = self
+            .final_gpu
+            .as_ref()
+            .map_or((self.target.w, self.target.h), |f| (f.output.w, f.output.h));
         let _ = &self.bank; // Keep textures alive until pipelines/descriptors are retired.
         let candidates = mesh.commands(candidates);
         let d = &self.ctx.device;
@@ -2617,8 +2719,8 @@ impl<'a> MaterialRenderer<'a> {
                 let regions = [vk::BufferImageCopy::default()
                     .image_subresource(result.levels(0))
                     .image_extent(vk::Extent3D {
-                        width: self.target.w,
-                        height: self.target.h,
+                        width: read_w,
+                        height: read_h,
                         depth: 1,
                     })];
                 d.cmd_copy_image_to_buffer(
@@ -2675,7 +2777,7 @@ impl<'a> MaterialRenderer<'a> {
         self.upload.0.run(record_main)?;
         self.shadow_key = Some(key);
         self.last_cache_hit = cached;
-        let mut bytes = vec![0u8; self.target.w as usize * self.target.h as usize * 4];
+        let mut bytes = vec![0u8; read_w as usize * read_h as usize * 4];
         unsafe {
             let ptr = d
                 .map_memory(

@@ -23,6 +23,29 @@ impl FinalFrame {
         post: bool,
         hud: bool,
     ) -> Self {
+        // Compatibility with the established standalone parity fixtures.
+        Self::compose(game, plan, (w, h), (w, h), post, hud, false)
+    }
+    pub(super) fn from_game_live(
+        game: &crate::Game,
+        plan: &FramePlan,
+        scene: (u32, u32),
+        screen: (u32, u32),
+        post: bool,
+        hud: bool,
+    ) -> Self {
+        Self::compose(game, plan, scene, screen, post, hud, true)
+    }
+    fn compose(
+        game: &crate::Game,
+        plan: &FramePlan,
+        scene: (u32, u32),
+        screen: (u32, u32),
+        post: bool,
+        hud: bool,
+        source_ao: bool,
+    ) -> Self {
+        let (w, h) = scene;
         let view = plan.view;
         let light = plan.light;
         let cold = light.winter.x;
@@ -35,7 +58,7 @@ impl FinalFrame {
         } else {
             0.102
         };
-        let aspect = w as f32 / h as f32;
+        let aspect = screen.0 as f32 / screen.1 as f32;
         let quality = game.quality;
         let div = if quality == 0 { 3 } else { 2 };
         let aw = (w / div).max(1);
@@ -48,7 +71,13 @@ impl FinalFrame {
         );
         ao.vec(
             "pixelSize",
-            Vec4::new(1. / aw as f32, 1. / ah as f32, 0., 0.),
+            // Original live GLES samples depth at the internal scene texel
+            // spacing, not at the downsampled AO target spacing.
+            if source_ao {
+                Vec4::new(1. / w as f32, 1. / h as f32, 0., 0.)
+            } else {
+                Vec4::new(1. / aw as f32, 1. / ah as f32, 0., 0.)
+            },
         );
         let family = if !post {
             Family::FinalCopy
