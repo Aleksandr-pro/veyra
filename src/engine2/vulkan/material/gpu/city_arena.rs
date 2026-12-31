@@ -320,7 +320,7 @@ impl<'a> CityArena<'a> {
             let padded = rotated.len().next_multiple_of(2);
             let inds = self.islots.alloc(padded, 65536);
             let cutouts=mesh_cutouts(&g,inds.start.try_into().map_err(err)?);
-            let materials=mesh_material_runs(&g,inds.start.try_into().map_err(err)?);
+            let materials=mesh_material_runs(&g,inds.start.try_into().map_err(err)?,false);
             // Packed indices are page-local; retain exactly the original triangle order.
             let vo = staging.len();
             staging.extend_from_slice(vertex_bytes(&g.vertices));

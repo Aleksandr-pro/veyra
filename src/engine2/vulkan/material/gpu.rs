@@ -251,10 +251,13 @@ fn mesh_cutouts(geometry:&Geometry, base:u32)->Vec<std::ops::Range<u32>> {
 }
 #[derive(Clone)]
 struct MaterialRun {range:std::ops::Range<u32>, id:u8}
-fn mesh_material_runs(geometry:&Geometry,base:u32)->Vec<MaterialRun>{
+fn mesh_material_runs(geometry:&Geometry,base:u32,world:bool)->Vec<MaterialRun>{
     let mut runs:Vec<MaterialRun>=vec![];
     for(i,t) in geometry.indices.chunks_exact(3).enumerate(){
-        let id=geometry.vertices[t[2]as usize].c[3];
+        let mut id=geometry.vertices[t[2]as usize].c[3];
+        // The original world main shaders have precisely the same branches
+        // for materials 2,90,91. Share their pre-existing optimized variant.
+        if world && matches!(id,2|91){id=90;}
         if !matches!(id,1|40|90){continue;}
         let first=base+u32::try_from(i*3).expect("material index");
         if let Some(r)=runs.last_mut().filter(|r|r.range.end==first&&r.id==id){r.range.end+=3;}
@@ -328,7 +331,7 @@ impl<'a> GpuMesh<'a> {
             index,
             pages,
             cutout_runs: mesh_cutouts(geometry,0),
-            material_runs: mesh_material_runs(geometry,0),
+            material_runs: mesh_material_runs(geometry,0,true),
             bytes: geometry.vertices.len() * 20 + index_bytes,
             index_bytes,
         })
@@ -382,6 +385,32 @@ fn material_draws(mesh:&GpuMesh<'_>,ranges:&[Candidate],vp:Mat4,specials:&BTreeM
     }
     out
 }
+// All nonzero main pipeline IDs are proved opaque by material_draws.
+// Never add a range containing a discard, and never reorder triangles.
+fn opaque_depth_draws(candidates:&[(u8,DrawCommand)])->Vec<DrawCommand>{
+    let mut draws:Vec<DrawCommand>=vec![];
+    for &(id,d) in candidates {
+        if id==0{continue;}
+        if let Some(last)=draws.last_mut(){
+            if last.vertex_offset==d.vertex_offset&&last.first_instance==d.first_instance&&
+                last.first_index.checked_add(last.index_count)==Some(d.first_index) {
+                if let Some(n)=last.index_count.checked_add(d.index_count){last.index_count=n;continue;}
+            }
+        }
+        draws.push(d);
+    }
+    draws
+}
+#[test]
+fn taiga_depth_fill_never_draws_cutout_or_reorders(){
+    let draw=|first_index, index_count, vertex_offset|DrawCommand{index_count,instance_count:1,first_index,vertex_offset,first_instance:0};
+    let main=vec![(90,draw(0,9,0)),(255,draw(9,3,0)),(0,draw(12,9,0)),
+                    (40,draw(21,9,0)),(255,draw(30,3,9)),(0,draw(33,3,9))];
+    let depth=opaque_depth_draws(&main);
+    assert_eq!(depth.iter().map(|d|(d.first_index,d.index_count,d.vertex_offset)).collect::<Vec<_>>(),
+               vec![(0,12,0),(21,9,0),(30,3,9)]);
+    assert_eq!(main.len(),6);
+}
 unsafe fn draw_material(d:&Device,cmd:vk::CommandBuffer,mesh:&GpuMesh<'_>,draws:&[(u8,DrawCommand)],normal:&Pipeline<'_>,solid:&Pipeline<'_>,specials:&BTreeMap<u8,Pipeline<'_>>){
     if draws.is_empty(){return;}
     d.cmd_bind_vertex_buffers(cmd,0,&[mesh.vertex.handle],&[0]);
@@ -402,6 +431,16 @@ fn solid_intervals_never_admit_cutout_triangles(){
     for start in (0..120).step_by(3){for count in (3..=120-start).step_by(3){
         assert_eq!(solid_interval(&runs,start,count),!runs.iter().any(|r|r.start<start+count&&start<r.end));
     }}
+}
+#[test]
+fn terrain_family_alias_never_changes_city_material(){
+    let tri=|material:u8|{let mut v=Vertex{p:[0.;3],n:[0;4],c:[0;4]};v.c[3]=material;v};
+    let geom=Geometry{vertices:vec![tri(2),tri(90),tri(91)],indices:vec![0,0,0,1,1,1,2,2,2]};
+    let world=mesh_material_runs(&geom,0,true);
+    assert_eq!(world.len(),1);assert_eq!(exact_material(&world,0,9),Some(90));
+    let city=mesh_material_runs(&geom,0,false);
+    assert_eq!(exact_material(&city,0,9),None);
+    assert_eq!(exact_material(&city,3,3),Some(90));
 }
 #[cfg(test)]
 #[test]
@@ -1545,6 +1584,7 @@ impl<'a> Pipeline<'a> {
             } else {fs};
             let fs=match (family,material){
                 (_,None)=>fs,
+                (Family::Summer,Some(254))=>&include_bytes!("../material_shaders/world_main_depth_only.frag.spv.zlib")[..],
                 (Family::Summer,Some(40))=>&include_bytes!("../material_shaders/botanical_world_world_summer_m40.frag.spv.zlib")[..],
                 (Family::Summer,Some(90))=>&include_bytes!("../material_shaders/botanical_world_world_summer_m90.frag.spv.zlib")[..],
                 (Family::Winter,Some(40))=>&include_bytes!("../material_shaders/botanical_world_world_m40.frag.spv.zlib")[..],
@@ -1692,7 +1732,7 @@ impl<'a> Pipeline<'a> {
                 )
                 .depth_compare_op(vk::CompareOp::LESS_OR_EQUAL);
             let blend = [vk::PipelineColorBlendAttachmentState::default()
-                .color_write_mask(vk::ColorComponentFlags::RGBA)
+                .color_write_mask(if material==Some(254){vk::ColorComponentFlags::empty()}else{vk::ColorComponentFlags::RGBA})
                 .blend_enable(matches!(
                     family,
                     Family::Glass
@@ -1800,6 +1840,7 @@ pub(super) struct MaterialRenderer<'a> {
     pipelines: Vec<Pipeline<'a>>,
     solid_pipelines: Vec<Pipeline<'a>>,
     material_pipelines: Vec<BTreeMap<u8,Pipeline<'a>>>,
+    terrain_depth: Option<Pipeline<'a>>,
     pub draw_summary:DrawSummary,
     readback: Buffer<'a>,
     upload: Upload<'a>,
@@ -1902,6 +1943,9 @@ impl<'a> MaterialRenderer<'a> {
             let ids:&[u8]=if f==Family::City{&[1]}else if botanical{&[40,90]}else{&[]};
             ids.iter().map(|&id|Ok((id,Pipeline::special(ctx,f,target.pass,target.w,target.h,&bank,&uniform,id)?))).collect::<LabResult<BTreeMap<_,_>>>()
         }).collect::<LabResult<Vec<_>>>()?;
+        let terrain_depth=if botanical && final_render{
+            Some(Pipeline::special(ctx,Family::Summer,target.pass,target.w,target.h,&bank,&uniform,254)?)
+        }else{None};
         let shadow = ShadowTarget::new(ctx, &bank)?;
         let depth_uniform = Buffer::new(
             ctx,
@@ -1953,6 +1997,7 @@ impl<'a> MaterialRenderer<'a> {
             pipelines,
             solid_pipelines,
             material_pipelines,
+            terrain_depth,
             draw_summary:DrawSummary::default(),
             readback,
             upload,
@@ -2691,6 +2736,18 @@ impl<'a> MaterialRenderer<'a> {
                 if let (Some(gpu), Some(layer)) = (&self.mixed, mixed) {
                     if layer.plan.view.family == Family::Summer {
                         gpu.draw(self.ctx, cmd, layer.mesh);
+                    }
+                }
+                // Depth-only fill from EXACT same world vertices and already
+                // proven opaque intervals, before their expensive color shader.
+                // Preserve original order and all original main draws. This
+                // pass is restricted to Taiga; foliage cutouts are not admitted.
+                if view.family==Family::Summer && view.eye.x>1055. && view.eye.x<1850.
+                    && crate::taiga::radius(view.eye.xz())<1.04 {
+                    if let Some(depth)=&self.terrain_depth {
+                        let draws=opaque_depth_draws(&candidates);
+                        depth.bind(cmd);
+                        draw_compact(d,cmd,mesh,&draws);
                     }
                 }
                 d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline.pipeline);

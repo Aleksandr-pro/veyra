@@ -1320,3 +1320,75 @@ pub fn verify_village_runtime()->LabResult<()> {
     println!("PASS Berezovka and bridge native runtime {total} presents");
     Ok(())
 }
+
+#[cfg(target_os="linux")]
+pub fn verify_taiga_runtime()->LabResult<()> {
+    let ctx=Context::headless_present()?;
+    let mut game=crate::Game::new();
+    game.quality=1;
+    let mut live=LiveRenderer::new(&ctx,&mut game,1755,810)?;
+    let mut total=0;
+    for (name,p) in [
+        ("control-coast",crate::road::START),
+        ("bridge-west",glam::vec2(855.,175.)),
+        ("bridge-center",glam::vec2(970.,175.)),
+        ("taiga-entry",crate::taiga::PIN),
+        ("forest-west",glam::vec2(1290.,215.)),
+        ("quarry-ramp",glam::vec2(1399.,114.)),
+        ("quarry-floor",crate::taiga::QUARRY_PIN),
+        ("quarry-east",glam::vec2(1507.,221.)),
+        ("forest-south",glam::vec2(1435.,392.)),
+        ("control-village",crate::road::VILLAGE_PIN)
+    ] {
+        let d=game.world.nearest(p).dir;
+        let yaw=d.x.atan2(d.y);
+        game.place_car(p,yaw,crate::physics::Vehicle::Panther);
+        game.key(0,true);
+        let mut presented=0;
+        for _ in 0..4 {
+            for attempt in 0..240 {
+                if matches!(live.step(&mut game,if attempt==0{1./30.}else{0.})?,FrameOutcome::Presented{..}){
+                    presented+=1;
+                    break;
+                }
+            }
+        }
+        live.suspend()?;
+        let cpu=live.last_cpu_ms.ok_or("missing CPU frame timing")?;
+        println!("TAIGA_ROUTE {name} pos={:?} presents={presented} CPU_MS wait={:.3} sim={:.3} city={:.3} plan={:.3} actors={:.3} prep={:.3} submit={:.3} GPU_MS={:?} PASS_MS={:?} DRAWS={:?} PROFILE={}",game.car.pos,cpu[0],cpu[1],cpu[2],cpu[3],cpu[4],cpu[5],cpu[6],live.last_gpu_ms,live.last_pass_ms,live.vk.draw_summary,std::mem::take(&mut live.profile).report());
+        if presented!=4{return Err(format!("missing presentation at {name}"))}
+        total+=presented;
+        live.resume();
+        game.key(0,false);
+    }
+    // Real moving Physics/Game clock, not stationary render-only probes.
+    // Both dry and wet quarry conditions drive enough to refresh static
+    // shadow windows and exercise the same live WSI surface and effects.
+    for wet in [false,true] {
+        let p=crate::taiga::QUARRY_PIN;
+        let d=game.world.nearest(p).dir;
+        let yaw=d.x.atan2(d.y);
+        game.place_car(p,yaw,crate::physics::Vehicle::X6);
+        game.world.wet=wet;
+        game.car.vel=d*14.;
+        game.key(0,true);
+        let mut presented=0;
+        for _ in 0..48 {
+            for attempt in 0..240 {
+                if matches!(live.step(&mut game,if attempt==0{1./30.}else{0.})?,FrameOutcome::Presented{..}){
+                    presented+=1;
+                    break;
+                }
+            }
+        }
+        live.suspend()?;
+        let distance=p.distance(game.car.pos);
+        println!("TAIGA_MOVING wet={wet} presents={presented} distance={distance:.2}m {}",std::mem::take(&mut live.profile).report());
+        if presented!=48||distance<8. {return Err(format!("Taiga moving scenario failed {wet} {presented} {distance}"));}
+        total+=presented;
+        live.resume();
+        game.key(0,false);
+    }
+    println!("PASS Taiga native runtime {total} presents");
+    Ok(())
+}

@@ -1,0 +1,143 @@
+{
+  "software_renderer": "Mesa llvmpipe Vulkan WSI, 1755x810, balance preset, 4 samples per position, warm cache repeat",
+  "physical_android": false,
+  "baseline_commit": "2e034c7dfe732c58c6f53e94d4f4d2d89f564654",
+  "positions": {
+    "taiga-baseline-repeat": {
+      "control-coast": {
+        "gpu_median_ms": 156.49970000000002,
+        "scene_mean_ms": 124.6173,
+        "triangles": 52062,
+        "draws": 133
+      },
+      "bridge-west": {
+        "gpu_median_ms": 169.0312,
+        "scene_mean_ms": 128.7565,
+        "triangles": 201282,
+        "draws": 244
+      },
+      "bridge-center": {
+        "gpu_median_ms": 159.9724,
+        "scene_mean_ms": 118.71610000000001,
+        "triangles": 277166,
+        "draws": 313
+      },
+      "taiga-entry": {
+        "gpu_median_ms": 185.1456,
+        "scene_mean_ms": 142.37529999999998,
+        "triangles": 261533,
+        "draws": 386
+      },
+      "forest-west": {
+        "gpu_median_ms": 240.3305,
+        "scene_mean_ms": 203.8424,
+        "triangles": 170643,
+        "draws": 239
+      },
+      "quarry-ramp": {
+        "gpu_median_ms": 205.76379999999997,
+        "scene_mean_ms": 183.6891,
+        "triangles": 283312,
+        "draws": 324
+      },
+      "quarry-floor": {
+        "gpu_median_ms": 254.78889999999998,
+        "scene_mean_ms": 203.4683,
+        "triangles": 258067,
+        "draws": 326
+      },
+      "quarry-east": {
+        "gpu_median_ms": 273.30129999999997,
+        "scene_mean_ms": 220.4685,
+        "triangles": 161786,
+        "draws": 276
+      },
+      "forest-south": {
+        "gpu_median_ms": 203.63410000000002,
+        "scene_mean_ms": 176.2911,
+        "triangles": 200567,
+        "draws": 343
+      },
+      "control-village": {
+        "gpu_median_ms": 166.669,
+        "scene_mean_ms": 147.6746,
+        "triangles": 326464,
+        "draws": 278
+      }
+    },
+    "taiga-prefill-repeat": {
+      "control-coast": {
+        "gpu_median_ms": 134.84570000000002,
+        "scene_mean_ms": 109.1702,
+        "triangles": 52062,
+        "draws": 156
+      },
+      "bridge-west": {
+        "gpu_median_ms": 165.78629999999998,
+        "scene_mean_ms": 133.3793,
+        "triangles": 201282,
+        "draws": 252
+      },
+      "bridge-center": {
+        "gpu_median_ms": 169.5805,
+        "scene_mean_ms": 123.62110000000001,
+        "triangles": 277166,
+        "draws": 316
+      },
+      "taiga-entry": {
+        "gpu_median_ms": 191.19379999999998,
+        "scene_mean_ms": 147.8882,
+        "triangles": 261533,
+        "draws": 403
+      },
+      "forest-west": {
+        "gpu_median_ms": 205.2285,
+        "scene_mean_ms": 167.1707,
+        "triangles": 170643,
+        "draws": 233
+      },
+      "quarry-ramp": {
+        "gpu_median_ms": 186.0321,
+        "scene_mean_ms": 180.7164,
+        "triangles": 283312,
+        "draws": 322
+      },
+      "quarry-floor": {
+        "gpu_median_ms": 215.6742,
+        "scene_mean_ms": 165.6601,
+        "triangles": 258067,
+        "draws": 338
+      },
+      "quarry-east": {
+        "gpu_median_ms": 220.8284,
+        "scene_mean_ms": 163.13660000000002,
+        "triangles": 161786,
+        "draws": 277
+      },
+      "forest-south": {
+        "gpu_median_ms": 205.8831,
+        "scene_mean_ms": 182.17370000000003,
+        "triangles": 200567,
+        "draws": 351
+      },
+      "control-village": {
+        "gpu_median_ms": 157.0567,
+        "scene_mean_ms": 132.8145,
+        "triangles": 326464,
+        "draws": 316
+      }
+    }
+  },
+  "median_selected_taiga_gpu_ms": [
+    240.3305,
+    205.8831
+  ],
+  "moving_test": [
+    "TAIGA_MOVING wet=false presents=48 distance=25.96m gpu_samples=48 static_cache_hits=43 gpu_total_mean_us=224162.6 gpu_total_max_us=289264.4 gpu_total_p50_us=218807.8 gpu_total_p95_us=266041.0 gpu_first_us=227440.7 static_shadow_cull_mean_us=1798.0 dynamic_shadow_mean_us=2665.3 reflections_mean_us=27471.6 main_scene_mean_us=173899.9 post_hud_mean_us=15104.2 display_mean_us=3223.7",
+    "TAIGA_MOVING wet=true presents=48 distance=24.28m gpu_samples=48 static_cache_hits=43 gpu_total_mean_us=240256.3 gpu_total_max_us=297876.0 gpu_total_p50_us=236501.4 gpu_total_p95_us=275434.7 gpu_first_us=268974.7 static_shadow_cull_mean_us=2102.5 dynamic_shadow_mean_us=2941.5 reflections_mean_us=37340.1 main_scene_mean_us=172635.3 post_hud_mean_us=21912.1 display_mean_us=3324.8"
+  ],
+  "final_presentations": 136,
+  "tests_passed": 231,
+  "final_frames_exact": 64,
+  "test_apk_sha256": "ffac785f68dea6c807726fcd46cd37d1d6a6b2df69d09fe92583dff886502c64"
+}
