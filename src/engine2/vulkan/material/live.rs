@@ -83,6 +83,7 @@ impl<'a> LiveRenderer<'a> {
         vk.enable_grass()?;
         vk.enable_particles()?;
         vk.enable_decals()?;
+        vk.enable_city_glass()?;
         let timestamp_supported = vk.enable_timer();
         let grass = GrassScene::owned(std::mem::take(&mut prepared.meadow));
         let common = vk.mesh(&prepared.geometry)?;
@@ -154,14 +155,20 @@ impl<'a> LiveRenderer<'a> {
             Family::Summer
         };
         let (view, s) = actors::live_snapshot(game, family, w, h, &self.parked);
-        let (mesh, ranges, distances, shadows) = if family == Family::City {
+        let (mesh, ranges, distances, shadows, glass) = if family == Family::City {
             let arena = self.city.get_or_insert_with(gpu::CityArena::default);
             let frame = self.vk.stream_city(arena, view.eye)?;
             if frame.changed {
                 self.city_uploads += 1;
             }
             let shadows = frame.ranges.clone();
-            (arena.mesh()?, frame.ranges, frame.distances, shadows)
+            (
+                arena.mesh()?,
+                frame.ranges,
+                frame.distances,
+                shadows,
+                frame.glass,
+            )
         } else {
             self.city = None;
             (
@@ -169,6 +176,7 @@ impl<'a> LiveRenderer<'a> {
                 world_candidates(&self.prepared, view, false),
                 vec![],
                 world_candidates(&self.prepared, view, true),
+                vec![],
             )
         };
         let plan = FramePlan::for_car(
@@ -181,6 +189,7 @@ impl<'a> LiveRenderer<'a> {
             Some(&s.car),
         );
         let actors = ActorPasses::new(&plan, &s, &self.geometry);
+        self.vk.set_city_glass(glass);
         self.vk.set_grass(&self.grass.frame(&plan))?;
         self.vk.set_particles(&self.effects.frame(&plan))?;
         self.vk.set_decals(&DecalFrame::from_game(game, &plan))?;
@@ -392,6 +401,8 @@ pub fn verify_city_residency() -> LabResult<()> {
     let mut previous = arena.stats();
     let mut edits = 0;
     let mut exact = 0;
+    let mut exact_glass = 0;
+    let mut visible_glass = 0;
     for (i, z) in [-500., -2160., -2205., -2250., -2250., -2160.]
         .into_iter()
         .enumerate()
@@ -463,6 +474,58 @@ pub fn verify_city_residency() -> LabResult<()> {
             ));
         }
         exact += 1;
+        let (g, reference_ranges, reference_distances, reference_glass) =
+            crate::meridian::engine2_combined_city_glazing(view.eye);
+        if reference_glass.len() != frame.glass.len() {
+            return Err("city glass selection differs from source".into());
+        }
+        let glass_mesh = live.vk.mesh(&g)?;
+        let glass_plan = FramePlan::for_car(
+            &game.world,
+            &live.prepared,
+            &live.surfaces,
+            view,
+            &reference_ranges,
+            &reference_distances,
+            Some(&s.car),
+        );
+        live.vk.set_city_glass(reference_glass);
+        let c = live.vk.render_actor_frame(
+            &glass_mesh,
+            &reference_ranges,
+            &reference_ranges,
+            &glass_plan,
+            &passes,
+            true,
+        )?;
+        live.vk.set_city_glass(frame.glass.clone());
+        let d = live.vk.render_actor_frame(
+            arena.mesh()?,
+            &frame.ranges,
+            &frame.ranges,
+            &plan,
+            &passes,
+            true,
+        )?;
+        live.vk.set_city_glass(vec![]);
+        let glass_diff = c
+            .chunks_exact(4)
+            .zip(d.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        if glass_diff != 0 {
+            return Err(format!(
+                "city glazing changed {glass_diff} pixels versus source at pose {i}"
+            ));
+        }
+        let visible = a
+            .chunks_exact(4)
+            .zip(c.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        visible_glass += visible;
+        exact_glass += 1;
+        println!("CITY_GLASS pose={i} ranges={} visible_changed_pixels={visible} different_pixels={glass_diff}",frame.glass.len());
         println!("CITY_ARENA pose={i} resident={} reused={} added={} evicted={} uploaded_bytes={} resident_bytes={} capacity_bytes={} growths={} different_pixels={different}",current.resident_sectors,current.resident_sectors as u64-(current.added-previous.added),current.added-previous.added,current.evicted-previous.evicted,current.uploaded_bytes-previous.uploaded_bytes,current.resident_bytes,current.capacity_bytes,current.growths);
         previous = current;
     }
@@ -475,5 +538,9 @@ pub fn verify_city_residency() -> LabResult<()> {
     println!(
         "PASS city sector GPU residency {exact} exact frames, {edits} partial tier transitions"
     );
+    if exact_glass != exact || visible_glass == 0 {
+        return Err("city glazing did not visibly render".into());
+    }
+    println!("PASS city glazing {exact_glass} exact reference frames, {visible_glass} visible changed pixels");
     Ok(())
 }

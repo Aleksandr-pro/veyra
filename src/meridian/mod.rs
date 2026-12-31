@@ -465,8 +465,33 @@ pub(crate) fn engine2_city_specs(eye:Vec3)->Vec<(usize,u8,f32)>{
     }).collect()
 }
 #[cfg(feature="vulkan-lab")]
-pub(crate) fn engine2_prepare_city_sector(id:usize,tier:u8)->(crate::indexed::Geometry,Vec<crate::engine2::culling::Candidate>){
+pub(crate) fn engine2_prepare_city_sector(id:usize,tier:u8)->(crate::indexed::Geometry,Vec<crate::engine2::culling::Candidate>,Vec<crate::engine2::culling::Candidate>){
+    use crate::engine2::culling::Candidate;
     let p=stream_mesh::prepare_botanical(id,tier);
-    let commands=p.ranges.iter().map(|r|crate::engine2::culling::Candidate::new(r.bounds.lo,r.bounds.hi,r.count as u32,r.first as u32)).collect();
-    (p.opaque,commands)
+    let mut g=p.opaque;
+    let opaque=p.ranges.iter().map(|r|Candidate::new(r.bounds.lo,r.bounds.hi,r.count as u32,r.first as u32)).collect();
+    let mut glass=vec![];
+    if tier>=1{
+        let base_v=g.vertices.len() as u32;
+        let base_i=g.indices.len() as u32;
+        glass=p.glass_ranges.iter().map(|r|Candidate::new(r.bounds.lo,r.bounds.hi,r.count as u32,base_i+r.first as u32)).collect();
+        g.vertices.extend(p.glass.vertices);
+        g.indices.extend(p.glass.indices.into_iter().map(|i|base_v+i));
+    }
+    (g,opaque,glass)
+}
+/// Independent combined reference for the original transparent city layer.
+#[cfg(all(feature="vulkan-lab",target_os="linux"))]
+pub(crate) fn engine2_combined_city_glazing(eye:Vec3)->(crate::indexed::Geometry,Vec<crate::engine2::culling::Candidate>,Vec<f32>,Vec<crate::engine2::culling::Candidate>){
+    use crate::engine2::culling::Candidate;
+    let (mut g,opaque,distances)=engine2_opaque_geometry_botanical(eye,true);
+    let mut glass=vec![];
+    for(id,tier,d) in engine2_city_specs(eye).into_iter().rev(){
+        if tier<1||d>430.{continue}
+        let p=stream_mesh::prepare_botanical(id,tier);
+        let base_i=g.indices.len() as u32;let base_v=g.vertices.len() as u32;
+        glass.extend(p.glass_ranges.iter().map(|r|Candidate::new(r.bounds.lo,r.bounds.hi,r.count as u32,base_i+r.first as u32)));
+        g.vertices.extend(p.glass.vertices);g.indices.extend(p.glass.indices.into_iter().map(|i|base_v+i));
+    }
+    (g,opaque,distances,glass)
 }

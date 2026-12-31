@@ -2,6 +2,7 @@ use super::super::Buffer;
 use super::*;
 mod actors_gpu;
 mod city_arena;
+mod city_glass;
 pub(super) use city_arena::CityArena;
 mod final_gpu;
 mod surfaces;
@@ -1659,6 +1660,8 @@ pub(super) struct MaterialRenderer<'a> {
     upload: Upload<'a>,
     culler: Option<ComputeCuller<'a>>,
     timer: Option<timing::GpuTimer<'a>>,
+    city_glass: Option<city_glass::CityGlassGpu<'a>>,
+    city_glass_ranges: Vec<Candidate>,
 }
 impl<'a> MaterialRenderer<'a> {
     pub(super) fn new(ctx: &'a Context) -> LabResult<Self> {
@@ -1767,7 +1770,21 @@ impl<'a> MaterialRenderer<'a> {
             upload,
             culler: None,
             timer: None,
+            city_glass: None,
+            city_glass_ranges: vec![],
         })
+    }
+    pub(super) fn enable_city_glass(&mut self) -> LabResult<()> {
+        self.city_glass = Some(city_glass::CityGlassGpu::new(
+            self.ctx,
+            &self.target,
+            &self.bank,
+            &self.uniform,
+        )?);
+        Ok(())
+    }
+    pub(super) fn set_city_glass(&mut self, ranges: Vec<Candidate>) {
+        self.city_glass_ranges = ranges;
     }
     pub(super) fn enable_timer(&mut self) -> bool {
         self.timer = timing::GpuTimer::new(self.ctx).ok().flatten();
@@ -2142,6 +2159,23 @@ impl<'a> MaterialRenderer<'a> {
             pipeline.image(view.family, "mirror", self.bank.desc("mirror"));
         }
 
+        if let Some(glass) = self.city_glass.as_mut() {
+            let mirror = if let Some((plan, true, _)) = extra {
+                if plan.job(ReflectionKind::Road).is_some() {
+                    self.surface.as_ref().unwrap().desc(ReflectionKind::Road)
+                } else {
+                    self.bank.desc("mirror")
+                }
+            } else {
+                self.bank.desc("mirror")
+            };
+            let ranges = if view.family == Family::City {
+                self.city_glass_ranges.as_slice()
+            } else {
+                &[]
+            };
+            glass.prepare(self.ctx, mesh, ranges, shade, mirror)?;
+        }
         self.depth_uniform
             .write_bytes(&lighting.depth_params().bytes)?;
         self.sky_uniform.write_bytes(
@@ -2212,6 +2246,9 @@ impl<'a> MaterialRenderer<'a> {
                     candidates.len() as u32,
                     crate::engine2::graph::Access::IndirectRead,
                 )?;
+                if let Some(glass) = &self.city_glass {
+                    glass.compute(cmd, &planes)?;
+                }
                 let uniform_barrier = [vk::MemoryBarrier::default()
                     .src_access_mask(vk::AccessFlags::HOST_WRITE)
                     .dst_access_mask(
@@ -2399,6 +2436,9 @@ impl<'a> MaterialRenderer<'a> {
                         &[],
                     );
                     d.cmd_draw(cmd, 3, 1, 0, 0);
+                }
+                if let Some(glass) = &self.city_glass {
+                    glass.draw(self.ctx, cmd, mesh);
                 }
                 if let Some((plan, reflection, surfaces)) = extra {
                     self.surface

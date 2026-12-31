@@ -1,0 +1,50 @@
+{
+  "stage": "10D",
+  "test_count": 216,
+  "regression_frames_exact": 64,
+  "actual_glazing_frames_exact": 6,
+  "visible_changed_pixels": 80740,
+  "poses": [
+    {
+      "pose": 0,
+      "ranges": 0,
+      "visible_changed_pixels": 0,
+      "different_pixels": 0
+    },
+    {
+      "pose": 1,
+      "ranges": 19,
+      "visible_changed_pixels": 14184,
+      "different_pixels": 0
+    },
+    {
+      "pose": 2,
+      "ranges": 17,
+      "visible_changed_pixels": 17882,
+      "different_pixels": 0
+    },
+    {
+      "pose": 3,
+      "ranges": 15,
+      "visible_changed_pixels": 17245,
+      "different_pixels": 0
+    },
+    {
+      "pose": 4,
+      "ranges": 15,
+      "visible_changed_pixels": 17245,
+      "different_pixels": 0
+    },
+    {
+      "pose": 5,
+      "ranges": 19,
+      "visible_changed_pixels": 14184,
+      "different_pixels": 0
+    }
+  ],
+  "wsi_live_presents": 37,
+  "validation_errors": 0,
+  "android_arm64_cargo_check_live": true,
+  "physical_android_test": false,
+  "release": false
+}

@@ -57,6 +57,7 @@ struct Resident {
     indices: Range<usize>,
     pages: Vec<indexed::IndexPage>,
     ranges: Vec<Candidate>,
+    glass: Vec<Candidate>,
 }
 #[derive(Default, Clone, Copy, Debug)]
 pub(in crate::engine2::vulkan::material) struct CityStats {
@@ -72,6 +73,7 @@ pub(in crate::engine2::vulkan::material) struct CityStats {
 pub(in crate::engine2::vulkan::material) struct CityFrame {
     pub ranges: Vec<Candidate>,
     pub distances: Vec<f32>,
+    pub glass: Vec<Candidate>,
     pub changed: bool,
 }
 #[derive(Default)]
@@ -200,7 +202,7 @@ impl<'a> CityArena<'a> {
             if self.residents.contains_key(&id) {
                 continue;
             }
-            let (g, mut ranges) = crate::meridian::engine2_prepare_city_sector(id, tier);
+            let (g, mut ranges, mut glass) = crate::meridian::engine2_prepare_city_sector(id, tier);
             if g.vertices.is_empty() || g.indices.is_empty() {
                 return Err("empty city sector".into());
             }
@@ -240,7 +242,7 @@ impl<'a> CityArena<'a> {
                     .checked_add(u32::try_from(verts.start).map_err(err)?)
                     .ok_or("city vertex base overflow")?;
             }
-            for c in &mut ranges {
+            for c in ranges.iter_mut().chain(glass.iter_mut()) {
                 c.first_index = c
                     .first_index
                     .checked_add(u32::try_from(inds.start).map_err(err)?)
@@ -254,6 +256,7 @@ impl<'a> CityArena<'a> {
                     indices: inds,
                     pages,
                     ranges,
+                    glass,
                 },
             ));
         }
@@ -392,6 +395,13 @@ impl<'a> CityArena<'a> {
         // Exact current per-sector distance and original near-to-far order.
         let mut ranges = Vec::new();
         let mut distances = Vec::new();
+        let mut glass = vec![];
+        for &(id, _, d) in specs.iter().rev() {
+            let r = self.residents.get(&id).ok_or("city glass sector missing")?;
+            if r.tier >= 1 && d <= 430. {
+                glass.extend_from_slice(&r.glass);
+            }
+        }
         for (id, _, d) in specs {
             let r = self
                 .residents
@@ -403,6 +413,7 @@ impl<'a> CityArena<'a> {
         Ok(CityFrame {
             ranges,
             distances,
+            glass,
             changed,
         })
     }
