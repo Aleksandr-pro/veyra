@@ -58,6 +58,10 @@ extern "C" {
     fn ANativeActivity_setWindowFlags(a: Activity, set: u32, clear: u32);
     fn ANativeActivity_finish(a: Activity);
     fn ANativeWindow_setBuffersGeometry(w: Handle, width: i32, height: i32, format: i32) -> i32;
+    #[cfg(feature="android-vulkan-presenter-lab")]
+    fn ANativeWindow_getWidth(w:Handle)->i32;
+    #[cfg(feature="android-vulkan-presenter-lab")]
+    fn ANativeWindow_getHeight(w:Handle)->i32;
     fn AChoreographer_getInstance() -> Handle;
     // API 24 entry point for the API 26 floor. The callback only signals
     // a pulse, so it is independent of the width of the C long timestamp.
@@ -388,6 +392,8 @@ unsafe fn render_loop(
     if let Some(p)=garage_path.as_deref(){game.restore_vehicle(crate::garage::load_vehicle(p));}
     let mut saved_vehicle=game.car.model;
     let mut egl: Option<Egl> = None;
+    #[cfg(feature="android-vulkan-presenter-lab")]
+    let mut vulkan_attempted=false;
     let (mut queue, mut window): (Handle, Handle) = (null_mut(), null_mut());
     let (mut resumed, mut focused) = (false, false);
     let mut last = None;
@@ -475,6 +481,23 @@ unsafe fn render_loop(
         timeout = -1; // Block on the input looper when paused, no busy-waiting.
         if active {
             if egl.is_none() {
+                // Internal calibration *only*. No stable build enables this
+                // feature. The Vulkan surface, swapchain and device are
+                // destroyed before EGL claims the native window, including
+                // every error path. Never retry a failed calibration during
+                // this NativeActivity lifetime; resume ordinary GLES.
+                #[cfg(feature="android-vulkan-presenter-lab")]
+                if !vulkan_attempted{
+                    vulkan_attempted=true;
+                    let width=ANativeWindow_getWidth(window).max(0) as u32;
+                    let height=ANativeWindow_getHeight(window).max(0) as u32;
+                    match crate::engine2::vulkan::wsi::android_calibration(window,width,height){
+                        Ok(stats)=>if let Ok(msg)=CString::new(format!("WSI calibration submitted {} presents; continuing GLES",stats.presented)){
+                            __android_log_write(4,c"VeyraVulkanLab".as_ptr(),msg.as_ptr());
+                        },
+                        Err(e)=>error(&format!("WSI calibration unavailable, continuing GLES: {e}")),
+                    }
+                }
                 egl = Egl::open(window, &mut game);
             }
             timeout = 250; // Back off if Android temporarily has no drawable.

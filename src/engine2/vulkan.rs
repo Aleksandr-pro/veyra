@@ -1,11 +1,12 @@
 //! Native Vulkan 1.0 baseline, deliberately opt-in. The lab performs a real
 //! compute dispatch and creates correctly ordered indirect-draw records.
-//! No Android swapchain or GLES replacement is enabled by this module.
+//! WSI calibration remains opt-in; no gameplay GLES replacement is enabled.
+pub mod wsi;
 use super::{
     culling::{Candidate, DrawCommand, PlaneSet},
     graph::{Access, Graph, Pass},
 };
-use ash::{vk, Device, Entry, Instance};
+use ash::{khr, vk, Device, Entry, Instance};
 use std::{ffi::CStr, io::Cursor, mem::size_of, ptr};
 
 type LabResult<T> = Result<T, String>;
@@ -31,10 +32,16 @@ struct InstanceOwner {
     // Entry owns the library; keep it alive longer than the instance.
     _entry: Entry,
     instance: Instance,
+    surface: Option<(khr::surface::Instance, vk::SurfaceKHR)>,
 }
 impl Drop for InstanceOwner {
     fn drop(&mut self) {
-        unsafe { self.instance.destroy_instance(None) }
+        unsafe {
+            if let Some((loader, surface)) = &self.surface {
+                loader.destroy_surface(*surface, None);
+            }
+            self.instance.destroy_instance(None)
+        }
     }
 }
 pub struct Context {
@@ -43,6 +50,7 @@ pub struct Context {
     queue: vk::Queue,
     memory: vk::PhysicalDeviceMemoryProperties,
     rgba8_color: bool,
+    physical: vk::PhysicalDevice,
     pub caps: Capabilities,
     _not_sync: std::marker::PhantomData<std::cell::Cell<()>>,
 }
@@ -56,25 +64,56 @@ impl Drop for Context {
 }
 impl Context {
     pub fn new() -> LabResult<Self> {
+        Self::from_owner(Self::make_instance(&[])?)
+    }
+    fn make_instance(extensions: &[&CStr]) -> LabResult<InstanceOwner> {
         unsafe {
             let entry = Entry::load().map_err(err)?;
+            let supported = entry
+                .enumerate_instance_extension_properties(None)
+                .map_err(err)?;
+            for &wanted in extensions {
+                if !supported
+                    .iter()
+                    .any(|x| CStr::from_ptr(x.extension_name.as_ptr()) == wanted)
+                {
+                    return Err(format!("missing Vulkan instance extension {wanted:?}"));
+                }
+            }
+            let names: Vec<_> = extensions.iter().map(|x| x.as_ptr()).collect();
             let app = vk::ApplicationInfo::default()
                 .application_name(c"VEYRA Engine 2 lab")
                 .engine_name(c"VEYRA Engine 2")
                 .api_version(vk::API_VERSION_1_0);
             let instance = entry
                 .create_instance(
-                    &vk::InstanceCreateInfo::default().application_info(&app),
+                    &vk::InstanceCreateInfo::default()
+                        .application_info(&app)
+                        .enabled_extension_names(&names),
                     None,
                 )
                 .map_err(err)?;
-            let owner = InstanceOwner {
+            Ok(InstanceOwner {
                 _entry: entry,
                 instance,
-            };
+                surface: None,
+            })
+        }
+    }
+    fn from_owner(owner: InstanceOwner) -> LabResult<Self> {
+        unsafe {
             let i = &owner.instance;
             let mut devices = Vec::new();
             for physical in i.enumerate_physical_devices().map_err(err)? {
+                if owner.surface.is_some()
+                    && !i
+                        .enumerate_device_extension_properties(physical)
+                        .map_err(err)?
+                        .iter()
+                        .any(|x| CStr::from_ptr(x.extension_name.as_ptr()) == khr::swapchain::NAME)
+                {
+                    continue;
+                }
                 let props = i.get_physical_device_properties(physical);
                 let features = i.get_physical_device_features(physical);
                 let memory = i.get_physical_device_memory_properties(physical);
@@ -109,6 +148,37 @@ impl Context {
                     {
                         continue;
                     }
+                    if let Some((loader, surface)) = &owner.surface {
+                        if !loader
+                            .get_physical_device_surface_support(physical, j as u32, *surface)
+                            .map_err(err)?
+                        {
+                            continue;
+                        }
+                        let caps = loader
+                            .get_physical_device_surface_capabilities(physical, *surface)
+                            .map_err(err)?;
+                        if !caps
+                            .supported_usage_flags
+                            .contains(vk::ImageUsageFlags::COLOR_ATTACHMENT)
+                        {
+                            continue;
+                        }
+                        if loader
+                            .get_physical_device_surface_formats(physical, *surface)
+                            .map_err(err)?
+                            .is_empty()
+                        {
+                            continue;
+                        }
+                        if !loader
+                            .get_physical_device_surface_present_modes(physical, *surface)
+                            .map_err(err)?
+                            .contains(&vk::PresentModeKHR::FIFO)
+                        {
+                            continue;
+                        }
+                    }
                     let score = match props.device_type {
                         vk::PhysicalDeviceType::DISCRETE_GPU => 40,
                         vk::PhysicalDeviceType::INTEGRATED_GPU => 30,
@@ -132,12 +202,19 @@ impl Context {
             let enabled = vk::PhysicalDeviceFeatures::default()
                 .multi_draw_indirect(features.multi_draw_indirect != 0)
                 .draw_indirect_first_instance(features.draw_indirect_first_instance != 0);
+            let swapchain_names = [khr::swapchain::NAME.as_ptr()];
+            let names = if owner.surface.is_some() {
+                &swapchain_names[..]
+            } else {
+                &[]
+            };
             let device = i
                 .create_device(
                     physical,
                     &vk::DeviceCreateInfo::default()
                         .queue_create_infos(&queues)
-                        .enabled_features(&enabled),
+                        .enabled_features(&enabled)
+                        .enabled_extension_names(names),
                     None,
                 )
                 .map_err(err)?;
@@ -171,6 +248,7 @@ impl Context {
                 queue,
                 memory,
                 rgba8_color,
+                physical,
                 caps,
                 _not_sync: std::marker::PhantomData,
             })
@@ -547,6 +625,18 @@ impl<'a> ComputeCuller<'a> {
         }
     }
     fn record_compute(&self, planes: &PlaneSet, count: u32, consumer: Access) -> LabResult<()> {
+        self.record_compute_on(self.command, planes, count, consumer)
+    }
+    fn record_compute_on(
+        &self,
+        cmd: vk::CommandBuffer,
+        planes: &PlaneSet,
+        count: u32,
+        consumer: Access,
+    ) -> LabResult<()> {
+        if count == 0 || count as usize > self.capacity {
+            return Err("invalid indirect record count".into());
+        }
         let mut constants = [0u8; 100];
         for (i, v) in planes.planes.iter().flatten().enumerate() {
             constants[i * 4..i * 4 + 4].copy_from_slice(&v.to_ne_bytes())
@@ -581,7 +671,7 @@ impl<'a> ComputeCuller<'a> {
                         .buffer(buffer.handle)
                         .size(buffer.size)];
                     d.cmd_pipeline_barrier(
-                        self.command,
+                        cmd,
                         src,
                         dst,
                         vk::DependencyFlags::empty(),
@@ -592,22 +682,18 @@ impl<'a> ComputeCuller<'a> {
                 }
             };
             if self.objects.queries != vk::QueryPool::null() {
-                d.cmd_reset_query_pool(self.command, self.objects.queries, 0, 2);
+                d.cmd_reset_query_pool(cmd, self.objects.queries, 0, 2);
                 d.cmd_write_timestamp(
-                    self.command,
+                    cmd,
                     vk::PipelineStageFlags::TOP_OF_PIPE,
                     self.objects.queries,
                     0,
                 );
             }
             barrier(compute);
-            d.cmd_bind_pipeline(
-                self.command,
-                vk::PipelineBindPoint::COMPUTE,
-                self.objects.pipeline,
-            );
+            d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.objects.pipeline);
             d.cmd_bind_descriptor_sets(
-                self.command,
+                cmd,
                 vk::PipelineBindPoint::COMPUTE,
                 self.objects.pipeline_layout,
                 0,
@@ -615,17 +701,17 @@ impl<'a> ComputeCuller<'a> {
                 &[],
             );
             d.cmd_push_constants(
-                self.command,
+                cmd,
                 self.objects.pipeline_layout,
                 vk::ShaderStageFlags::COMPUTE,
                 0,
                 &constants,
             );
-            d.cmd_dispatch(self.command, count.div_ceil(64), 1, 1);
+            d.cmd_dispatch(cmd, count.div_ceil(64), 1, 1);
             barrier(read);
             if self.objects.queries != vk::QueryPool::null() {
                 d.cmd_write_timestamp(
-                    self.command,
+                    cmd,
                     vk::PipelineStageFlags::BOTTOM_OF_PIPE,
                     self.objects.queries,
                     1,

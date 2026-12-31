@@ -1,0 +1,120 @@
+{
+  "parent": "b52201182aca7f60bc9d52e57dfd9a388352379d",
+  "stable_reference": "6469a2bae6e25f09fa923e511129ca60619ec198",
+  "release_published": false,
+  "physical_android_tested": false,
+  "gameplay_vulkan_ported": false,
+  "vulkan_driver": "Mesa lavapipe llvmpipe LLVM 19.1.7",
+  "headless_WSI": true,
+  "validation_layer_loaded": true,
+  "synchronization_validation_enabled": true,
+  "vulkan_validation_errors_found": false,
+  "accepted_headless_presentations": 530,
+  "swapchain_rebuilds": 10,
+  "WSI_cases": [
+    {
+      "name": "lifecycle",
+      "presented": 440,
+      "rebuilds": 6,
+      "deferred": 6,
+      "out_of_date": 0
+    },
+    {
+      "name": "fresh-surface single-indirect presents",
+      "presented": 30,
+      "rebuilds": 1,
+      "deferred": 0,
+      "out_of_date": 0
+    },
+    {
+      "name": "reusable external recorder",
+      "presented": 50,
+      "rebuilds": 2,
+      "deferred": 0,
+      "out_of_date": 0
+    },
+    {
+      "name": "poisoned recorder teardown and new presenter",
+      "presented": 10,
+      "rebuilds": 1,
+      "deferred": 0,
+      "out_of_date": 0
+    }
+  ],
+  "missing_driver_fails_closed": true,
+  "legacy_gpu_command_checks": 1745660,
+  "false_rejections": 0,
+  "default_GLES_visuals": [
+    {
+      "scene": "start",
+      "exact": true,
+      "sha256": "eefb8c47b0be8ba4277593e320a36e3832a5af8b2c8449c435064a1f52994b99",
+      "draw_calls": 33.0,
+      "triangles": 285704.0
+    },
+    {
+      "scene": "wetpad",
+      "exact": true,
+      "sha256": "abef2a5269d8a55655d37ab3c4726b670718b24c8b05d080fad4ee21c71b5637",
+      "draw_calls": 93.0,
+      "triangles": 312323.0
+    },
+    {
+      "scene": "meridian-street-night",
+      "exact": true,
+      "sha256": "f098cd0fbdadcf9bf8c3c6ac5ffc478ce3b52deb529088497c4655ef6d41d79b",
+      "draw_calls": 113.0,
+      "triangles": 206344.0
+    },
+    {
+      "scene": "winter-forest-ultra",
+      "exact": true,
+      "sha256": "c02009f99626abe6a9553ec68aa20ccf8ad22b86d86d6fbc787b2ac3633e7560",
+      "draw_calls": 34.0,
+      "triangles": 240754.0
+    },
+    {
+      "scene": "x6-garage",
+      "exact": true,
+      "sha256": "ee3e5e37900837e86f6ff8a28d87d61afa19f70e3fcb749e99ac922d2e78c97e",
+      "draw_calls": 65.0,
+      "triangles": 895674.0
+    }
+  ],
+  "android_link": {
+    "ndk": "r27d",
+    "rust": "1.85.1",
+    "release_profile": "thin LTO / one codegen unit",
+    "libraries": {
+      "lab": {
+        "sha256": "0dc0781965302ea75627c75a8d7e64f3733709b9330946cbe71e70c7b4eb2d75",
+        "bytes": 28508664,
+        "load_alignments": [
+          "0x4000",
+          "0x4000",
+          "0x4000",
+          "0x4000"
+        ],
+        "native_activity_export": true,
+        "hard_vulkan_loader_dependency": false
+      },
+      "default": {
+        "sha256": "92390870a7eabff974f54af2f526447668b1873f1bba03915d643a862f2c7363",
+        "bytes": 28273392,
+        "load_alignments": [
+          "0x4000",
+          "0x4000",
+          "0x4000",
+          "0x4000"
+        ],
+        "native_activity_export": true,
+        "hard_vulkan_loader_dependency": false
+      }
+    }
+  },
+  "rust_tests": {
+    "passed": 196,
+    "failed": 0,
+    "ignored": 0
+  }
+}
