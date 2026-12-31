@@ -13,49 +13,9 @@ fn family_index(f: Family) -> usize {
 fn water_index(f: Family) -> usize {
     usize::from(f == Family::SeaWinter)
 }
-fn prepare_culler<'a>(
-    ctx: &'a Context,
-    slot: &mut Option<ComputeCuller<'a>>,
-    commands: &[Candidate],
-) -> LabResult<()> {
-    if commands.is_empty() {
-        return Ok(());
-    }
-    if slot.as_ref().map_or(true, |c| c.capacity < commands.len()) {
-        *slot = Some(ComputeCuller::new(ctx, commands.len().next_power_of_two())?);
-    }
-    slot.as_ref().unwrap().input.write_candidates(commands)
-}
 unsafe fn bind_mesh(d: &Device, cmd: vk::CommandBuffer, mesh: &GpuMesh<'_>) {
     d.cmd_bind_vertex_buffers(cmd, 0, &[mesh.vertex.handle], &[0]);
     d.cmd_bind_index_buffer(cmd, mesh.index.handle, 0, mesh.index_type());
-}
-unsafe fn indirect(
-    ctx: &Context,
-    cmd: vk::CommandBuffer,
-    mesh: &GpuMesh<'_>,
-    c: &ComputeCuller<'_>,
-    count: usize,
-) {
-    if count == 0 {
-        return;
-    }
-    let d = &ctx.device;
-    bind_mesh(d, cmd, mesh);
-    let max = if ctx.caps.multi_draw_indirect {
-        ctx.caps.max_indirect_count.max(1) as usize
-    } else {
-        1
-    };
-    for start in (0..count).step_by(max) {
-        d.cmd_draw_indexed_indirect(
-            cmd,
-            c.output.handle,
-            (start * size_of::<DrawCommand>()) as u64,
-            (count - start).min(max) as u32,
-            size_of::<DrawCommand>() as u32,
-        );
-    }
 }
 struct ReflectionGpu<'a> {
     target: Target<'a>,
@@ -63,8 +23,7 @@ struct ReflectionGpu<'a> {
     sky_uniform: Buffer<'a>,
     pipelines: Vec<Pipeline<'a>>,
     sky: Vec<Pipeline<'a>>,
-    culler: Option<ComputeCuller<'a>>,
-    count: usize,
+    commands: Vec<DrawCommand>,
     layer: Option<LayerGpu<'a>>,
 }
 impl<'a> ReflectionGpu<'a> {
@@ -95,14 +54,13 @@ impl<'a> ReflectionGpu<'a> {
             sky_uniform,
             pipelines,
             sky,
-            culler: None,
-            count: 0,
+            commands: vec![],
             layer: None,
         })
     }
     fn prepare(
         &mut self,
-        ctx: &'a Context,
+        _ctx: &'a Context,
         mesh: &GpuMesh<'a>,
         plan: &FramePlan,
         job: &ReflectionJob,
@@ -111,9 +69,8 @@ impl<'a> ReflectionGpu<'a> {
             .write_bytes(&plan.material_params(Some(job), false).bytes)?;
         self.sky_uniform
             .write_bytes(&plan.sky_params(job.view).bytes)?;
-        let commands = mesh.commands(&job.candidates);
-        self.count = commands.len();
-        prepare_culler(ctx, &mut self.culler, &commands)
+        self.commands = compact_mesh_commands(mesh, &job.candidates, job.view.vp);
+        Ok(())
     }
     unsafe fn record(
         &self,
@@ -126,29 +83,16 @@ impl<'a> ReflectionGpu<'a> {
         mixed: Option<&MixedInput<'_, 'a>>,
     ) -> LabResult<()> {
         let d = &ctx.device;
-        if self.count != 0 {
-            self.culler.as_ref().unwrap().record_compute_on(
-                cmd,
-                &PlaneSet::from_matrix(job.view.vp, ClipDepth::GlMinusOneToOne),
-                self.count as u32,
-                crate::engine2::graph::Access::IndirectRead,
-            )?;
-        }
-        if let (Some(gpu), Some(layer)) = (&self.layer, mixed) {
-            if let Some(mixed_job) = layer.plan.job(job.kind) {
-                gpu.compute(cmd, mixed_job.view)?;
-            }
-        }
         self.target.begin(cmd);
         if let (Some(gpu), Some(layer)) = (&self.layer, mixed) {
             if layer.plan.view.family == Family::Summer {
                 gpu.draw(ctx, cmd, layer.mesh);
             }
         }
-        if self.count != 0 {
+        if !self.commands.is_empty() {
             let p = &self.pipelines[family_index(job.view.family)];
             p.bind(cmd);
-            indirect(ctx, cmd, mesh, self.culler.as_ref().unwrap(), self.count);
+            draw_compact(d,cmd,mesh,&self.commands);
         }
         if let (Some(gpu), Some(layer)) = (&self.layer, mixed) {
             if layer.plan.view.family == Family::City {
@@ -176,8 +120,7 @@ pub(super) struct SurfaceGpu<'a> {
     water_mesh: GpuMesh<'a>,
     water_pipelines: Vec<Pipeline<'a>>,
     water_uniform: Buffer<'a>,
-    water_culler: Option<ComputeCuller<'a>>,
-    water_count: usize,
+    water_commands: Vec<DrawCommand>,
     panes: Vec<GpuMesh<'a>>,
     pane_draws: Vec<Vec<Candidate>>,
     glass_pipelines: Vec<Pipeline<'a>>,
@@ -254,8 +197,7 @@ impl<'a> SurfaceGpu<'a> {
             water_mesh,
             water_pipelines,
             water_uniform,
-            water_culler: None,
-            water_count: 0,
+            water_commands: vec![],
             panes,
             pane_draws,
             glass_pipelines,
@@ -325,7 +267,7 @@ impl<'a> SurfaceGpu<'a> {
                 }
             }
         }
-        self.water_count = 0;
+        self.water_commands.clear();
         if surfaces {
             let p = plan.water_params(reflection);
             self.water_uniform.write_bytes(&p.bytes)?;
@@ -335,9 +277,7 @@ impl<'a> SurfaceGpu<'a> {
                 bank.desc("surfaceView")
             };
             self.water_pipelines[water_index(p.family)].image(p.family, "surfaceView", desc);
-            let commands = self.water_mesh.commands(&plan.water);
-            self.water_count = commands.len();
-            prepare_culler(ctx, &mut self.water_culler, &commands)?;
+            self.water_commands = compact_mesh_commands(&self.water_mesh,&plan.water,plan.view.vp);
             if plan.glass {
                 let desc = if reflection && plan.job(ReflectionKind::Window).is_some() {
                     self.desc(ReflectionKind::Window)
@@ -375,14 +315,6 @@ impl<'a> SurfaceGpu<'a> {
                     .record(ctx, cmd, mesh, job, actors, doors, mixed)?;
             }
         }
-        if surfaces && self.water_count != 0 {
-            self.water_culler.as_ref().unwrap().record_compute_on(
-                cmd,
-                &PlaneSet::from_matrix(plan.view.vp, ClipDepth::GlMinusOneToOne),
-                self.water_count as u32,
-                crate::engine2::graph::Access::IndirectRead,
-            )?;
-        }
         Ok(())
     }
     pub(super) unsafe fn record_surfaces(
@@ -396,16 +328,10 @@ impl<'a> SurfaceGpu<'a> {
         if !surfaces {
             return;
         }
-        if self.water_count != 0 {
+        if !self.water_commands.is_empty() {
             let p = &self.water_pipelines[usize::from(plan.view.eye.x >= 1690.)];
             p.bind(cmd);
-            indirect(
-                ctx,
-                cmd,
-                &self.water_mesh,
-                self.water_culler.as_ref().unwrap(),
-                self.water_count,
-            );
+            draw_compact(&ctx.device,cmd,&self.water_mesh,&self.water_commands);
         }
         if plan.glass {
             for side in plan.pane_order() {

@@ -162,6 +162,7 @@ pub(crate) struct LiveRenderer<'a> {
     last_paused: bool,
     last_stats: bool,
     last_gpu_ms: Option<f32>,
+    last_pass_ms: Option<[f32;6]>,
 }
 impl<'a> LiveRenderer<'a> {
     pub(crate) fn new(ctx: &'a Context, game: &mut crate::Game, w: u32, h: u32) -> LabResult<Self> {
@@ -172,7 +173,7 @@ impl<'a> LiveRenderer<'a> {
             .take()
             .unwrap_or_else(|| crate::scenery::build(&mut World::new()));
         vegetation::shape_canopies(&mut map);
-        let mut prepared = indexed::prepare(map, false);
+        let mut prepared = indexed::prepare(map, true);
         let mut surfaces = SurfaceGeometry::new();
         let mut geometry = ActorGeometry::new();
         let scene_extent = crate::render::scene_extent(w, h, game.quality, game.scale);
@@ -226,6 +227,7 @@ impl<'a> LiveRenderer<'a> {
             last_paused: game.paused,
             last_stats: game.stats,
             last_gpu_ms: None,
+            last_pass_ms: None,
         })
     }
     pub(crate) fn dimensions(&self) -> (u32, u32) {
@@ -243,6 +245,7 @@ impl<'a> LiveRenderer<'a> {
             self.rate.reset();
             self.presenter.reset_display_window();
             self.last_gpu_ms = None;
+            self.last_pass_ms = None;
             self.last_paused = game.paused;
         }
         if game.paused {
@@ -293,6 +296,7 @@ impl<'a> LiveRenderer<'a> {
         };
         let city_mesh = self.city.as_ref().map(|a| a.mesh()).transpose()?;
         let city_ranges = city_frame.as_ref().map_or(&[][..], |f| f.ranges.as_slice());
+        let city_visible = city_frame.as_ref().map_or_else(Vec::new,|f|f.visible_opaque(view));
         let city_distances = city_frame
             .as_ref()
             .map_or(&[][..], |f| f.distances.as_slice());
@@ -381,7 +385,7 @@ impl<'a> LiveRenderer<'a> {
             if p.view.family == Family::City {
                 gpu::MixedInput {
                     mesh: city_mesh.unwrap(),
-                    candidates: city_ranges,
+                    candidates: &city_visible,
                     shadows: &shadow_window.other,
                     glass: city_glass,
                     plan: p,
@@ -420,7 +424,7 @@ impl<'a> LiveRenderer<'a> {
         ))?;
         let outcome = self.vk.present_actor_frame_mixed(
             mesh,
-            ranges,
+            if family == Family::City { &city_visible } else { ranges },
             shadows,
             &plan,
             &actors,
@@ -439,6 +443,7 @@ impl<'a> LiveRenderer<'a> {
             display_fps: actual.map(|x| x.fps),
             display_p95_ms: actual.map(|x| x.p95_ms),
             gpu_ms: self.last_gpu_ms,
+            pass_ms: self.last_pass_ms,
             route_seconds: self.presenter.display_route_seconds(),
             route_result: self.presenter.display_route(),
             scene: self.scene_extent,
@@ -450,6 +455,7 @@ impl<'a> LiveRenderer<'a> {
     fn collect_profile(&mut self) {
         if let Some(s) = self.vk.collect_timing() {
             self.last_gpu_ms = Some((s.total_us / 1000.) as f32);
+            self.last_pass_ms = Some(s.intervals_us.map(|x| (x / 1000.) as f32));
             self.profile.record(s)
         }
     }
@@ -459,6 +465,8 @@ impl<'a> LiveRenderer<'a> {
             return None;
         }
         let mut report = std::mem::take(&mut self.profile).report();
+        let d=self.vk.draw_summary;
+        report+=&format!(" main_source_commands={} main_draws={} main_triangles={} solid_triangles={} specialized_triangles={}",d.source_commands,d.emitted_commands,d.triangles,d.solid_triangles,d.specialized_triangles);
         if let Some(city) = &self.city {
             let s = city.stats();
             report+=&format!(" city_batches={} city_added={} city_evicted={} city_upload_bytes={} city_growths={} city_resident={} city_resident_bytes={} city_capacity_bytes={} prefetch_hits={} sync_builds={} prefetch_requested={} prefetch_ready_bytes={}",s.batches,s.added,s.evicted,s.uploaded_bytes,s.growths,s.resident_sectors,s.resident_bytes,s.capacity_bytes,s.prefetch_hits,s.sync_builds,s.prefetch_requested,s.prefetch_ready_bytes);
@@ -671,6 +679,7 @@ pub fn verify_live_runtime() -> LabResult<()> {
                 ));
             }
             println!("GPU_PROFILE extent={w}x{h} {}", live.profile.report());
+            println!("MOBILE_DRAWS extent={w}x{h} {:?}",live.vk.draw_summary);
         } else {
             return Err("headless device timestamp queries unavailable".into());
         }
@@ -758,9 +767,13 @@ pub fn verify_city_residency() -> LabResult<()> {
             &frame.distances,
             Some(&s.car),
         );
+        let visible_opaque=frame.visible_opaque(view);
+        let planes=PlaneSet::from_matrix(view.vp,ClipDepth::GlMinusOneToOne);
+        let triangles=|r:&[Candidate]|r.iter().filter(|c|planes.visible(c)).map(|c|u64::from(c.index_count)/3).sum::<u64>();
+        println!("CITY_OCCLUSION pose={i} before_triangles={} after_triangles={}",triangles(&frame.ranges),triangles(&visible_opaque));
         let b = live.vk.render_actor_frame(
             arena.mesh()?,
-            &frame.ranges,
+            &visible_opaque,
             &frame.ranges,
             &plan,
             &passes,
@@ -804,7 +817,7 @@ pub fn verify_city_residency() -> LabResult<()> {
         live.vk.set_city_glass(frame.glass.clone());
         let d = live.vk.render_actor_frame(
             arena.mesh()?,
-            &frame.ranges,
+            &visible_opaque,
             &frame.ranges,
             &plan,
             &passes,

@@ -465,7 +465,7 @@ pub(crate) fn engine2_city_specs(eye:Vec3)->Vec<(usize,u8,f32)>{
     }).collect()
 }
 #[cfg(feature="vulkan-lab")]
-pub(crate) fn engine2_prepare_city_sector(id:usize,tier:u8)->(crate::indexed::Geometry,Vec<crate::engine2::culling::Candidate>,Vec<crate::engine2::culling::Candidate>){
+pub(crate) fn engine2_prepare_city_sector(id:usize,tier:u8)->(crate::indexed::Geometry,Vec<crate::engine2::culling::Candidate>,Vec<crate::engine2::culling::Candidate>,crate::visibility::Bounds,Vec<[Vec3;4]>){
     use crate::engine2::culling::Candidate;
     let p=stream_mesh::prepare_botanical(id,tier);
     let mut g=p.opaque;
@@ -478,7 +478,7 @@ pub(crate) fn engine2_prepare_city_sector(id:usize,tier:u8)->(crate::indexed::Ge
         g.vertices.extend(p.glass.vertices);
         g.indices.extend(p.glass.indices.into_iter().map(|i|base_v+i));
     }
-    (g,opaque,glass)
+    (g,opaque,glass,p.bounds,p.walls)
 }
 /// Independent combined reference for the original transparent city layer.
 #[cfg(all(feature="vulkan-lab",target_os="linux"))]
@@ -495,3 +495,6 @@ pub(crate) fn engine2_combined_city_glazing(eye:Vec3)->(crate::indexed::Geometry
     }
     (g,opaque,distances,glass)
 }
+
+#[cfg(feature="vulkan-lab")]
+pub(crate) fn engine2_occluder(wall:[Vec3;4],eye:Vec3)->[glam::Vec4;5]{render::occluder(wall,eye)}

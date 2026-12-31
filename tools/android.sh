@@ -95,7 +95,8 @@ if [[ "${VEYRA_SIDE_BY_SIDE:-0}" == 1 ]]; then
     if [[ -n "${VEYRA_DEVICE_TEST_ID:-}" ]]; then
         [[ "$VEYRA_DEVICE_TEST_ID" =~ ^[a-z0-9_]{1,48}$ ]] || { echo "Invalid device-test suffix" >&2; exit 1; }
         suffix="${suffix}_${VEYRA_DEVICE_TEST_ID}"
-        label="VEYRA Engine 2 Test"
+        label="${VEYRA_DEVICE_TEST_LABEL:-VEYRA Engine 2 Test}"
+        [[ "$label" =~ ^[A-Za-z0-9\ ]{1,32}$ ]] || { echo "Invalid test application label" >&2; exit 1; }
     fi
     sed -e "s/package=\"kz.veyra.drive\"/package=\"kz.veyra.drive.preview.v$suffix\"/" \
         -e "s/android:authorities=\"kz.veyra.drive.updates\"/android:authorities=\"kz.veyra.drive.preview.v$suffix.updates\"/" \

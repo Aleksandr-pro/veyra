@@ -200,6 +200,8 @@ pub(super) struct GpuMesh<'a> {
     vertex: LocalBuffer<'a>,
     index: LocalBuffer<'a>,
     pages: Option<Vec<indexed::IndexPage>>,
+    cutout_runs: Vec<std::ops::Range<u32>>,
+    material_runs: Vec<MaterialRun>,
     pub bytes: usize,
     pub index_bytes: usize,
 }
@@ -232,6 +234,41 @@ fn page_commands(pages: &[indexed::IndexPage], source: &[Candidate]) -> Vec<Cand
         }
     }
     result
+}
+/// The source shader uses the last provoking vertex for material ID. Only
+/// the union of materials with a color discard can enter the cutout path.
+fn mesh_cutouts(geometry:&Geometry, base:u32)->Vec<std::ops::Range<u32>> {
+    let mut runs:Vec<std::ops::Range<u32>>=vec![];
+    for (i,t) in geometry.indices.chunks_exact(3).enumerate() {
+        let m=geometry.vertices[t[2] as usize].c[3];
+        if matches!(m,17|25|32..=35|106|138) {
+            let first=base+u32::try_from(i*3).expect("triangle index");
+            if let Some(r)=runs.last_mut().filter(|r|r.end==first){r.end+=3;}
+            else{runs.push(first..first+3);}
+        }
+    }
+    runs
+}
+#[derive(Clone)]
+struct MaterialRun {range:std::ops::Range<u32>, id:u8}
+fn mesh_material_runs(geometry:&Geometry,base:u32)->Vec<MaterialRun>{
+    let mut runs:Vec<MaterialRun>=vec![];
+    for(i,t) in geometry.indices.chunks_exact(3).enumerate(){
+        let id=geometry.vertices[t[2]as usize].c[3];
+        if !matches!(id,1|40|90){continue;}
+        let first=base+u32::try_from(i*3).expect("material index");
+        if let Some(r)=runs.last_mut().filter(|r|r.range.end==first&&r.id==id){r.range.end+=3;}
+        else{runs.push(MaterialRun{range:first..first+3,id});}
+    }
+    runs
+}
+fn exact_material(runs:&[MaterialRun],first:u32,count:u32)->Option<u8>{
+    let i=runs.partition_point(|r|r.range.end<=first);
+    runs.get(i).filter(|r|r.range.start<=first&&r.range.end>=first.saturating_add(count)).map(|r|r.id)
+}
+fn solid_interval(runs:&[std::ops::Range<u32>],first:u32,count:u32)->bool {
+    let i=runs.partition_point(|r|r.end<=first);
+    runs.get(i).is_none_or(|r|r.start>=first.saturating_add(count))
 }
 impl<'a> GpuMesh<'a> {
     pub(super) fn upload(
@@ -290,6 +327,8 @@ impl<'a> GpuMesh<'a> {
             vertex,
             index,
             pages,
+            cutout_runs: mesh_cutouts(geometry,0),
+            material_runs: mesh_material_runs(geometry,0),
             bytes: geometry.vertices.len() * 20 + index_bytes,
             index_bytes,
         })
@@ -308,6 +347,61 @@ impl<'a> GpuMesh<'a> {
             vk::IndexType::UINT32
         }
     }
+}
+/// CPU bounds are already resident. Keep draw order and concatenate only
+/// compatible contiguous visible intervals; no GPU readback or compute wait.
+fn compact_mesh_commands(mesh: &GpuMesh<'_>, ranges: &[Candidate], vp: Mat4) -> Vec<DrawCommand> {
+    let p = PlaneSet::from_matrix(vp, ClipDepth::GlMinusOneToOne);
+    crate::engine2::culling::compact_commands(&p, &mesh.commands(ranges))
+}
+unsafe fn draw_compact(d: &Device, cmd: vk::CommandBuffer, mesh: &GpuMesh<'_>, draws: &[DrawCommand]) {
+    if draws.is_empty() { return; }
+    d.cmd_bind_vertex_buffers(cmd, 0, &[mesh.vertex.handle], &[0]);
+    d.cmd_bind_index_buffer(cmd, mesh.index.handle, 0, mesh.index_type());
+    for r in draws {
+        d.cmd_draw_indexed(cmd,r.index_count,r.instance_count,r.first_index,r.vertex_offset,r.first_instance);
+    }
+}
+/// A stable ordered draw stream. Solid main-view ranges retain exactly the
+/// same source material program except impossible discard operations, so
+/// tile GPUs can reject hidden opaque fragments before material evaluation.
+fn material_draws(mesh:&GpuMesh<'_>,ranges:&[Candidate],vp:Mat4,specials:&BTreeMap<u8,Pipeline<'_>>)->Vec<(u8,DrawCommand)>{
+    let planes=PlaneSet::from_matrix(vp,ClipDepth::GlMinusOneToOne);
+    let mut out:Vec<(u8,DrawCommand)>=vec![];
+    for c in mesh.commands(ranges) {
+        if c.index_count==0 || !planes.visible(&c){continue;}
+        let solid=if !solid_interval(&mesh.cutout_runs,c.first_index,c.index_count){0}
+        else{exact_material(&mesh.material_runs,c.first_index,c.index_count).filter(|id|specials.contains_key(id)).unwrap_or(255)};
+        if let Some((last_solid,d))=out.last_mut(){
+            if *last_solid==solid && d.vertex_offset==c.vertex_offset && d.first_instance==c.first_instance
+                && d.first_index.checked_add(d.index_count)==Some(c.first_index) {
+                if let Some(n)=d.index_count.checked_add(c.index_count){d.index_count=n;continue;}
+            }
+        }
+        out.push((solid,DrawCommand{index_count:c.index_count,instance_count:1,first_index:c.first_index,vertex_offset:c.vertex_offset,first_instance:c.first_instance}));
+    }
+    out
+}
+unsafe fn draw_material(d:&Device,cmd:vk::CommandBuffer,mesh:&GpuMesh<'_>,draws:&[(u8,DrawCommand)],normal:&Pipeline<'_>,solid:&Pipeline<'_>,specials:&BTreeMap<u8,Pipeline<'_>>){
+    if draws.is_empty(){return;}
+    d.cmd_bind_vertex_buffers(cmd,0,&[mesh.vertex.handle],&[0]);
+    d.cmd_bind_index_buffer(cmd,mesh.index.handle,0,mesh.index_type());
+    let mut last=None;
+    for &(s,r) in draws{
+        if last!=Some(s){match s{0=>normal.bind(cmd),255=>solid.bind(cmd),id=>specials[&id].bind(cmd)};last=Some(s);}
+        d.cmd_draw_indexed(cmd,r.index_count,r.instance_count,r.first_index,r.vertex_offset,r.first_instance);
+    }
+}
+#[test]
+fn solid_intervals_never_admit_cutout_triangles(){
+    let m=vec![MaterialRun{range:0..9,id:40},MaterialRun{range:9..18,id:90}];
+    assert_eq!(exact_material(&m,3,6),Some(40));
+    assert_eq!(exact_material(&m,6,6),None);
+    assert_eq!(exact_material(&m,18,3),None);
+    let runs=vec![3..9,30..33,90..96];
+    for start in (0..120).step_by(3){for count in (3..=120-start).step_by(3){
+        assert_eq!(solid_interval(&runs,start,count),!runs.iter().any(|r|r.start<start+count&&start<r.end));
+    }}
 }
 #[cfg(test)]
 #[test]
@@ -1258,7 +1352,7 @@ impl<'a> Pipeline<'a> {
         bank: &Bank<'a>,
         uniform: &Buffer<'a>,
     ) -> LabResult<Self> {
-        Self::with_uniform(ctx, family, pass, width, height, bank, uniform, false)
+        Self::with_uniform(ctx, family, pass, width, height, bank, uniform, false, false, None)
     }
     fn dynamic(
         ctx: &'a Context,
@@ -1269,7 +1363,13 @@ impl<'a> Pipeline<'a> {
         bank: &Bank<'a>,
         uniform: &Buffer<'a>,
     ) -> LabResult<Self> {
-        Self::with_uniform(ctx, family, pass, width, height, bank, uniform, true)
+        Self::with_uniform(ctx, family, pass, width, height, bank, uniform, true, false, None)
+    }
+    fn solid(ctx:&'a Context,family:Family,pass:vk::RenderPass,width:u32,height:u32,bank:&Bank<'a>,uniform:&Buffer<'a>)->LabResult<Self>{
+        Self::with_uniform(ctx,family,pass,width,height,bank,uniform,false,true,None)
+    }
+    fn special(ctx:&'a Context,family:Family,pass:vk::RenderPass,width:u32,height:u32,bank:&Bank<'a>,uniform:&Buffer<'a>,id:u8)->LabResult<Self>{
+        Self::with_uniform(ctx,family,pass,width,height,bank,uniform,false,true,Some(id))
     }
     unsafe fn bind_dynamic(&self, cmd: vk::CommandBuffer, offset: u32) {
         self.d
@@ -1292,6 +1392,8 @@ impl<'a> Pipeline<'a> {
         bank: &Bank<'a>,
         uniform: &Buffer<'a>,
         dynamic: bool,
+        solid: bool,
+        material: Option<u8>,
     ) -> LabResult<Self> {
         let d = &ctx.device;
         let uniform_type = if dynamic {
@@ -1429,6 +1531,26 @@ impl<'a> Pipeline<'a> {
                 )
             } else {
                 (vs, fs)
+            };
+            let fs = if solid {
+                match (family,bank.botanical) {
+                    (Family::Summer,true)=>&include_bytes!("../material_shaders/botanical_world_world_summer_solid.frag.spv.zlib")[..],
+                    (Family::Winter,true)=>&include_bytes!("../material_shaders/botanical_world_world_solid.frag.spv.zlib")[..],
+                    (Family::Summer,false)=>&include_bytes!("../material_shaders/world_summer_solid.frag.spv.zlib")[..],
+                    (Family::Winter,false)=>&include_bytes!("../material_shaders/world_solid.frag.spv.zlib")[..],
+                    (Family::City,_)=>&include_bytes!("../material_shaders/meridian_solid.frag.spv.zlib")[..],
+                    (Family::Grass,_)=>&include_bytes!("../material_shaders/botanical_grass_blades.frag.spv.zlib")[..],
+                    _=>return Err("solid pipeline only for main opaque map".into()),
+                }
+            } else {fs};
+            let fs=match (family,material){
+                (_,None)=>fs,
+                (Family::Summer,Some(40))=>&include_bytes!("../material_shaders/botanical_world_world_summer_m40.frag.spv.zlib")[..],
+                (Family::Summer,Some(90))=>&include_bytes!("../material_shaders/botanical_world_world_summer_m90.frag.spv.zlib")[..],
+                (Family::Winter,Some(40))=>&include_bytes!("../material_shaders/botanical_world_world_m40.frag.spv.zlib")[..],
+                (Family::Winter,Some(90))=>&include_bytes!("../material_shaders/botanical_world_world_m90.frag.spv.zlib")[..],
+                (Family::City,Some(1))=>&include_bytes!("../material_shaders/meridian_m1.frag.spv.zlib")[..],
+                _=>return Err("unknown material specialization".into()),
             };
             p.vertex = d
                 .create_shader_module(
@@ -1648,6 +1770,14 @@ struct LivePresent<'b, 'a> {
     extent: vk::Extent2D,
     outcome: &'b mut Option<FrameOutcome>,
 }
+#[derive(Default,Copy,Clone,Debug)]
+pub(super) struct DrawSummary {
+    pub source_commands:usize,
+    pub emitted_commands:usize,
+    pub triangles:u64,
+    pub solid_triangles:u64,
+    pub specialized_triangles:u64,
+}
 pub(super) struct MaterialRenderer<'a> {
     ctx: &'a Context,
     target: Target<'a>,
@@ -1656,7 +1786,6 @@ pub(super) struct MaterialRenderer<'a> {
     sky_uniform: Buffer<'a>,
     shadow_pipeline: Pipeline<'a>,
     sky_pipelines: Vec<Pipeline<'a>>,
-    shadow_culler: Option<ComputeCuller<'a>>,
     shadow_key: Option<ShadowKey>,
     mesh_generation: u64,
     last_cache_hit: bool,
@@ -1669,9 +1798,11 @@ pub(super) struct MaterialRenderer<'a> {
     decals: Option<DecalGpu<'a>>,
     bank: Bank<'a>,
     pipelines: Vec<Pipeline<'a>>,
+    solid_pipelines: Vec<Pipeline<'a>>,
+    material_pipelines: Vec<BTreeMap<u8,Pipeline<'a>>>,
+    pub draw_summary:DrawSummary,
     readback: Buffer<'a>,
     upload: Upload<'a>,
-    culler: Option<ComputeCuller<'a>>,
     timer: Option<timing::GpuTimer<'a>>,
     city_glass: Option<city_glass::CityGlassGpu<'a>>,
     city_glass_ranges: Vec<Candidate>,
@@ -1765,6 +1896,12 @@ impl<'a> MaterialRenderer<'a> {
             .into_iter()
             .map(|f| Pipeline::new(ctx, f, target.pass, target.w, target.h, &bank, &uniform))
             .collect::<LabResult<Vec<_>>>()?;
+        let solid_pipelines=[Family::Summer,Family::Winter,Family::City].into_iter()
+            .map(|f|Pipeline::solid(ctx,f,target.pass,target.w,target.h,&bank,&uniform)).collect::<LabResult<Vec<_>>>()?;
+        let material_pipelines=[Family::Summer,Family::Winter,Family::City].into_iter().map(|f|{
+            let ids:&[u8]=if f==Family::City{&[1]}else if botanical{&[40,90]}else{&[]};
+            ids.iter().map(|&id|Ok((id,Pipeline::special(ctx,f,target.pass,target.w,target.h,&bank,&uniform,id)?))).collect::<LabResult<BTreeMap<_,_>>>()
+        }).collect::<LabResult<Vec<_>>>()?;
         let shadow = ShadowTarget::new(ctx, &bank)?;
         let depth_uniform = Buffer::new(
             ctx,
@@ -1802,7 +1939,6 @@ impl<'a> MaterialRenderer<'a> {
             sky_uniform,
             shadow_pipeline,
             sky_pipelines,
-            shadow_culler: None,
             shadow_key: None,
             mesh_generation: 0,
             last_cache_hit: false,
@@ -1815,9 +1951,11 @@ impl<'a> MaterialRenderer<'a> {
             decals: None,
             bank,
             pipelines,
+            solid_pipelines,
+            material_pipelines,
+            draw_summary:DrawSummary::default(),
             readback,
             upload,
-            culler: None,
             timer: None,
             city_glass: None,
             city_glass_ranges: vec![],
@@ -2299,15 +2437,20 @@ impl<'a> MaterialRenderer<'a> {
             .as_ref()
             .map_or((self.target.w, self.target.h), |f| (f.output.w, f.output.h));
         let _ = &self.bank; // Keep textures alive until pipelines/descriptors are retired.
-        let candidates = mesh.commands(candidates);
+
         let d = &self.ctx.device;
         let target = &self.target;
-        let pipeline = &self.pipelines[match view.family {
-            Family::Summer => 0,
-            Family::Winter => 1,
-            Family::City => 2,
-            _ => unreachable!(),
-        }];
+        let family_index=match view.family {Family::Summer=>0,Family::Winter=>1,Family::City=>2,_=>unreachable!()};
+        let pipeline=&self.pipelines[family_index];
+        let solid=&self.solid_pipelines[family_index];
+        let specials=&self.material_pipelines[family_index];
+        let source_commands=candidates.len();
+        let candidates=material_draws(mesh,candidates,view.vp,specials);
+        self.draw_summary=DrawSummary{source_commands,emitted_commands:candidates.len(),
+            triangles:candidates.iter().map(|(_,r)|u64::from(r.index_count)/3).sum(),
+            solid_triangles:candidates.iter().filter(|(id,_)|*id!=0).map(|(_,r)|u64::from(r.index_count)/3).sum(),
+            specialized_triangles:candidates.iter().filter(|(id,_)|*id!=0&&*id!=255).map(|(_,r)|u64::from(r.index_count)/3).sum()};
+
         let shade = if actor_frame.is_some_and(|(_, dynamic)| dynamic) {
             self.actors
                 .as_ref()
@@ -2317,6 +2460,8 @@ impl<'a> MaterialRenderer<'a> {
             self.bank.desc("shade")
         };
         pipeline.image(view.family, "shade", shade);
+        solid.image(view.family,"shade",shade);
+        for p in specials.values(){p.image(view.family,"shade",shade);}
         if let Some(decals) = &self.decals {
             decals.pipelines[0].image(Family::DecalSummer, "shade", shade);
             decals.pipelines[1].image(Family::DecalWinter, "shade", shade);
@@ -2326,6 +2471,7 @@ impl<'a> MaterialRenderer<'a> {
         }
         if let Some(grass) = &self.grass {
             grass.pipeline.image(Family::Grass, "shade", shade);
+            grass.blades.image(Family::Grass,"shade",shade);
         }
         if let Some((passes, dynamic)) = actor_frame {
             let plan = extra.ok_or("actor frame needs surface plan")?.0;
@@ -2359,8 +2505,12 @@ impl<'a> MaterialRenderer<'a> {
                 self.bank.desc("mirror")
             };
             pipeline.image(view.family, "mirror", road);
+            solid.image(view.family,"mirror",road);
+            for p in specials.values(){p.image(view.family,"mirror",road);}
         } else {
             pipeline.image(view.family, "mirror", self.bank.desc("mirror"));
+            solid.image(view.family,"mirror",self.bank.desc("mirror"));
+            for p in specials.values(){p.image(view.family,"mirror",self.bank.desc("mirror"));}
         }
 
         if let Some(gpu) = self.mixed.as_mut() {
@@ -2394,7 +2544,7 @@ impl<'a> MaterialRenderer<'a> {
             } else {
                 &[]
             };
-            glass.prepare(self.ctx, mesh, ranges, shade, mirror)?;
+            glass.prepare(self.ctx, mesh, ranges, view.vp, shade, mirror)?;
         }
         self.depth_uniform
             .write_bytes(&lighting.depth_params().bytes)?;
@@ -2414,43 +2564,9 @@ impl<'a> MaterialRenderer<'a> {
         if !cached {
             self.shadow_key = None;
         }
-        let shadow_commands = if cached {
-            vec![]
-        } else {
-            mesh.commands(shadow_candidates)
+        let shadow_commands = if cached { vec![] } else {
+            compact_mesh_commands(mesh, shadow_candidates, lighting.light)
         };
-        if !shadow_commands.is_empty() {
-            if self
-                .shadow_culler
-                .as_ref()
-                .map_or(true, |c| c.capacity < shadow_commands.len())
-            {
-                self.shadow_culler = Some(ComputeCuller::new(
-                    self.ctx,
-                    shadow_commands.len().next_power_of_two(),
-                )?);
-            }
-            self.shadow_culler
-                .as_ref()
-                .unwrap()
-                .input
-                .write_candidates(&shadow_commands)?;
-        }
-        // Retain candidate/indirect buffer and pipeline across captures.
-        // A prior capture fence has completed before any overwrite.
-        if self
-            .culler
-            .as_ref()
-            .map_or(true, |c| c.capacity < candidates.len())
-        {
-            self.culler = Some(ComputeCuller::new(
-                self.ctx,
-                candidates.len().next_power_of_two(),
-            )?);
-        }
-        let culler = self.culler.as_ref().unwrap();
-        culler.input.write_candidates(&candidates)?;
-        let planes = PlaneSet::from_matrix(view.vp, ClipDepth::GlMinusOneToOne);
         let timer = if present.is_some() {
             self.timer.as_ref()
         } else {
@@ -2461,23 +2577,10 @@ impl<'a> MaterialRenderer<'a> {
                 if let Some(t) = timer {
                     t.begin(cmd);
                 }
-                culler.record_compute_on(
-                    cmd,
-                    &planes,
-                    candidates.len() as u32,
-                    crate::engine2::graph::Access::IndirectRead,
-                )?;
-                if let Some(glass) = &self.city_glass {
-                    glass.compute(cmd, &planes)?;
-                }
-                if let (Some(gpu), Some(layer)) = (&self.mixed, mixed) {
-                    gpu.compute(cmd, layer.plan.view)?;
-                }
-
                 let uniform_barrier = [vk::MemoryBarrier::default()
                     .src_access_mask(vk::AccessFlags::HOST_WRITE)
                     .dst_access_mask(
-                        vk::AccessFlags::UNIFORM_READ | vk::AccessFlags::VERTEX_ATTRIBUTE_READ,
+                        vk::AccessFlags::UNIFORM_READ | vk::AccessFlags::VERTEX_ATTRIBUTE_READ | vk::AccessFlags::INDEX_READ,
                     )];
                 d.cmd_pipeline_barrier(
                     cmd,
@@ -2493,27 +2596,6 @@ impl<'a> MaterialRenderer<'a> {
                 // Never reuse the camera's visibility list for shadows. Two
                 // independent indirect buffers, evaluated against light and camera.
                 if !cached {
-                    if let (Some(gpu), Some(_)) = (&self.mixed, mixed) {
-                        gpu.compute_shadow(cmd, lighting.light)?;
-                    }
-                    let shadow_culler = self
-                        .shadow_culler
-                        .as_ref()
-                        .filter(|_| !shadow_commands.is_empty());
-                    if let Some(c) = shadow_culler {
-                        let p = PlaneSet::from_matrix(lighting.light, ClipDepth::GlMinusOneToOne);
-                        c.record_compute_on(
-                            cmd,
-                            &p,
-                            shadow_commands.len() as u32,
-                            crate::engine2::graph::Access::IndirectRead,
-                        )?;
-                    }
-                    let max = if self.ctx.caps.multi_draw_indirect {
-                        self.ctx.caps.max_indirect_count.max(1) as usize
-                    } else {
-                        1
-                    };
                     let shadow_clear = [vk::ClearValue {
                         depth_stencil: vk::ClearDepthStencilValue {
                             depth: 1.,
@@ -2535,28 +2617,9 @@ impl<'a> MaterialRenderer<'a> {
                             .clear_values(&shadow_clear),
                         vk::SubpassContents::INLINE,
                     );
-                    if let Some(c) = shadow_culler {
-                        let p = &self.shadow_pipeline;
-                        d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, p.pipeline);
-                        d.cmd_bind_descriptor_sets(
-                            cmd,
-                            vk::PipelineBindPoint::GRAPHICS,
-                            p.layout,
-                            0,
-                            &[p.set],
-                            &[],
-                        );
-                        d.cmd_bind_vertex_buffers(cmd, 0, &[mesh.vertex.handle], &[0]);
-                        d.cmd_bind_index_buffer(cmd, mesh.index.handle, 0, mesh.index_type());
-                        for start in (0..shadow_commands.len()).step_by(max) {
-                            d.cmd_draw_indexed_indirect(
-                                cmd,
-                                c.output.handle,
-                                (start * size_of::<DrawCommand>()) as u64,
-                                (shadow_commands.len() - start).min(max) as u32,
-                                size_of::<DrawCommand>() as u32,
-                            );
-                        }
+                    if !shadow_commands.is_empty() {
+                        self.shadow_pipeline.bind(cmd);
+                        draw_compact(d, cmd, mesh, &shadow_commands);
                     }
                     if let (Some(gpu), Some(layer)) = (&self.mixed, mixed) {
                         gpu.draw_shadow(self.ctx, cmd, layer.mesh, &self.shadow_pipeline);
@@ -2639,22 +2702,7 @@ impl<'a> MaterialRenderer<'a> {
                     &[pipeline.set],
                     &[],
                 );
-                d.cmd_bind_vertex_buffers(cmd, 0, &[mesh.vertex.handle], &[0]);
-                d.cmd_bind_index_buffer(cmd, mesh.index.handle, 0, mesh.index_type());
-                let max = if self.ctx.caps.multi_draw_indirect {
-                    self.ctx.caps.max_indirect_count.max(1) as usize
-                } else {
-                    1
-                };
-                for start in (0..candidates.len()).step_by(max) {
-                    d.cmd_draw_indexed_indirect(
-                        cmd,
-                        culler.output.handle,
-                        (start * size_of::<DrawCommand>()) as u64,
-                        (candidates.len() - start).min(max) as u32,
-                        size_of::<DrawCommand>() as u32,
-                    );
-                }
+                draw_material(d,cmd,mesh,&candidates,pipeline,solid,specials);
                 if let (Some(gpu), Some(layer)) = (&self.mixed, mixed) {
                     if layer.plan.view.family == Family::City {
                         gpu.draw(self.ctx, cmd, layer.mesh);
@@ -2813,10 +2861,34 @@ impl<'a> MaterialRenderer<'a> {
     }
 }
 
+/// Procedural grass vertex IDs are pure functions of card/leaf, side and
+/// normalized segment level. Reuse the *same IDs* at duplicate corners and
+/// adjoining segments; not one leaf or triangle is removed.
+fn grass_indices()->[u16;228]{
+    let mut out=[0;228];
+    for card in 0..2{for (i,k) in [0,1,2,0,2,5].into_iter().enumerate(){out[card*6+i]=(card*6+k)as u16;}}
+    for blade in 0..12{
+        let base=12+blade*18;
+        let canonical=[0,1,2,0,2,5,5,2,8,5,8,11,11,8,14,11,14,17];
+        for(i,k)in canonical.into_iter().enumerate(){out[base+i]=(base+k)as u16;}
+    }
+    out
+}
+#[test]
+fn indexed_grass_preserves_card_leaf_side_and_segment_level(){
+    let corners=[(-1,0),(1,0),(1,1),(-1,0),(1,1),(-1,1)];
+    let key=|id:usize|if id<12{(id/6,corners[id%6].0,corners[id%6].1,0)}
+        else{((id-12)/18,corners[id%6].0,((id-12)%18/6)as i32+corners[id%6].1,1)};
+    let indices=grass_indices();
+    for(i,&id)in indices.iter().enumerate(){assert_eq!(key(i),key(id as usize));}
+    assert_eq!(indices.into_iter().collect::<std::collections::BTreeSet<_>>().len(),104);
+}
 // Bounded reusable instance buffer. One upload of visible 20-byte seeds,
 // at most two draws (near curved blade geometry and far alpha-tested tufts).
 struct GrassGpu<'a> {
     pipeline: Pipeline<'a>,
+    blades:Pipeline<'a>,
+    indices:Buffer<'a>,
     depth: Pipeline<'a>,
     depth_uniform: Buffer<'a>,
     caster_buffer: Buffer<'a>,
@@ -2847,6 +2919,10 @@ impl<'a> GrassGpu<'a> {
             bank,
             &uniform,
         )?;
+        let blades=Pipeline::solid(ctx,Family::Grass,target.pass,target.w,target.h,bank,&uniform)?;
+        let index_data=grass_indices();
+        let indices=Buffer::new(ctx,(index_data.len()*2)as u64,vk::BufferUsageFlags::INDEX_BUFFER)?;
+        indices.write_bytes(unsafe{std::slice::from_raw_parts(index_data.as_ptr().cast::<u8>(),index_data.len()*2)})?;
         let instances = Buffer::new(ctx, 4096 * 20, vk::BufferUsageFlags::VERTEX_BUFFER)?;
         let depth_uniform = Buffer::new(
             ctx,
@@ -2865,6 +2941,8 @@ impl<'a> GrassGpu<'a> {
         let caster_buffer = Buffer::new(ctx, 4096 * 20, vk::BufferUsageFlags::VERTEX_BUFFER)?;
         Ok(Self {
             pipeline,
+            blades,
+            indices,
             depth,
             depth_uniform,
             caster_buffer,
@@ -2922,7 +3000,8 @@ impl<'a> GrassGpu<'a> {
         let d = self.depth.d;
         self.depth.bind(cmd);
         d.cmd_bind_vertex_buffers(cmd, 0, &[self.caster_buffer.handle], &[0]);
-        d.cmd_draw(cmd, 216, self.casters, 12, 0);
+        d.cmd_bind_index_buffer(cmd,self.indices.handle,0,vk::IndexType::UINT16);
+        d.cmd_draw_indexed(cmd,216,self.casters,12,0,0);
     }
     unsafe fn record(&self, cmd: vk::CommandBuffer) {
         if self.total == 0 {
@@ -2933,9 +3012,11 @@ impl<'a> GrassGpu<'a> {
         d.cmd_bind_vertex_buffers(cmd, 0, &[self.instances.handle], &[0]);
         // Fine alpha-tested understory fills the spaces between individual
         // 3D curved blades; instanced silhouette remains at all distances.
-        d.cmd_draw(cmd, 12, self.total, 0, 0);
+        d.cmd_bind_index_buffer(cmd,self.indices.handle,0,vk::IndexType::UINT16);
+        d.cmd_draw_indexed(cmd,12,self.total,0,0,0);
         if self.near > 0 {
-            d.cmd_draw(cmd, 216, self.near, 12, 0);
+            self.blades.bind(cmd);
+            d.cmd_draw_indexed(cmd,216,self.near,12,0,0);
         }
     }
 }

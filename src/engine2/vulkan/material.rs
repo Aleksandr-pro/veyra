@@ -3,7 +3,7 @@
 //! maps, shader calculations, explicit uniform ABI, device-local assets and
 //! GPU draw commands. Sky and shadows share one lighting snapshot; real
 //! reflections, postprocessing and moving traffic remain future passes.
-use super::{err, ComputeCuller, Context, LabResult};
+use super::{err, Context, LabResult};
 use crate::engine2::culling::{Candidate, ClipDepth, DrawCommand, PlaneSet};
 use crate::{
     indexed::{self, Geometry},
@@ -579,6 +579,7 @@ fn world_pass_candidates(
         .atan()
         .sin_cos();
     let mut out = Vec::new();
+    let frustum = crate::visibility::Frustum::from_matrix(view.vp);
     for tile in &prepared.tiles {
         let parent = &tile.legacy;
         // Exact existing Ultra-quality parent tile LOD rules. GPU visibility
@@ -641,17 +642,36 @@ fn world_pass_candidates(
         } {
             continue;
         }
-        out.extend(
-            tile.chunks
-                .iter()
-                .filter(|c| match pass {
-                    1 => c.reflects_wet && c.bounds.projection(clip).1 >= 0.003,
-                    2 => c.bounds.hi.y >= 0.,
-                    3 => c.bounds.projection(clip).1 >= 0.012,
-                    _ => true,
-                })
-                .map(|c| Candidate::new(c.bounds.lo, c.bounds.hi, c.count as u32, c.first as u32)),
-        );
+        let clipped = |b: crate::visibility::Bounds, wet: bool| match pass {
+            1 => !wet || b.projection(clip).1 < 0.003,
+            2 => b.hi.y < 0.,
+            3 => b.projection(clip).1 < 0.012,
+            _ => false,
+        };
+        for chunk in &tile.chunks {
+            if clipped(chunk.bounds,chunk.reflects_wet) { continue; }
+            // For the color pass, reuse existing source microchunk bounds
+            // when the parent crosses a clip/frustum boundary. Shadow
+            // geometry instead uses the light's own frustum in compact draws.
+            if !depth && chunk.sub_count > 0 {
+                let Some(mask) = frustum.mask(chunk.bounds,63) else { continue; };
+                let boundary = match pass {
+                    1 => true,
+                    2 => chunk.bounds.lo.y < 0.,
+                    3 => chunk.bounds.projection(clip).0 < 0.012,
+                    _ => false,
+                };
+                if mask!=0 || boundary {
+                    for run in &prepared.micro_chunks[chunk.sub_first..chunk.sub_first+chunk.sub_count] {
+                        if frustum.mask(run.bounds,mask).is_some() && !clipped(run.bounds,run.reflects_wet) {
+                            out.push(Candidate::new(run.bounds.lo,run.bounds.hi,u32::from(run.count),run.first));
+                        }
+                    }
+                    continue;
+                }
+            }
+            out.push(Candidate::new(chunk.bounds.lo,chunk.bounds.hi,chunk.count as u32,chunk.first as u32));
+        }
     }
     out
 }

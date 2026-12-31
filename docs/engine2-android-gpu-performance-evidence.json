@@ -1,0 +1,39 @@
+{
+  "stage": "Android GPU performance 1",
+  "physical_prior_test": {
+    "device": "Samsung Galaxy A15",
+    "city_display_fps_120s": 5.9,
+    "city_p99_ms": 299.6,
+    "city_jank_fraction": 1.0,
+    "city_gpu_ms": 131.6,
+    "coast_gpu_ms": 209.7,
+    "coast_submit_fps": 4.4,
+    "balance_internal_extent": [
+      1755,
+      810
+    ],
+    "screen": [
+      2340,
+      1080
+    ]
+  },
+  "test_count": 228,
+  "regression_frames_exact": 64,
+  "city_frames_exact": 6,
+  "city_glass_frames_exact": 6,
+  "live_wsi_presents": 37,
+  "validation_errors": 0,
+  "draw_measurements": [
+    "MOBILE_DRAWS extent=1040x520 DrawSummary { source_commands: 1020, emitted_commands: 304, triangles: 127562, solid_triangles: 71623, specialized_triangles: 0 }",
+    "MOBILE_DRAWS extent=1229x567 DrawSummary { source_commands: 5948, emitted_commands: 424, triangles: 92312, solid_triangles: 77532, specialized_triangles: 78 }"
+  ],
+  "software_gpu_profiles": [
+    "GPU_PROFILE extent=1040x520 gpu_samples=14 static_cache_hits=13 gpu_total_mean_us=160532.2 gpu_total_max_us=271695.3 gpu_total_p50_us=151646.3 gpu_total_p95_us=271695.3 gpu_first_us=271695.3 static_shadow_cull_mean_us=1771.0 dynamic_shadow_mean_us=10514.0 reflections_mean_us=17639.8 main_scene_mean_us=116442.4 post_hud_mean_us=12291.3 display_mean_us=1873.7",
+    "GPU_PROFILE extent=1229x567 gpu_samples=23 static_cache_hits=21 gpu_total_mean_us=144169.0 gpu_total_max_us=257237.6 gpu_total_p50_us=147090.6 gpu_total_p95_us=220772.8 gpu_first_us=220772.8 static_shadow_cull_mean_us=1573.6 dynamic_shadow_mean_us=8386.5 reflections_mean_us=17704.7 main_scene_mean_us=99276.3 post_hud_mean_us=15074.1 display_mean_us=2153.8"
+  ],
+  "apk_bytes": 27465035,
+  "apk_sha256": "fddcc4130ffd6a50e6661e1f82a36217d67257735ba456733fdfc2eed4d6dea1",
+  "apk_package": "kz.veyra.drive.preview.v097_a15_gpu_opt_20261231",
+  "physical_candidate_test": false,
+  "release": false
+}

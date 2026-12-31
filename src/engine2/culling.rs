@@ -93,6 +93,44 @@ impl PlaneSet {
             .collect()
     }
 }
+/// Compact only provably visible contiguous index intervals. Retains source
+/// primitive order, base vertex and instance identity. Mobile GPUs no longer
+/// have to consume thousands of indirect zero-count commands or wait on a
+/// compute-to-indirect barrier for CPU-resident bounds.
+pub fn compact_commands(planes: &PlaneSet, candidates: &[Candidate]) -> Vec<DrawCommand> {
+    let mut out: Vec<DrawCommand> = Vec::with_capacity(candidates.len().min(256));
+    for c in candidates {
+        if c.index_count == 0 || !planes.visible(c) { continue; }
+        if let Some(last) = out.last_mut() {
+            if last.vertex_offset == c.vertex_offset
+                && last.first_instance == c.first_instance
+                && last.first_index.checked_add(last.index_count) == Some(c.first_index)
+            {
+                if let Some(n) = last.index_count.checked_add(c.index_count) {
+                    last.index_count = n;
+                    continue;
+                }
+            }
+        }
+        out.push(DrawCommand { index_count: c.index_count, instance_count: 1,
+            first_index: c.first_index, vertex_offset: c.vertex_offset, first_instance: c.first_instance });
+    }
+    out
+}
+#[test]
+fn compact_keeps_visible_index_identity_and_order() {
+    let p = PlaneSet::from_matrix(Mat4::IDENTITY, ClipDepth::GlMinusOneToOne);
+    let mut commands = (0..12).map(|i| Candidate::new(Vec3::splat(-0.5),Vec3::splat(0.5),3,i*3)).collect::<Vec<_>>();
+    commands[3].min = [10.,10.,10.,0.]; commands[3].max = [11.,11.,11.,0.];
+    commands[7].vertex_offset = 65536;
+    commands[8].first_instance = 1;
+    commands[10].first_index = 99;
+    let expand = |v: Vec<DrawCommand>| v.into_iter().flat_map(|x| (x.first_index..x.first_index+x.index_count).map(move|i|(i,x.vertex_offset,x.first_instance))).collect::<Vec<_>>();
+    let compact = compact_commands(&p,&commands);
+    assert!(compact.len() < commands.len());
+    assert_eq!(expand(compact),expand(p.commands(&commands)));
+}
+
 impl Candidate {
     pub fn new(lo: Vec3, hi: Vec3, index_count: u32, first_index: u32) -> Self {
         Self {

@@ -64,7 +64,7 @@ pub(crate) struct Metro {
 }
 // A convex shadow volume behind the actual opaque facade. Reject only
 // boxes fully inside all five planes. Disabled in shadow and mirrored views.
-fn occluder(v: [Vec3; 4], eye: Vec3) -> [Vec4; 5] {
+pub(super) fn occluder(v: [Vec3; 4], eye: Vec3) -> [Vec4; 5] {
     let c = (v[0] + v[2]) * 0.5;
     std::array::from_fn(|i| {
         let (p, d, inside) = if i == 4 {

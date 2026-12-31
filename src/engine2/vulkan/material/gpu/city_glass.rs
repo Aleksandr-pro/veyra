@@ -4,8 +4,7 @@
 use super::*;
 pub(super) struct CityGlassGpu<'a> {
     pipeline: Pipeline<'a>,
-    culler: Option<ComputeCuller<'a>>,
-    count: usize,
+    commands: Vec<DrawCommand>,
 }
 impl<'a> CityGlassGpu<'a> {
     pub fn new(
@@ -27,75 +26,28 @@ impl<'a> CityGlassGpu<'a> {
         )?;
         Ok(Self {
             pipeline,
-            culler: None,
-            count: 0,
+            commands: vec![],
         })
     }
     pub fn prepare(
         &mut self,
-        ctx: &'a Context,
+        _ctx: &'a Context,
         mesh: &GpuMesh<'a>,
         ranges: &[Candidate],
+        vp: Mat4,
         shade: vk::DescriptorImageInfo,
         mirror: vk::DescriptorImageInfo,
     ) -> LabResult<()> {
-        self.count = 0;
-        if ranges.is_empty() {
-            return Ok(());
-        }
-        let commands = mesh.commands(ranges);
-        if commands.is_empty() {
-            return Ok(());
-        }
-        self.pipeline.image(Family::CityContact, "shade", shade);
-        self.pipeline.image(Family::CityContact, "mirror", mirror);
-        if self
-            .culler
-            .as_ref()
-            .is_none_or(|c| c.capacity < commands.len())
-        {
-            self.culler = Some(ComputeCuller::new(ctx, commands.len().next_power_of_two())?);
-        }
-        self.culler
-            .as_ref()
-            .unwrap()
-            .input
-            .write_candidates(&commands)?;
-        self.count = commands.len();
-        Ok(())
-    }
-    pub unsafe fn compute(&self, cmd: vk::CommandBuffer, planes: &PlaneSet) -> LabResult<()> {
-        if self.count > 0 {
-            self.culler.as_ref().unwrap().record_compute_on(
-                cmd,
-                planes,
-                self.count as u32,
-                crate::engine2::graph::Access::IndirectRead,
-            )?;
+        self.commands = compact_mesh_commands(mesh,ranges,vp);
+        if !self.commands.is_empty() {
+            self.pipeline.image(Family::CityContact,"shade",shade);
+            self.pipeline.image(Family::CityContact,"mirror",mirror);
         }
         Ok(())
     }
     pub unsafe fn draw(&self, ctx: &Context, cmd: vk::CommandBuffer, mesh: &GpuMesh<'_>) {
-        if self.count == 0 {
-            return;
-        }
+        if self.commands.is_empty() { return; }
         self.pipeline.bind(cmd);
-        let d = &ctx.device;
-        d.cmd_bind_vertex_buffers(cmd, 0, &[mesh.vertex.handle], &[0]);
-        d.cmd_bind_index_buffer(cmd, mesh.index.handle, 0, mesh.index_type());
-        let max = if ctx.caps.multi_draw_indirect {
-            ctx.caps.max_indirect_count.max(1) as usize
-        } else {
-            1
-        };
-        for start in (0..self.count).step_by(max) {
-            d.cmd_draw_indexed_indirect(
-                cmd,
-                self.culler.as_ref().unwrap().output.handle,
-                (start * size_of::<DrawCommand>()) as u64,
-                (self.count - start).min(max) as u32,
-                size_of::<DrawCommand>() as u32,
-            );
-        }
+        draw_compact(&ctx.device,cmd,mesh,&self.commands);
     }
 }

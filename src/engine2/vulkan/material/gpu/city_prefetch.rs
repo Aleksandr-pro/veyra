@@ -8,7 +8,7 @@ use std::sync::{
     mpsc, Arc,
 };
 pub(super) type Key = (usize, u8);
-pub(super) type Data = (Geometry, Vec<Candidate>, Vec<Candidate>);
+pub(super) type Data = (Geometry, Vec<Candidate>, Vec<Candidate>, crate::visibility::Bounds, Vec<[Vec3;4]>);
 const REQUESTS: usize = 6;
 const READY_BYTES: usize = 24 * 1024 * 1024;
 const READY_COUNT: usize = 12;
@@ -16,6 +16,7 @@ fn bytes(d: &Data) -> usize {
     d.0.vertices.capacity() * size_of::<Vertex>()
         + d.0.indices.capacity() * size_of::<u32>()
         + (d.1.capacity() + d.2.capacity()) * size_of::<Candidate>()
+        + d.4.capacity()*size_of::<[Vec3;4]>()
 }
 pub(super) struct CityPrefetch {
     tx: mpsc::SyncSender<Key>,
@@ -136,5 +137,8 @@ fn cpu_prefetch_equals_the_source_generator_byte_for_byte() {
     assert_eq!(data.0.indices, expected.0.indices);
     assert_eq!(data.1, expected.1);
     assert_eq!(data.2, expected.2);
+    assert_eq!(data.3.lo,expected.3.lo);
+    assert_eq!(data.3.hi,expected.3.hi);
+    assert_eq!(data.4,expected.4);
     assert_eq!(p.ready_bytes, 0);
 }

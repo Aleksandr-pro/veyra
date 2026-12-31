@@ -59,6 +59,10 @@ struct Resident {
     pages: Vec<indexed::IndexPage>,
     ranges: Vec<Candidate>,
     glass: Vec<Candidate>,
+    bounds: crate::visibility::Bounds,
+    walls: Vec<[Vec3;4]>,
+    cutouts: Vec<Range<u32>>,
+    materials:Vec<MaterialRun>,
 }
 #[derive(Default, Clone, Copy, Debug)]
 pub(in crate::engine2::vulkan::material) struct CityStats {
@@ -75,11 +79,48 @@ pub(in crate::engine2::vulkan::material) struct CityStats {
     pub resident_bytes: usize,
     pub capacity_bytes: usize,
 }
+struct CitySector {
+    range: Range<usize>,
+    tier: u8,
+    distance: f32,
+    bounds: crate::visibility::Bounds,
+    walls: Vec<[Vec3;4]>,
+}
 pub(in crate::engine2::vulkan::material) struct CityFrame {
     pub ranges: Vec<Candidate>,
     pub distances: Vec<f32>,
     pub glass: Vec<Candidate>,
     pub changed: bool,
+    sectors: Vec<CitySector>,
+}
+impl CityFrame {
+    /// Original opaque facade volumes, near-to-far, main view only. Never
+    /// apply the camera's occlusion result to shadows, mirrors or glass.
+    pub fn visible_opaque(&self, view: View) -> Vec<Candidate> {
+        let f = crate::visibility::Frustum::from_matrix(view.vp);
+        let mut masks = Vec::<[Vec4;5]>::with_capacity(24);
+        let mut out = Vec::new();
+        for sector in &self.sectors {
+            let b=sector.bounds.padded(0.35);
+            if f.classify(b)==crate::visibility::Visibility::Outside { continue; }
+            let behind=|b:crate::visibility::Bounds, m:&[Vec4;5]|m.iter().all(|&p|b.projection(p).0>0.16);
+            if sector.distance>190. && masks.iter().any(|m|behind(b,m)) { continue; }
+            let relevant=masks.iter().filter(|m|sector.distance>190.&&m.iter().all(|&p|b.projection(p).1>0.16)).collect::<Vec<_>>();
+            out.extend(self.ranges[sector.range.clone()].iter().copied().filter(|c|{
+                let b=crate::visibility::Bounds{lo:Vec3::new(c.min[0],c.min[1],c.min[2]),hi:Vec3::new(c.max[0],c.max[1],c.max[2])};
+                !relevant.iter().any(|m|behind(b,m))
+            }));
+            if sector.tier==2 {
+                for &wall in &sector.walls {
+                    if masks.len()>=24 { break; }
+                    if (wall[0]+wall[2]).xz().distance_squared(view.eye.xz()*2.)<170.*170. {
+                        masks.push(crate::meridian::engine2_occluder(wall,view.eye));
+                    }
+                }
+            }
+        }
+        out
+    }
 }
 #[derive(Default)]
 pub(in crate::engine2::vulkan::material) struct CityArena<'a> {
@@ -262,7 +303,7 @@ impl<'a> CityArena<'a> {
                 continue;
             }
             let data = self.prefetch.as_mut().and_then(|p| p.take((id, tier)));
-            let (g, mut ranges, mut glass) = if let Some(data) = data {
+            let (g, mut ranges, mut glass, bounds, walls) = if let Some(data) = data {
                 self.stats.prefetch_hits += 1;
                 data
             } else {
@@ -278,6 +319,8 @@ impl<'a> CityArena<'a> {
             let verts = self.vslots.alloc(g.vertices.len(), 16384);
             let padded = rotated.len().next_multiple_of(2);
             let inds = self.islots.alloc(padded, 65536);
+            let cutouts=mesh_cutouts(&g,inds.start.try_into().map_err(err)?);
+            let materials=mesh_material_runs(&g,inds.start.try_into().map_err(err)?);
             // Packed indices are page-local; retain exactly the original triangle order.
             let vo = staging.len();
             staging.extend_from_slice(vertex_bytes(&g.vertices));
@@ -323,6 +366,10 @@ impl<'a> CityArena<'a> {
                     pages,
                     ranges,
                     glass,
+                    bounds,
+                    walls,
+                    cutouts,
+                    materials,
                 },
             ));
         }
@@ -344,6 +391,8 @@ impl<'a> CityArena<'a> {
                 vertex,
                 index,
                 pages: Some(vec![]),
+                cutout_runs: vec![],
+                material_runs: vec![],
                 bytes: 0,
                 index_bytes: 0,
             });
@@ -444,6 +493,10 @@ impl<'a> CityArena<'a> {
                 .collect::<Vec<_>>();
             pages.sort_unstable_by_key(|p| p.first);
             m.pages = Some(pages);
+            m.cutout_runs=self.residents.values().flat_map(|r|r.cutouts.iter().cloned()).collect();
+            m.cutout_runs.sort_unstable_by_key(|r|r.start);
+            m.material_runs=self.residents.values().flat_map(|r|r.materials.iter().cloned()).collect();
+            m.material_runs.sort_unstable_by_key(|r|r.range.start);
             m.index_bytes = self.residents.values().map(|r| r.indices.len() * 2).sum();
             m.bytes = m.index_bytes
                 + self
@@ -463,6 +516,7 @@ impl<'a> CityArena<'a> {
         let mut ranges = Vec::new();
         let mut distances = Vec::new();
         let mut glass = vec![];
+        let mut sectors=vec![];
         for &(id, _, d) in specs.iter().rev() {
             let r = self.residents.get(&id).ok_or("city glass sector missing")?;
             if r.tier >= 1 && d <= 430. {
@@ -474,6 +528,7 @@ impl<'a> CityArena<'a> {
                 .residents
                 .get(&id)
                 .ok_or("city sector missing after upload")?;
+            sectors.push(CitySector{range:ranges.len()..ranges.len()+r.ranges.len(),tier:r.tier,distance:d,bounds:r.bounds,walls:r.walls.clone()});
             ranges.extend_from_slice(&r.ranges);
             distances.extend(std::iter::repeat(d).take(r.ranges.len()));
         }
@@ -482,6 +537,7 @@ impl<'a> CityArena<'a> {
             distances,
             glass,
             changed,
+            sectors,
         })
     }
     pub(super) fn set_generation(&mut self, generation: u64) {

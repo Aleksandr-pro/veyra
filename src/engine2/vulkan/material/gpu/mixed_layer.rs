@@ -9,84 +9,22 @@ pub(in crate::engine2::vulkan::material) struct MixedInput<'b, 'a> {
     pub plan: &'b FramePlan,
 }
 #[derive(Default)]
-struct Draws<'a> {
-    culler: Option<ComputeCuller<'a>>,
-    count: usize,
-}
-impl<'a> Draws<'a> {
-    fn prepare(
-        &mut self,
-        ctx: &'a Context,
-        mesh: &GpuMesh<'a>,
-        ranges: &[Candidate],
-    ) -> LabResult<()> {
-        self.count = 0;
-        if ranges.is_empty() {
-            return Ok(());
-        }
-        let candidates = mesh.commands(ranges);
-        if candidates.is_empty() {
-            return Ok(());
-        }
-        if self
-            .culler
-            .as_ref()
-            .is_none_or(|c| c.capacity < candidates.len())
-        {
-            self.culler = Some(ComputeCuller::new(
-                ctx,
-                candidates.len().next_power_of_two(),
-            )?)
-        }
-        self.culler
-            .as_ref()
-            .unwrap()
-            .input
-            .write_candidates(&candidates)?;
-        self.count = candidates.len();
-        Ok(())
+struct Draws { commands: Vec<DrawCommand> }
+impl Draws {
+    fn prepare(&mut self, mesh:&GpuMesh<'_>, ranges:&[Candidate], vp:Mat4) {
+        self.commands = compact_mesh_commands(mesh,ranges,vp);
     }
-    unsafe fn compute(&self, cmd: vk::CommandBuffer, planes: &PlaneSet) -> LabResult<()> {
-        if self.count > 0 {
-            self.culler.as_ref().unwrap().record_compute_on(
-                cmd,
-                planes,
-                self.count as u32,
-                crate::engine2::graph::Access::IndirectRead,
-            )?;
-        }
-        Ok(())
-    }
-    unsafe fn draw(&self, ctx: &Context, cmd: vk::CommandBuffer, mesh: &GpuMesh<'_>) {
-        if self.count == 0 {
-            return;
-        }
-        let d = &ctx.device;
-        d.cmd_bind_vertex_buffers(cmd, 0, &[mesh.vertex.handle], &[0]);
-        d.cmd_bind_index_buffer(cmd, mesh.index.handle, 0, mesh.index_type());
-        let max = if ctx.caps.multi_draw_indirect {
-            ctx.caps.max_indirect_count.max(1) as usize
-        } else {
-            1
-        };
-        for start in (0..self.count).step_by(max) {
-            d.cmd_draw_indexed_indirect(
-                cmd,
-                self.culler.as_ref().unwrap().output.handle,
-                (start * size_of::<DrawCommand>()) as u64,
-                (self.count - start).min(max) as u32,
-                size_of::<DrawCommand>() as u32,
-            );
-        }
+    unsafe fn draw(&self, ctx:&Context, cmd:vk::CommandBuffer, mesh:&GpuMesh<'_>) {
+        draw_compact(&ctx.device,cmd,mesh,&self.commands);
     }
 }
 pub(super) struct LayerGpu<'a> {
     uniform: Buffer<'a>,
     pipelines: [Pipeline<'a>; 2],
     glass_pipeline: Pipeline<'a>,
-    opaque: Draws<'a>,
-    glass: Draws<'a>,
-    shadow: Draws<'a>,
+    opaque: Draws,
+    glass: Draws,
+    shadow: Draws,
     family: Family,
 }
 impl<'a> LayerGpu<'a> {
@@ -120,7 +58,7 @@ impl<'a> LayerGpu<'a> {
     }
     pub fn prepare(
         &mut self,
-        ctx: &'a Context,
+        _ctx: &'a Context,
         layer: &MixedInput<'_, 'a>,
         job: Option<&ReflectionJob>,
         main: bool,
@@ -138,58 +76,47 @@ impl<'a> LayerGpu<'a> {
         p.image(self.family, "shade", shade);
         p.image(self.family, "mirror", mirror);
         self.opaque.prepare(
-            ctx,
             layer.mesh,
             job.map_or(layer.candidates, |j| j.candidates.as_slice()),
-        )?;
+            view.vp,
+        );
         if main && self.family == Family::City {
             self.glass_pipeline
                 .image(Family::CityContact, "shade", shade);
             self.glass_pipeline
                 .image(Family::CityContact, "mirror", mirror);
-            self.glass.prepare(ctx, layer.mesh, layer.glass)?;
+            self.glass.prepare(layer.mesh, layer.glass, view.vp);
         } else {
-            self.glass.count = 0;
+            self.glass.commands.clear();
         }
         if main {
-            self.shadow.prepare(ctx, layer.mesh, layer.shadows)?;
+            self.shadow.prepare(layer.mesh, layer.shadows, layer.plan.light.light);
         } else {
-            self.shadow.count = 0;
+            self.shadow.commands.clear();
         }
         Ok(())
     }
     pub fn set_shade(&self, shade: vk::DescriptorImageInfo) {
         self.pipelines[usize::from(self.family == Family::City)].image(self.family, "shade", shade);
-        if self.glass.count > 0 {
+        if !self.glass.commands.is_empty() {
             self.glass_pipeline
                 .image(Family::CityContact, "shade", shade);
         }
     }
     pub fn clear(&mut self) {
-        self.opaque.count = 0;
-        self.glass.count = 0;
-        self.shadow.count = 0;
-    }
-    pub unsafe fn compute(&self, cmd: vk::CommandBuffer, view: View) -> LabResult<()> {
-        let planes = PlaneSet::from_matrix(view.vp, ClipDepth::GlMinusOneToOne);
-        self.opaque.compute(cmd, &planes)?;
-        self.glass.compute(cmd, &planes)
-    }
-    pub unsafe fn compute_shadow(&self, cmd: vk::CommandBuffer, light: Mat4) -> LabResult<()> {
-        self.shadow.compute(
-            cmd,
-            &PlaneSet::from_matrix(light, ClipDepth::GlMinusOneToOne),
-        )
+        self.opaque.commands.clear();
+        self.glass.commands.clear();
+        self.shadow.commands.clear();
     }
     pub unsafe fn draw(&self, ctx: &Context, cmd: vk::CommandBuffer, mesh: &GpuMesh<'_>) {
-        if self.opaque.count == 0 {
+        if self.opaque.commands.is_empty() {
             return;
         }
         self.pipelines[usize::from(self.family == Family::City)].bind(cmd);
         self.opaque.draw(ctx, cmd, mesh);
     }
     pub unsafe fn draw_glass(&self, ctx: &Context, cmd: vk::CommandBuffer, mesh: &GpuMesh<'_>) {
-        if self.glass.count == 0 {
+        if self.glass.commands.is_empty() {
             return;
         }
         self.glass_pipeline.bind(cmd);
@@ -202,7 +129,7 @@ impl<'a> LayerGpu<'a> {
         mesh: &GpuMesh<'_>,
         pipeline: &Pipeline<'_>,
     ) {
-        if self.shadow.count == 0 {
+        if self.shadow.commands.is_empty() {
             return;
         }
         pipeline.bind(cmd);

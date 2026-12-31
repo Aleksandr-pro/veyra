@@ -859,7 +859,7 @@ impl Hud {
                 let display=d.display_fps.map_or("N/A".into(),|f|format!("{f:.1} FPS"));
                 let gpu=d.gpu_ms.map_or("-".into(),|ms|format!("{ms:.1} MS"));
                 let p95=d.display_p95_ms.map_or("N/A".into(),|ms|format!("{ms:.1} MS"));
-                self.rounded(vec2(w-240.,156.),vec2(420.,103.),12.,0xd5111b24,0xd5111b24);
+                self.rounded(vec2(w-240.,179.),vec2(420.,149.),12.,0xd5111b24,0xd5111b24);
                 self.right_text(&format!("VULKAN | DISPLAY {display}"),w-42.,120.,13.,WHITE);
                 self.right_text(&format!("SUBMIT {submit} FPS | GPU {gpu}"),w-42.,140.,13.,WHITE);
                 self.right_text(&format!("P95 {p95} | {}×{} / {}×{} | S{}",d.scene.0,d.scene.1,d.screen.0,d.screen.1,d.shadow_size),w-42.,160.,11.,WHITE);
@@ -869,6 +869,10 @@ impl Hud {
                     self.right_text(&format!("DISPLAY TEST {:.0}/120 S",t),w-42.,180.,11.,WHITE);
                 }else{
                     self.right_text("DISPLAY TEST N/A",w-42.,180.,11.,SOFT);
+                }
+                if let Some([stat,dyn_shadow,refl,main,post,display])=d.pass_ms{
+                    self.right_text(&format!("SHADOW {:.1}+{:.1} | REFLECT {:.1} MS",stat,dyn_shadow,refl),w-42.,201.,11.,WHITE);
+                    self.right_text(&format!("SCENE {:.1} | POST {:.1} | OUT {:.1} MS",main,post,display),w-42.,221.,11.,WHITE);
                 }
                 return;
             }
