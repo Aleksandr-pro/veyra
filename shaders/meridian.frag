@@ -511,6 +511,65 @@ void main(){
     rough=mix(clamp(.43+.43*bump.b+.24*rust,.40,.91),.29,wet*.68);
     metal=m==182?.18:.36;
     albedo*=1.-wet*.12;
+ }else if(m==190){
+    // Marine concrete: shot-blast aggregate / salt, vertical rain runs and
+    // a tide line, not solid brown paint. Reuses the existing concrete scan.
+    vec2 metric=up?uv:vec2(abs(N.x)>.7?xyz.z:xyz.x,xyz.y);
+    vec3 scan=texture(scans,vec3(metric/2.71,18.)).rgb;
+    vec3 bump=texture(normalMap,vec3(metric/2.71,18.)).rgb;
+    float lightness=dot(scan,vec3(.22,.68,.10));
+    float broad=texture(variation,metric*.21).r;
+    float streak=texture(variation,metric*vec2(1.7,.095)).b;
+    albedo=mix(base*(.70+.52*lightness),scan,.52)*(.90+.19*broad);
+    if(up){
+        // Large slab-to-slab aggregate variation and traffic staining.
+        // De-correlate the repeated source scan so it does not read as a grid.
+        float slab=texture(variation,uv*.026).r;
+        float patches=texture(variation,uv*.066).b;
+        float worn=smoothstep(.36,.81,slab*.64+patches*.42);
+        albedo=mix(base*(.66+.42*lightness),scan*.83,.47)*(.80+.24*slab);
+        albedo=mix(albedo,albedo*vec3(.59,.62,.61),worn*.46);
+    }
+    float joint=up?min(abs(fract(metric.x/5.5)-.5),abs(fract(metric.y/5.5)-.5)):
+                   abs(fract(metric.x/4.6)-.5);
+    float seam=(1.-smoothstep(.003,.006+fp*.12,joint))*(1.-smoothstep(.06,.30,fp));
+    albedo*=1.-seam*.32;
+    if(!up){
+        float tide=1.-smoothstep(.5,2.05,xyz.y+.27*(broad-.5));
+        float algae=(1.-smoothstep(.25,1.29,xyz.y))*(.28+.72*broad);
+        float runs=smoothstep(.45,.82,streak)*(.35+.65*smoothstep(1.,5.9,xyz.y));
+        albedo*=1.-.23*runs;
+        albedo=mix(albedo,vec3(.16,.22,.16),algae*.57);
+        albedo*=1.-.30*tide;
+        rough=mix(.82,.53,tide);
+    }else{rough=mix(clamp(bump.b,.52,.96),.48,wet*.6);film=wet*.16;}
+    vec3 u=up?vec3(1.,0.,0.):normalize(vec3(-N.z,0.,N.x)+vec3(.00001));
+    vec3 v=normalize(cross(N,u));vec2 micro=(bump.xy*2.-1.)*(up?.17:.31);
+    N=normalize(N+u*micro.x+v*micro.y);
+    albedo*=1.-.16*wet;metal=.015;ao=.96;
+ }else if(m==191){
+    // Worn elastomer and UHMW shield, with muted rather than metallic highlights.
+    float scuff=texture(grain,wall*12.).r;
+    float field=texture(variation,wall*.87).r;
+    albedo=base*(.68+.38*scuff+.22*field);
+    albedo=mix(albedo,vec3(.25,.25,.235),smoothstep(.68,.88,field)*.16);
+    rough=mix(.89,.50,wet*.57);metal=0.;ao=.92;
+ }else if(m==192||m==194){
+    // Timber deck boards: oriented grain, staggered end joints and wet relief.
+    vec2 metric=up?(m==192?uv:uv.yx):wall;
+    vec3 boards=texture(scans,vec3(metric*vec2(.7,1.1),0.)).rgb;
+    vec3 bump=texture(normalMap,vec3(metric*vec2(.7,1.1),0.)).rgb;
+    float row=floor(metric.y/.215);
+    float seam=min(abs(fract(metric.y/.215)-.5)*.215,
+       abs(fract((metric.x+mod(row,3.)*.72)/2.75)-.5)*2.75);
+    float gap=(1.-smoothstep(.0035,.012+fp,seam))*(1.-smoothstep(.03,.13,fp));
+    albedo=mix(base,boards,.72)*(.87+.23*hash(vec2(row,11.)))*(1.-gap*.61);
+    vec2 grad=(bump.xy*2.-1.)*.25;
+    N=normalize(N+vec3(m==192?grad.x:grad.y,0.,m==192?grad.y:grad.x));
+    rough=mix(.80,.46,wet*.70);ao=1.-gap*.14;metal=0.;albedo*=1.-.22*wet;
+ }else if(m==193){
+    float strand=texture(grain,wall*70.).r;
+    albedo=base*(.72+.36*strand);rough=.94;metal=0.;
  }else if(m==185||m==186||m==188||m==189){
     // Real painted structural steel, galvanised mechanical parts and
     // grated walkways. Reuse the existing CC0 scans; no added texture
@@ -889,7 +948,7 @@ void main(){
  // Floodlights share actual model fixture coordinates. Limit light
  // to crane materials and adjacent concrete quay; old world and buildings
  // never evaluate the new loop.
- if((m>=185&&m<=189||m==112)&&dusk>.02&&dist<132.){
+ if((m>=185&&m<=194||m==112)&&dusk>.02&&dist<132.){
     for(int i=0;i<4;i++){
         if(craneLamps[i].w<=0.)continue;
         vec3 q=craneLamps[i].xyz-xyz;

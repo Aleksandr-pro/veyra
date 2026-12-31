@@ -732,6 +732,30 @@ fn main() {
                 }
             }
         }
+        if mode.starts_with("harbor-") {
+            // Inspection camera via the shipped hood perspective. Poses on
+            // visual docks are capture-only, never available as travel pins.
+            let (p,yaw,ride,preset)=match mode {
+                "harbor-road"=>(glam::vec2(-903.,-2384.),-1.10,6.,2),
+                "harbor-berth"=>(glam::vec2(-965.,-2340.),-0.22,6.,2),
+                "harbor-face"=>(glam::vec2(-986.,-2385.),1.58,2.8,2),
+                "harbor-face-angle"=>(glam::vec2(-986.,-2403.),2.04,2.8,2),
+                "harbor-night"=>(glam::vec2(-965.,-2340.),-0.22,6.,4),
+                "harbor-rain"=>(glam::vec2(-965.,-2340.),-0.22,6.,5),
+                "harbor-marina"=>(glam::vec2(27.,-1368.),3.38,6.,2),
+                "harbor-pontoon"=>(glam::vec2(21.5,-1344.),3.10,1.36,2),
+                _=>panic!("unknown harbor inspection pose"),
+            };
+            game.climate.preset(preset);game.world.city_wet=game.climate.film;
+            if mode=="harbor-road"{
+                game.car=physics::Car::on_surface(&game.world,p,yaw);
+                for _ in 0..180{game.advance(physics::DT);}
+            }else{
+                game.car=physics::Car::on_surface(&game.world,p,yaw);
+                game.car.ride.initialize([ride;4]);
+                for _ in 0..3{game.key(6,true);game.key(6,false);}
+            }
+        }
         if mode.starts_with("meridian-") {
             game.key(14,true);
             let preset=match mode{

@@ -4,7 +4,6 @@ use super::*;
 const STONE: u32 = (112 << 24) | 0xbdbab1;
 const IRON: u32 = (113 << 24) | 0x305361;
 const WARM: u32 = (119 << 24) | 0xffdfaf;
-const ICE: u32 = (119 << 24) | 0x6fe7ff;
 const TILE: u32 = (127 << 24) | 0xd3c9ba;
 const RED: u32 = (113 << 24) | 0xd64b24;
 const WHITE: u32 = (113 << 24) | 0xeee8e1;
@@ -70,47 +69,12 @@ pub(super) fn crane_lamps()->Vec<Vec3>{
     lights
 }
 
-fn fascia(m: &mut Mesh, a: Vec3, b: Vec3, lod: u8) {
-    m.quad(a - Y * 8., b - Y * 8., b, a, tint(STONE, 0.58));
-    if lod > 0 {
-        m.beam(a - Y * 0.19, b - Y * 0.19, 0.31, 0.37, STONE);
-        m.beam(a - Y * 0.41, b - Y * 0.41, 0.23, 0.072, ICE);
-    }
-}
-
 fn guard(m: &mut Mesh, q: &Quay, lod: u8) {
-    let Quay { a, b, n, .. } = *q;
+    let Quay { a, b, n, idx } = *q;
     let t = (b - a).normalize();
-    m.beam(a + Y * 0.31, b + Y * 0.31, 0.36, 0.62, STONE);
-    if lod == 0 {
-        return;
-    }
-    m.beam(a + Y * 1.05, b + Y * 1.05, 0.16, 0.11, IRON);
-    let count = (a.distance(b) / 4.).ceil() as usize;
-    for i in 0..count {
-        let p = a.lerp(b, (i as f32 + 0.5) / count as f32);
-        if lod == 2 {
-            m.block(p + Y * 0.81, vec3(0.105, 0.41, 0.105), IRON);
-            if i % 2 == 0 {
-                let v = p + Y * 0.47 - n * 0.194;
-                m.quad(
-                    v - t * 0.24,
-                    v + t * 0.24,
-                    v + t * 0.24 + Y * 0.07,
-                    v - t * 0.24 + Y * 0.07,
-                    WARM,
-                );
-            }
-        } else {
-            m.quad(
-                p - t * 0.08,
-                p + t * 0.08,
-                p + t * 0.08 + Y,
-                p - t * 0.08 + Y,
-                IRON,
-            );
-        }
-    }
+    let port=(n == -X && idx <= 0)||(n == -Z && idx <= -4);
+    harbor::guard(m,a,b,n,lod,port);
+    if lod == 0 { return; }
     for u in [0.16, 0.5, 0.84] {
         let p = a.lerp(b, u);
         let foot = p + n * 2.15;
@@ -164,7 +128,7 @@ pub(super) fn build(site: &Site, lod: u8, m: &mut Mesh) {
         } else {
             14. + 1.35 * hash as f32
         };
-        let deck = if port { STONE } else { TILE };
+        let deck = if port { (190<<24)|0xb2b2a7 } else { TILE };
         let mut outer = a + n * 9.;
         let mut inner = a;
         for (u, d) in [(0.24, depth), (0.72, depth), (1., 9.)] {
@@ -175,13 +139,13 @@ pub(super) fn build(site: &Site, lod: u8, m: &mut Mesh) {
             } else {
                 m.quad(outer, edge, p, inner, deck)
             }
-            fascia(m, outer, edge, lod);
+            harbor::wall(m, outer, edge, n, lod, port);
             inner = p;
             outer = edge;
         }
         if bridge {
             let end = if idx == 0 { a } else { b };
-            fascia(m, end, end + n * 9., lod);
+            harbor::wall(m, end, end + n * 9., if idx==0{-t}else{t}, lod, false);
         }
         if n.x != 0. && (idx == -7 || idx == 6) {
             let (p, d) = if idx < 0 { (a, -Z) } else { (b, Z) };
@@ -192,7 +156,7 @@ pub(super) fn build(site: &Site, lod: u8, m: &mut Mesh) {
             } else {
                 m.tri(p, v, u, deck)
             }
-            fascia(m, u, v, lod);
+            harbor::wall(m, u, v, n+d, lod, port);
         }
         let mid = a.lerp(b, 0.48);
         if beacon {
@@ -200,6 +164,7 @@ pub(super) fn build(site: &Site, lod: u8, m: &mut Mesh) {
         }
         if port {
             terminal(m, mid, n, t, lod, idx);
+            harbor::berth(m,a.lerp(b,0.24)+n*depth,a.lerp(b,0.72)+n*depth,n,lod);
         }
         if marina {
             pier(m, mid + n * depth, n, t, lod);
@@ -311,33 +276,9 @@ fn terminal(m: &mut Mesh, o: Vec3, n: Vec3, t: Vec3, lod: u8, index: i32) {
 }
 
 fn pier(m: &mut Mesh, o: Vec3, n: Vec3, t: Vec3, lod: u8) {
-    let jet = o + n * 45. - Y * 5.11;
-    m.obb(jet - n * 12., n * 27., Y * 0.85, t * 5., IRON);
-    m.obb(jet + n * 3., n * 3., Y * 0.85, t * 37., IRON);
-    m.beam(o - Y * 0.36, jet - n * 25.5, 3.8, 0.71, STONE);
-    if lod == 0 {
-        return;
-    }
-    for d in [-1., 1.] {
-        m.beam(
-            o + t * d * 1.83 + Y,
-            jet - n * 25.5 + t * d * 1.83 + Y * 1.36,
-            0.102,
-            0.106,
-            IRON,
-        );
-        m.beam(
-            o + t * d * 1.83 + Y,
-            jet - n * 25.5 + t * d * 1.83 + Y * 1.36,
-            0.074,
-            1.96,
-            (129 << 24) | 0x437480,
-        );
-        for k in -1..=1 {
-            let p = jet + n * 3. + t * d * (9.7 + 8.6 * k as f32);
-            m.pipe(p - Y * 5., p + Y * 1.65, 0.31, 0.31, IRON, 5);
-            m.block(p + Y * 1.78, vec3(0.43, 0.28, 0.43), WARM);
-        }
+    let jet=harbor::marina(m,o,n,t,lod);
+    if lod==0{return;}
+    for d in [-1.,1.] {
         yacht(m, jet + t * d * 10. - n * 8. - Y * jet.y, n, t, d, lod);
     }
 }

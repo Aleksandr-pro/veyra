@@ -36,3 +36,14 @@ Original native folded-sheet intermodal container models, fictional operator nam
 
 ## Port cranes (0.8.9)
 Original native ship-to-shore crane geometry and industrial signage, inspired by generic STS structural forms; no manufacturer geometry, commercial logos or third-party models are shipped. Reuses existing [Rusty Metal](https://polyhaven.com/a/rusty_metal) (Rob Tuytel / Poly Haven, CC0) and existing workshop brushed steel photo material; see [workshop attribution](../workshop/ATTRIBUTION.md). No additional texture layers.
+
+## Meridian waterfront (0.9.1)
+Original native quay wall, coping, guard rails, T-head bollards, rubber berth
+fenders, ladders, floating dock, inclined gangway, utility pedestals, cleats
+and mooring lines. General visual reference (not engineering drawings or
+copied models): [marine bollards](https://www.trelleborg.com/en/marine-and-infrastructure/products-solutions-and-services/marine/docking-and-mooring/bollards),
+[quay ladders](https://www.trelleborg.com/en/marine-and-infrastructure/products-solutions-and-services/marine/marine-fenders/accessories/ladders),
+[fixed fender systems](https://www.shibata-fender.team/en/products.html).
+Existing CC0 weathered planks, warehouse concrete, rusty metal and brushed
+steel scans are reused; no additional textures are shipped. Models are
+decorative game scenery, not certified marina engineering designs.

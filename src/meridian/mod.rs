@@ -10,6 +10,7 @@ mod facades;
 mod automobiles;
 mod bridge;
 mod coast;
+mod harbor;
 mod greenery;
 mod interchange;
 pub(crate) mod render;
