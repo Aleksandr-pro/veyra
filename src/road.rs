@@ -229,6 +229,8 @@ pub struct World {
     pub garage_open:f32,
     pub taiga_tree_count:usize,
     pub quarry_machine:Option<Vec2>,
+    #[cfg(feature="npc-test")]
+    pub(crate) pedestrian_homes: Vec<Vec2>,
     flat_test: bool,
     flat_test_surface: Surface,
     pub lamps: Vec<Vec3>,
@@ -306,6 +308,8 @@ impl World {
             garage_open:0.,
             taiga_tree_count:0,
             quarry_machine:None,
+            #[cfg(feature="npc-test")]
+            pedestrian_homes:vec![],
             flat_test: false,
             flat_test_surface: Surface::default(),
             lamps: Vec::new(),

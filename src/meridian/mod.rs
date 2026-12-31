@@ -187,6 +187,62 @@ pub(crate) fn roads() -> Vec<Vec<Vec3>> {
     ret.extend(interchange::routes());
     ret
 }
+// Real sidewalks: identical lane widths, raised pavement and district
+// eligibility as sector(), minus parking lots, junctions and carriageways.
+#[cfg(feature="npc-test")]
+pub(crate) fn pedestrian_segments() -> Vec<(Vec2,Vec2,Vec2,usize,u32)> {
+    let mut result=Vec::new();
+    for id in 0..196 {
+        let s=address(id);
+        let density=match s.district {
+            District::Core|District::Retail=>3,
+            District::Residential|District::Park=>2,
+            District::Port=>1,
+            District::Parking|District::Interchange=>continue,
+        };
+        let a=node(s.i,s.j)+vec2(width(s.i),width(s.j));
+        let b=node(s.i+1,s.j+1)-vec2(width(s.i+1),width(s.j+1));
+        for (start,end,inward) in [
+            (vec2(a.x,a.y+8.),vec2(a.x,b.y-8.),Vec2::X),
+            (vec2(b.x,b.y-8.),vec2(b.x,a.y+8.),Vec2::NEG_X),
+            (vec2(b.x-8.,a.y),vec2(a.x+8.,a.y),Vec2::Y),
+            (vec2(a.x+8.,b.y),vec2(b.x-8.,b.y),Vec2::NEG_Y),
+        ] {
+            let a=start+inward*0.95;
+            let b=end+inward*0.95;
+            // Routes cannot cross junctions. More seed points in central blocks.
+            let d=b-a;
+            for j in 0..density {
+                let p=a+d*((j as f32+0.18)/density as f32);
+                let q=a+d*((j as f32+0.82)/density as f32);
+                result.push((p,q,inward,density,s.seed.wrapping_add((result.len() as u32).wrapping_mul(193))));
+            }
+        }
+    }
+    result
+}
+// Corner waiting pockets: safely inside the raised sidewalk, facing
+// the street, never on a pedestrian crossing or the road.
+#[cfg(feature="npc-test")]
+pub(crate) fn pedestrian_waiting() -> Vec<(Vec2,Vec2,u32)> {
+    let mut ret=Vec::new();
+    for id in 0..196{
+        let s=address(id);
+        if !matches!(s.district,District::Core|District::Retail){continue;}
+        let a=node(s.i,s.j)+vec2(width(s.i),width(s.j));
+        let b=node(s.i+1,s.j+1)-vec2(width(s.i+1),width(s.j+1));
+        for (j,(corner,dir)) in [
+            (a,vec2(1.,1.)),(b,vec2(-1.,-1.)),
+            (vec2(a.x,b.y),vec2(1.,-1.)),(vec2(b.x,a.y),vec2(-1.,1.))
+        ].into_iter().enumerate(){
+            let seed=s.seed.wrapping_add(j as u32*19231);
+            if seed%4==0{continue;}
+            let centre=corner+dir*3.15;
+            ret.push((centre,dir,seed));
+        }
+    }
+    ret
+}
 pub(crate) fn address(id: usize) -> Site {
     site(id as i32 % 14 - 7, id as i32 / 14 - 7)
 }

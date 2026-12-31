@@ -21,6 +21,8 @@ mod vegetation;
 mod particles;
 mod final_render;
 mod live;
+#[cfg(all(target_os="linux",feature="npc-test"))]
+pub use live::verify_pedestrian_runtime;
 #[cfg(target_os="linux")]
 pub use live::{verify_live_runtime,verify_village_runtime,verify_taiga_runtime,verify_city_residency,verify_garage_doors,verify_mixed_layers,verify_split_quality};
 #[cfg(all(target_os="android",feature="android-vulkan-live"))]

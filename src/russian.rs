@@ -353,6 +353,8 @@ pub(super) fn build(b:&mut Builder,w:&mut World,houses:&mut Vec<Vec2>){
             house(b,w,p,id,front);houses.push(p);id+=1;
         }
     }
+    #[cfg(feature="npc-test")]
+    { w.pedestrian_homes=houses.iter().copied().filter(|p| p.x>550. && p.x<830.).collect(); }
     utility(b,w);
     let p=vec2(579.,188.);
     if w.road_distance(p)>9. {

@@ -261,6 +261,8 @@ impl<'a> LiveRenderer<'a> {
             return Ok(FrameOutcome::Deferred);
         }
         self.collect_profile();
+        #[cfg(all(target_os="android",feature="npc-test"))]
+        game.crowd.observe_gpu(game.car.pos,self.last_gpu_ms);
         let ready=std::time::Instant::now();
         let dt = std::mem::take(&mut self.pending_dt);
         // Fast travel/restart must not carry a cloud from the old location.
@@ -1390,5 +1392,81 @@ pub fn verify_taiga_runtime()->LabResult<()> {
         game.key(0,false);
     }
     println!("PASS Taiga native runtime {total} presents");
+    Ok(())
+}
+
+/// Real native WSI and the same live actor path, with and without the new
+/// optional population. Inspect both output and GPU timings; no GLES proxy.
+#[cfg(all(target_os="linux",feature="npc-test"))]
+pub fn verify_pedestrian_runtime(output:&std::path::Path)->LabResult<()> {
+    let ctx=Context::headless_present()?;
+    let mut game=crate::Game::new();game.quality=1;
+    let profile_only=std::env::var_os("VEYRA_NPC_PROFILE_ONLY").is_some();
+    let (w,h)=if profile_only{(1755,810)}else{(960,540)};
+    let mut live=LiveRenderer::new(&ctx,&mut game,w,h)?;
+    std::fs::create_dir_all(output).map_err(err)?;
+    let stops=[
+        ("meridian",glam::vec2(106.,-1900.),0.,Family::City),
+        ("meridian-retail",glam::vec2(106.,-2160.),0.,Family::City),
+        ("meridian-midblock",glam::vec2(105.,-2107.),0.,Family::City),
+        ("coast",crate::road::START, std::f32::consts::PI,Family::Summer),
+        ("berezovka",crate::road::VILLAGE_PIN,std::f32::consts::FRAC_PI_2,Family::Summer),
+        ("taiga",crate::taiga::PIN,0.,Family::Summer),
+        ("winter",crate::winter::PIN,0.,Family::Winter),
+    ];
+    let mut active=0;
+    for (name,pos,yaw,family) in stops {
+        game.place_car(pos,yaw,crate::physics::Vehicle::Panther);
+        game.clock=12.;
+        let (_view,s)=actors::live_snapshot(&game,family,w,h,&live.parked);
+        let visible=s.pedestrians.len();
+        if name=="taiga"||name=="winter"{assert_eq!(visible,0);}else{active+=visible;}
+        println!("CROWD_VISIBLE {name} {visible} {:?}",s.pedestrians.iter().map(|p|(p.pos,p.clip)).collect::<Vec<_>>());
+        // Same game state with or without NPC. Warm the geometry/pipelines,
+        // then report equal-size sets of real presentation timings.
+        for enabled in [false,true,true,false] {
+            game.crowd.enabled=enabled;
+            game.clock=12.;
+            for _ in 0..3 {
+                for n in 0..240 {if matches!(live.step(&mut game,if n==0{0.}else{0.})?,FrameOutcome::Presented{..}){break;}}
+            }
+            live.suspend()?;live.resume();live.profile=ProfileWindow::default();
+            let mut presents=0;
+            for _ in 0..6 {
+                for _ in 0..240 {
+                    if matches!(live.step(&mut game,0.)?,FrameOutcome::Presented{..}){presents+=1;break;}
+                }
+            }
+            live.suspend()?;
+            println!("CROWD_GPU {name} enabled={enabled} presents={presents} {} CPU={:?}",live.profile.report(),live.last_cpu_ms);
+            if presents!=6{return Err("missing native crowd frames".into());}
+            live.resume();
+        }
+        game.crowd.enabled=true;
+        if profile_only{continue;}
+        let (view,s)=actors::live_snapshot(&game,family,w,h,&live.parked);
+        let mut arena=gpu::CityArena::with_prefetch();
+        let (ranges,dist,mesh,shadows)=if family==Family::City {
+            let frame=live.vk.stream_city(&mut arena,view.eye)?;
+            (frame.visible_opaque(view),frame.distances.clone(),arena.mesh()?,frame.ranges.clone())
+        }else{
+            (world_candidates(&live.prepared,view,false),vec![],&live.common,world_candidates(&live.prepared,view,true))
+        };
+        let plan=FramePlan::for_car(&game.world,&live.prepared,&live.surfaces,view,&ranges,&dist,Some(&s.car));
+        live.vk.set_grass(&live.grass.frame(&plan))?;
+        live.vk.set_particles(&live.effects.frame(&plan))?;
+        live.vk.set_decals(&DecalFrame::from_game(&game,&plan))?;
+        live.vk.set_final(&FinalFrame::from_game(&game,&plan,w,h,true,true))?;
+        let mut without=s.clone();without.pedestrians.clear();
+        let a=live.vk.render_actor_frame(mesh,&ranges,&shadows,&plan,&ActorPasses::new(&plan,&without,&live.geometry),true)?;
+        let b=live.vk.render_actor_frame(mesh,&ranges,&shadows,&plan,&ActorPasses::new(&plan,&s,&live.geometry),true)?;
+        let changed=a.chunks_exact(4).zip(b.chunks_exact(4)).filter(|(a,b)|a!=b).count();
+        if name=="taiga"||name=="winter"{assert_eq!(changed,0);}
+        println!("CROWD_PIXELS {name} changed={changed}");
+        write_ppm(&output.join(format!("{name}-without.ppm")),&a)?;
+        write_ppm(&output.join(format!("{name}-with.ppm")),&b)?;
+    }
+    if active<10{return Err("crowd not visible in live populated locations".into());}
+    println!("PASS real Vulkan crowd native presentation and captures");
     Ok(())
 }

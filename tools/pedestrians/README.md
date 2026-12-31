@@ -1,0 +1,4 @@
+# Reproducible pedestrian source
+The runtime consumes the checked-in compressed topology and walk/idle/talk pose arrays only. These contain the CC0 characters specified in assets/pedestrians/ATTRIBUTION.md. No Python, Blender, network or model decoder is required on Android.
+
+For regeneration, use the pinned Revline asset commit bb0160de9f7f69a4701146080eb53e7d7553c44c, directory client/assets/characters. Download only anims.glb plus the GLBs and WebP albedo atlases for the seven names in bake.py into a working models/ directory. The assets are CC0 derived MakeHuman / Quaternius assets; see upstream ASSETS.md. Install meshoptimizer@0.22.0 for the offline GLB decoder, run decode.mjs in the working directory, then run bake.py with --models ./models and --output <VEYRA>/assets/pedestrians. Requires numpy, scipy, Pillow. Original source assets are not otherwise needed.

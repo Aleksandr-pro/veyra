@@ -17,6 +17,8 @@ const X_WHEEL: usize = 6;
 const X_BRAKE: usize = 8;
 const TRAFFIC: usize = 10;
 const CONTACT: usize = 19;
+#[cfg(feature="npc-test")]
+const PEDESTRIAN:usize=20;
 pub(super) struct ActorGeometry {
     pub meshes: Vec<Geometry>,
     pub bounds: Vec<Bounds>,
@@ -42,7 +44,7 @@ impl ActorGeometry {
         }
         source.push(crate::meridian::engine2_traffic_contact());
         let mut bounds = Vec::new();
-        let meshes = source
+        let mut meshes:Vec<Geometry> = source
             .into_iter()
             .map(|m| {
                 let mut b = Bounds::empty();
@@ -53,6 +55,15 @@ impl ActorGeometry {
                 Geometry::single(&m.0)
             })
             .collect();
+        #[cfg(feature="npc-test")]
+        {
+            assert_eq!(meshes.len(),PEDESTRIAN);
+            for mesh in crate::pedestrians::geometries(){
+                let mut b=Bounds::empty();
+                for v in &mesh.vertices {b.add(Vec3::from(v.p));}
+                bounds.push(b);meshes.push(mesh);
+            }
+        }
         Self { meshes, bounds }
     }
 }
@@ -71,6 +82,8 @@ pub(super) struct ActorSnapshot {
     pub parked: Vec<Visible>,
     pub moving: Vec<Visible>,
     pub gate: f32,
+    #[cfg(feature="npc-test")]
+    pub pedestrians: Vec<crate::pedestrians::VisiblePedestrian>,
 }
 impl ActorSnapshot {
     pub fn from_game(g: &crate::Game, body: Mat4, parked: &[Visible]) -> Self {
@@ -83,6 +96,8 @@ impl ActorSnapshot {
             parked: parked.to_vec(),
             moving: g.world.traffic.visible.clone(),
             gate: g.world.garage_open,
+            #[cfg(feature="npc-test")]
+            pedestrians: Vec::new(),
         }
     }
 }
@@ -451,6 +466,31 @@ impl ActorPasses {
                 }
             }
         }
+        #[cfg(feature="npc-test")]
+        {
+            let mut shadow_count=0;
+            for npc in &s.pedestrians {
+                let part=Part{mesh:PEDESTRIAN+npc.mesh_frame(),model:npc.matrix(),grime:Vec4::ZERO,cockpit:false};
+                let bound=g.bounds[part.mesh].transformed(part.model);
+                if npc.distance<32. && shadow_count<crate::pedestrians::SHADOW_LIMIT && light_frustum.classify(bound)!=Visibility::Outside {
+                    r.depth.push(shadow_draw(part,plan.light.light));shadow_count+=1;
+                }
+                for i in 0..=3 {
+                    let job=if i==0{None}else{plan.job(ReflectionKind::ALL[i-1])};
+                    if i>0 && (job.is_none()||npc.distance>20.){continue;}
+                    let view=job.map_or(plan.view,|j|j.view);
+                    if Frustum::from_matrix(view.vp).classify(bound)==Visibility::Outside{continue;}
+                    let v=View{family:Family::Summer,..view};
+                    let mut p=v.params(plan.light);
+                    p.mat("model",part.model);
+                    p.vec("clipPlane",plan.road_plane);
+                    p.vec("windowClip",job.filter(|j|j.kind==ReflectionKind::Window).map_or(Vec4::ZERO,|j|j.clip));
+                    p.vec("dynamics",Vec4::new(0.,(plan.light.film>0.08) as u8 as f32,0.,job.map_or(0,|j|j.kind.pass()) as f32));
+                    let draw=ActorDraw{mesh:part.mesh,params:p,instances:1};
+                    if i==0 {r.main.push(draw)}else{r.reflected[i-1].push(draw)}
+                }
+            }
+        }
         if plan.view.family != Family::City {
             return r;
         }
@@ -783,16 +823,22 @@ pub(super) fn snapshot(
         aspect: WIDTH as f32 / HEIGHT as f32,
         live_climate: None,
     };
-    (view, ActorSnapshot::from_game(g, body, parked))
+    let mut snapshot=ActorSnapshot::from_game(g,body,parked);
+    #[cfg(feature="npc-test")]
+    {snapshot.pedestrians=g.crowd.visible(&g.world,g.car.pos,view.eye,&Frustum::from_matrix(view.vp),g.clock);}
+    (view,snapshot)
 }
 pub(super) fn live_snapshot(
     game: &crate::Game, family: Family, width: u32, height: u32, parked: &[Visible],
 ) -> (View, ActorSnapshot) {
     let aspect = width as f32 / height as f32;
     let (eye, dir, vp, body, fov) = crate::render::engine2_vehicle_camera(game, aspect);
-    (View { family, name: "live-game", eye, dir, vp, wet: game.world.wet,
-        climate: game.climate.mode as u8, clock: game.clock, fov, aspect,
-        live_climate: Some(game.climate) }, ActorSnapshot::from_game(game, body, parked))
+    let view=View { family, name:"live-game",eye,dir,vp,wet:game.world.wet,
+        climate:game.climate.mode as u8,clock:game.clock,fov,aspect,live_climate:Some(game.climate) };
+    let mut snapshot=ActorSnapshot::from_game(game,body,parked);
+    #[cfg(feature="npc-test")]
+    {snapshot.pedestrians=game.crowd.visible(&game.world,game.car.pos,eye,&Frustum::from_matrix(vp),game.clock);}
+    (view,snapshot)
 }
 #[cfg(target_os = "linux")]
 fn motion_sequence<'a>(

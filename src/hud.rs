@@ -687,6 +687,8 @@ impl Hud {
         self.left_text(g.car.model.label(),l.margin,138.,18.*s,WHITE,false,0.25);
         self.left_text(if g.car.model.is_x6(){"МОДЕЛЬ: MK2DESIGN / CC BY 4.0"}else{"МОДЕЛЬ: SDC PERFORMANCE / CC BY 4.0"},l.margin,164.,12.*s,MUTED,false,0.25);
         self.left_text("ТРАФИК: MIPA111 / ANSERKON / MK2DESIGN / CC BY",l.margin,183.,10.8*s,MUTED,false,0.15);
+        #[cfg(feature="npc-test")]
+        self.left_text("NPC: MAKEHUMAN / QUATERNIUS / CC0",l.margin,199.,9.8*s,MUTED,false,0.15);
         for (b,icon,title) in [(l.updates,Icon::Download,"ОБНОВЛЕНИЯ"),(l.controls,Icon::Wheel,"УПРАВЛЕНИЕ")]{
             self.glass(b,10.,false);self.icon(vec2(b.left()+22.*s,b.center.y),0.79*s,icon,CYAN_SOFT);
             self.text(title,b.center+vec2(10.*s,0.),15.5*s,WHITE,false,0.35);

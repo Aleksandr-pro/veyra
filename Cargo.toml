@@ -10,6 +10,8 @@ crate-type = ["cdylib","rlib"]
 
 [features]
 asset-baker = []
+# Separately installable pedestrian experiment; absent from stable builds.
+npc-test = ["vulkan-lab"]
 engine-probe = []
 opaque-early-z = []
 # Experimental native Vulkan laboratory; the shipped GLES path stays default.

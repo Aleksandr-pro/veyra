@@ -41,7 +41,7 @@ if (( $# == 0 )); then
     export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$llvm/aarch64-linux-android26-clang"
     export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
     cargo build --manifest-path "$root/Cargo.toml" --target-dir "$target" \
-        --lib --locked --release --features android-vulkan-live --target aarch64-linux-android
+        --lib --locked --release --features "android-vulkan-live${VEYRA_EXTRA_FEATURES:+,${VEYRA_EXTRA_FEATURES}}" --target aarch64-linux-android
     so="$target/aarch64-linux-android/release/libveyra.so"
     reader="$llvm/llvm-readelf"
 elif (( $# == 1 )); then
@@ -77,6 +77,7 @@ cp "$root/assets/earth/ATTRIBUTION.md" "$tmp/credits/Earth-ATTRIBUTION.md"
 cp "$root/assets/quarry/ATTRIBUTION.md" "$tmp/credits/Quarry-ATTRIBUTION.md"
 cp "$root/assets/winter/ATTRIBUTION.md" "$tmp/credits/Winter-ATTRIBUTION.md"
 cp "$root/assets/meridian/ATTRIBUTION.md" "$tmp/credits/Meridian-ATTRIBUTION.md"
+if [[ -f "$root/assets/pedestrians/ATTRIBUTION.md" ]]; then cp "$root/assets/pedestrians/ATTRIBUTION.md" "$tmp/credits/Pedestrians-ATTRIBUTION.md"; fi
 cp "$root/assets/miniz-oxide-LICENSE.txt" "$tmp/credits/"
 cp "$root/assets/adler2-LICENSE.txt" "$tmp/credits/"
 manifest="$root/android/AndroidManifest.xml"

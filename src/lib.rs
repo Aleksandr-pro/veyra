@@ -14,6 +14,8 @@ mod suv;
 mod materials;
 pub mod mesh;
 pub mod physics;
+#[cfg(feature="npc-test")]
+mod pedestrians;
 mod render;
 mod visibility;
 #[cfg(feature = "vulkan-lab")]
@@ -101,6 +103,8 @@ pub struct Game {
     steering_sensitivity: usize,
     wheel_visual: f32,
     pub world: World,
+    #[cfg(feature="npc-test")]
+    crowd: pedestrians::Crowd,
     pub climate:meridian::sky::Climate,
     pub car: Car,
     first_map: Option<scenery::MapMesh>,
@@ -150,6 +154,8 @@ impl Game {
     pub fn new() -> Self {
         let mut world = World::new();
         let first_map = Some(scenery::build(&mut world));
+        #[cfg(feature="npc-test")]
+        let crowd = pedestrians::Crowd::new(&world);
         let (p, yaw) = world.start();
         let mut car = Car::on_surface(&world, p, yaw);
         car.garage_fleet=true;
@@ -157,6 +163,8 @@ impl Game {
         Self {
             car,
             world,
+            #[cfg(feature="npc-test")]
+            crowd,
             first_map,climate:Default::default(),
             input: Input::default(),
             garage_menu:false,map_open: false,
