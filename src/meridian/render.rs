@@ -71,6 +71,7 @@ fn parked_near(grid:&std::collections::HashMap<(i32,i32),Vec<usize>>,out:&mut Ve
     out.sort_unstable();
 }
 impl Metro {
+    pub(crate) fn vehicle_atlas(&self)->u32{self.traffic_atlas}
     pub unsafe fn new() -> Self {
         let shader = Program::new(
             include_str!("../../shaders/meridian.vert"),

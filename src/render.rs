@@ -93,6 +93,8 @@ pub struct Renderer {
     glass_reflection_clock:f32,
     glass_reflection_wet:bool,
     pub glass_reflections:u32,
+    suv_gpu:Option<crate::suv::Gpu>,
+    parked_shadow_model:Option<Vehicle>,
     body: IndexedBuffer,
     cockpit: IndexedBuffer,
     steering: IndexedBuffer,
@@ -163,7 +165,7 @@ impl Camera {
             * Mat4::from_rotation_y(-car.yaw)
             * Mat4::from_rotation_x(pitch)
             * Mat4::from_rotation_z(roll)
-            * Mat4::from_translation(vec3(0.,0.,-BODY_CG_SHIFT));
+            * Mat4::from_translation(vec3(0.,0.,-car.model.body_offset()));
         let m = &g.motion;
         let seated = g.camera == 2;
         let first = seated || g.camera == 3;
@@ -182,7 +184,7 @@ impl Camera {
                     (-0.285 + a.y * 0.039).clamp(-0.340, -0.230),
                 )
             } else {
-                vec3(-a.x * 0.016, 1.135 - a.y * 0.012 + m.shake.y * 0.30, -0.78)
+                if car.model.is_x6(){vec3(-a.x*0.016,1.64-a.y*0.012+m.shake.y*0.30,-0.95)}else{vec3(-a.x * 0.016, 1.135 - a.y * 0.012 + m.shake.y * 0.30, -0.78)}
             };
             let pos = body.transform_point3(local);
             let lead = m.turn * (1. - manual * 0.78);
@@ -268,6 +270,25 @@ impl Default for Renderer {
     }
 }
 
+fn fixed_vehicle_pose(model:Vehicle,p:glam::Vec2)->(Mat4,[Mat4;4]){
+    let yaw=std::f32::consts::FRAC_PI_2;let level=crate::garage::floor()+0.028;
+    let rot=Mat4::from_rotation_y(-yaw);
+    let body=Mat4::from_translation(lift(p,level))*rot*Mat4::from_translation(vec3(0.,0.,-model.body_offset()));
+    let hubs=std::array::from_fn(|i|{
+        let(x,y)=model.axles()[i];
+        Mat4::from_translation(lift(p,level+model.visual_radius(i)))*rot*Mat4::from_translation(vec3(x,0.,-y))
+    });
+    (body,hubs)
+}
+fn driving_hubs(c:&Car)->[Mat4;4]{
+    std::array::from_fn(|i|{
+        let (x,y)=c.model.axles()[i];
+        let height=c.ride.wheel_bottom(i)+0.028+c.model.visual_radius(i);
+        Mat4::from_translation(lift(c.pos,height))*Mat4::from_rotation_y(-c.yaw)*
+         Mat4::from_translation(vec3(x,0.,-y))*Mat4::from_rotation_z(c.ride.roll.atan()*0.60)*
+         Mat4::from_rotation_y(-c.wheel_steer(i))
+    })
+}
 impl Renderer {
     pub fn static_index_savings(&self)->usize{
         [&self.body,&self.cockpit,&self.steering,&self.tire,&self.caliper].iter()
@@ -362,6 +383,7 @@ impl Renderer {
                 glass_reflection_clock:-100.,
                 glass_reflection_wet:false,
                 glass_reflections:0,
+                suv_gpu:None,parked_shadow_model:None,
                 body,
                 cockpit,
                 steering,
@@ -635,6 +657,8 @@ impl Renderer {
                     self.meadow_radius=self.meadow_radius.max(p.radius);
                 }
             }
+            let park_near=g.car.pos.distance(crate::garage::CENTER)<185.;
+            if self.suv_gpu.is_none()&&(g.car.model.is_x6()||park_near) {self.suv_gpu=Some(crate::suv::Gpu::new());}
             let quality = g.quality;
             let aspect = width as f32 / height as f32;
             let max_h = [540., 810., 1080.][quality as usize] * g.scale;
@@ -681,7 +705,7 @@ impl Renderer {
             glDisable(BLEND);
             bind(9, self.foliage);
             self.metro.bind_canopy();
-            if self.quality != quality || self.shadow_pos.distance(cam.pos) > 8. || gate_shadow_changed || city_change || (urban>0. && self.metro.shadow_sun.distance(sun)>0.018) {
+            if self.quality != quality || self.shadow_pos.distance(cam.pos) > 8. || gate_shadow_changed || (park_near&&self.parked_shadow_model!=Some(g.car.model)) || city_change || (urban>0. && self.metro.shadow_sun.distance(sun)>0.018) {
                 self.metro.shadow_sun=sun;
                 self.quality = quality;
                 let size = [512, 1024, 1536][quality as usize];
@@ -697,6 +721,16 @@ impl Renderer {
                 mat(self.depth.loc(c"light"), self.light);
                 self.draw_map(&cam, aspect, true, 0,Vec4::ZERO);
                 if door_in_view {self.garage_doors.all(); self.draws+=1;self.triangles+=self.garage_doors.count as usize/3;}
+                if park_near{
+                    let other=crate::garage::other_vehicle(g.car.model);
+                    let (pose,_)=fixed_vehicle_pose(other,crate::garage::vehicle_slot(other));
+                    let shell=if other.is_x6(){&self.suv_gpu.as_ref().unwrap().body}else{&self.body};
+                    if Frustum::from_matrix(self.light).classify(shell.bounds.transformed(pose))!=Visibility::Outside{
+                        self.depth_solid.bind();mat(self.depth_solid.loc(c"light"),self.light*pose);shell.all();self.draws+=1;self.triangles+=shell.count as usize/3;
+                        mat(self.depth_solid.loc(c"light"),self.light);
+                    }
+                    self.parked_shadow_model=Some(g.car.model);
+                }
                 self.depth.bind();
                 let (calls,tris)=self.metro.draw(self.light,cam.pos.extend(0.),4,None);
                 self.draws+=calls;self.triangles+=tris;
@@ -873,7 +907,13 @@ impl Renderer {
                 vec(self.scene.dyns, dyns);
                 vec(self.scene.cockpit_light, Vec4::ZERO);
                 vec(self.scene.p.loc(c"vehicleDirt"),Vec4::ZERO);
-                if pass != 2 {
+                if pass!=2&&g.car.model.is_x6(){
+                    let dirt=Vec4::from_array(std::array::from_fn(|i|g.car.grime[i].max(g.car.snow_coating[i]*cold)));
+                    let (calls,tris)=self.suv_gpu.as_ref().unwrap().draw(camera.vp,cam.body,driving_hubs(&g.car),g.car.wheels.map(|w|w.angle),
+                        eye,l,self.light,city_light,vec4(weather.x,weather.y,film,0.),pass,if pass==3{window_clip}else{plane},
+                        g.car.brake,dirt,garage_info,self.metro.vehicle_atlas());
+                    self.draws+=calls;self.triangles+=tris;self.scene.p.bind();
+                }else if pass != 2 {
                     let object_frustum=Frustum::from_matrix(camera.vp);
                     mat(self.scene.model, cam.body);
                     let inside = pass == 0 && g.camera == 2;
@@ -909,6 +949,31 @@ impl Renderer {
                         if tire_visible {mat(self.scene.model,tire_model);self.tire.all();self.triangles+=self.tire.count as usize/3;self.draws+=1;}
                         // Brake calipers steer with the wheel carrier, but do not roll.
                         if caliper_visible {mat(self.scene.model,caliper_model);self.caliper.all();self.triangles+=self.caliper.count as usize/3;self.draws+=1;}
+                    }
+                }
+                if pass!=2&&park_near&&camera.pos.distance(lift(crate::garage::CENTER,crate::garage::floor()))<150.{
+                    let other=crate::garage::other_vehicle(g.car.model);
+                    let (pose,hubs)=fixed_vehicle_pose(other,crate::garage::vehicle_slot(other));
+                    if other.is_x6(){
+                        let(calls,tris)=self.suv_gpu.as_ref().unwrap().draw(camera.vp,pose,hubs,[0.;4],eye,l,self.light,city_light,
+                            vec4(weather.x,weather.y,film,0.),pass,if pass==3{window_clip}else{plane},0.,Vec4::ZERO,garage_info,self.metro.vehicle_atlas());
+                        self.draws+=calls;self.triangles+=tris;self.scene.p.bind();
+                    }else{
+                        let frustum=Frustum::from_matrix(camera.vp);
+                        vec(self.scene.dyns,vec4(0.,dyns.y,dyns.z,dyns.w));
+                        vec(self.scene.p.loc(c"vehicleDirt"),Vec4::ZERO);
+                        if frustum.classify(self.body.bounds.transformed(pose))!=Visibility::Outside{
+                            mat(self.scene.model,pose);self.body.all();self.draws+=1;self.triangles+=self.body.count as usize/3;
+                        }
+                        for (i,hub) in hubs.into_iter().enumerate(){
+                            let m=hub*Mat4::from_scale(vec3(if i%2==0{-1.}else{1.},1.,1.));
+                            for mesh in [&self.tire,&self.caliper]{
+                                if frustum.classify(mesh.bounds.transformed(m))!=Visibility::Outside{
+                                    mat(self.scene.model,m);mesh.all();self.draws+=1;self.triangles+=mesh.count as usize/3;
+                                }
+                            }
+                        }
+                        vec(self.scene.dyns,dyns);
                     }
                 }
                 mat(self.scene.model, Mat4::IDENTITY);

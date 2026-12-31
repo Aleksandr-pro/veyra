@@ -53,6 +53,44 @@ pub fn bay(p:Vec2)->Option<usize>{
     if !inside(p)||p.x<BACK+2.0||p.x>FRONT-2.0{return None;}
     BAY_Z.iter().position(|z|(p.y-z).abs()<1.65)
 }
+/// Two owned cars have their own garage bays. The unselected vehicle is
+/// present physically and has collision; no purchase/unlock is required.
+pub fn vehicle_slot(model:crate::physics::Vehicle)->Vec2{
+    vec2(539.0,if model.is_x6(){BAY_Z[2]}else{BAY_Z[1]})
+}
+pub(crate) fn other_vehicle(model:crate::physics::Vehicle)->crate::physics::Vehicle{
+    if model.is_x6(){crate::physics::Vehicle::Panther}else{crate::physics::Vehicle::X6}
+}
+pub(crate) fn parked_barrier(model:crate::physics::Vehicle,p:Vec2)->Option<Barrier>{
+    let other=other_vehicle(model);let center=vehicle_slot(other);
+    if p.distance_squared(center)>12.*12.{return None;}
+    let half=if other.is_x6(){1.48}else{1.26};
+    Some(Barrier{upper:false,a:center-Vec2::X*half,b:center+Vec2::X*half,
+        radius:if other.is_x6(){1.0}else{0.98},kind:Material::Rail})
+}
+#[cfg(any(target_os="android",test))]
+pub(crate) fn load_vehicle(path:&std::path::Path)->crate::physics::Vehicle{
+    match std::fs::read_to_string(path).ok().as_deref().map(str::trim){
+        Some("x6")=>crate::physics::Vehicle::X6,_=>crate::physics::Vehicle::Panther
+    }
+}
+#[cfg(any(target_os="android",test))]
+pub(crate) fn save_vehicle(path:&std::path::Path,model:crate::physics::Vehicle)->std::io::Result<()>{
+    let tmp=path.with_extension("tmp");
+    use std::io::Write;let mut file=std::fs::File::create(&tmp)?;file.write_all(if model.is_x6(){b"x6\n"}else{b"panther\n"})?;file.sync_data()?;drop(file);
+    std::fs::rename(tmp,path)
+}
+#[cfg(test)]
+#[test]
+fn owned_vehicle_preference_round_trips_and_falls_back(){
+    let dir=std::env::temp_dir().join(format!("veyra-garage-{}",std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();let p=dir.join("garage.v1");
+    assert_eq!(load_vehicle(&p),crate::physics::Vehicle::Panther);
+    save_vehicle(&p,crate::physics::Vehicle::X6).unwrap();
+    assert_eq!(load_vehicle(&p),crate::physics::Vehicle::X6);
+    std::fs::write(&p,"unknown").unwrap();assert_eq!(load_vehicle(&p),crate::physics::Vehicle::Panther);
+    let _=std::fs::remove_dir_all(dir);
+}
 fn v(x:f32,y:f32,z:f32)->Vec3{vec3(x,floor()+y,z)}
 fn boxp(m:&mut Mesh,x:f32,y:f32,z:f32,dx:f32,dy:f32,dz:f32,c:u32){m.block(v(x,y,z),vec3(dx,dy,dz),c);}
 fn flat(m:&mut Mesh,x0:f32,x1:f32,z0:f32,z1:f32,y:f32,c:u32){

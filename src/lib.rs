@@ -10,6 +10,7 @@ mod gl;
 mod hud;
 mod ui_layout;
 mod huracan;
+mod suv;
 mod materials;
 pub mod mesh;
 pub mod physics;
@@ -33,7 +34,7 @@ pub mod sound;
 #[cfg(target_arch = "wasm32")]
 mod web;
 use glam::{vec2, Vec2};
-use physics::{Car, Input, DT};
+use physics::{Car, Input, DT, Vehicle};
 use road::*;
 use std::f32::consts::TAU;
 #[derive(Clone, Copy)]
@@ -67,7 +68,11 @@ fn map_layout(layout:Vec2)->(Vec2,Vec2,f32) {
     let origin=vec2(side+(layout.x-side)*0.5-1570.*scale,layout.y*0.5+835.*scale);
     (c,origin,scale)
 }
+fn garage_cards(layout:Vec2)->(Vec2,Vec2,Vec2){
+    (vec2(layout.x*0.5-218.,layout.y*0.5),vec2(layout.x*0.5+218.,layout.y*0.5),vec2(layout.x*0.5,layout.y-72.))
+}
 pub struct Game {
+    garage_menu:bool,
     map_open: bool,
     controls_open: bool,
     update_requested: bool,
@@ -122,14 +127,15 @@ impl Game {
         let mut world = World::new();
         let first_map = Some(scenery::build(&mut world));
         let (p, yaw) = world.start();
-        let car = Car::on_surface(&world, p, yaw);
+        let mut car = Car::on_surface(&world, p, yaw);
+        car.garage_fleet=true;
         let view_pitch = car.ride.pitch.atan();
         Self {
             car,
             world,
             first_map,climate:Default::default(),
             input: Input::default(),
-            map_open: false,
+            garage_menu:false,map_open: false,
             controls_open: false,
             update_requested: false,
             wheel_controls: true,
@@ -199,8 +205,14 @@ impl Game {
                 )
             }
         };
+        self.place_car(p,yaw,self.car.model);
+    }
+    fn place_car(&mut self,p:Vec2,yaw:f32,model:Vehicle){
         self.cancel_input();
-        self.car = Car::on_surface(&self.world, p, yaw);
+        self.car = Car::on_surface_model(&self.world, p, yaw,model);
+        self.car.garage_fleet=true;
+        if model.is_x6()&&self.camera==2{self.camera=0;}
+        self.garage_menu=false;
         self.world.garage_open=if garage::wants_open(p){1.}else{0.};
         self.view_yaw = yaw;
         self.view_pitch = self.car.ride.pitch.atan();
@@ -214,6 +226,20 @@ impl Game {
         self.controls_open = false;
         self.paused = false;
     }
+    #[cfg(target_os="android")]
+    pub(crate) fn restore_vehicle(&mut self,model:Vehicle){
+        if model!=self.car.model{let(p,yaw)=self.world.start();self.place_car(p,yaw,model);}
+    }
+    pub fn select_garage_vehicle(&mut self,model:Vehicle)->bool{
+        if !garage::near(self.car.pos)||self.car.speed()>1.5{return false}
+        if self.car.model==model{self.garage_menu=false;self.paused=false;self.cancel_input();return true}
+        self.place_car(garage::vehicle_slot(model),std::f32::consts::FRAC_PI_2,model);
+        self.world.garage_open=1.;
+        true
+    }
+    fn open_garage_menu(&mut self){
+        if garage::near(self.car.pos)&&self.car.speed()<=1.5 {self.suspend();self.garage_menu=true;}
+    }
     fn weather(&mut self){
         if self.car.pos.y< -420.{self.climate.preset(self.climate.mode+1);self.world.city_wet=self.climate.film;}
         else{self.world.wet=!self.world.wet;}
@@ -222,13 +248,14 @@ impl Game {
         self.cancel_input();
         self.audio.quiet();
         self.motion.pulse = 0;
-        self.map_open = false;
+        self.garage_menu=false;self.map_open = false;
         self.controls_open = false;
         self.paused = true;
         self.acc = 0.;
     }
     pub fn pause(&mut self) {
         if self.paused {
+            if self.garage_menu{self.garage_menu=false;self.paused=false;self.cancel_input();return;}
             if self.controls_open {
                 self.controls_open = false;
                 self.cancel_input();
@@ -249,6 +276,7 @@ impl Game {
     }
     fn cycle_camera(&mut self) {
         self.camera = (self.camera + 1) % 4;
+        if self.car.model.is_x6()&&self.camera==2{self.camera=3;}
         self.orbit = 0.;
         self.look_up = 0.;
         self.motion.reset_boom();
@@ -363,7 +391,13 @@ impl Game {
         }
         let (w, h) = (self.layout.x, self.layout.y);
         let hit = |x, y, r: f32| p.distance_squared(vec2(x, y)) < r * r;
-        let kind = if self.map_open {
+        let kind = if self.garage_menu{
+            let (panther,x6,back)=garage_cards(self.layout);
+            if (p-panther).abs().cmple(vec2(202.,110.)).all(){self.select_garage_vehicle(Vehicle::Panther);}
+            else if (p-x6).abs().cmple(vec2(202.,110.)).all(){self.select_garage_vehicle(Vehicle::X6);}
+            else if (p-back).abs().cmple(vec2(115.,32.)).all(){self.pause();}
+            Action::Button
+        } else if self.map_open {
             let (c,origin,scale) = map_layout(self.layout);
             let d = p - c;
             if d.x.abs() < 164. && (d.y - 299.).abs() < 29. {
@@ -408,6 +442,8 @@ impl Game {
                 }
             }
             Action::Button
+        } else if garage::near(self.car.pos)&&self.car.speed()<=1.5&&(p-vec2(w*0.5,45.)).abs().cmple(vec2(175.,28.)).all(){
+            self.open_garage_menu();Action::Button
         } else if hit(w - 74., 67., 48.) {
             self.pause();
             Action::Button
@@ -515,6 +551,7 @@ impl Game {
                 self.wheel_visual = 0.;
             }
         }
+        self.car.garage_fleet=true;
         self.car.set_steering_assist(self.assisted_steering);
         self.world.garage_open=garage::step_gate(self.world.garage_open,self.car.pos,DT);
         if self.car.pos.y< -320.{self.climate.tick(DT);self.world.city_wet=self.climate.film;}

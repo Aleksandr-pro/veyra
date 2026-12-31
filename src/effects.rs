@@ -98,7 +98,7 @@ impl Effects {
         }
         self.puffs.retain(|p|p.age<p.life&&(p.kind==Kind::Dust||p.kind==Kind::Smoke||p.kind==Kind::Powder||p.p.y>world.terrain(p.p.xz())+0.008));
         let speed=car.speed();
-        for (i,(x,y)) in AXLES.iter().copied().enumerate() {
+        for (i,(x,y)) in car.model.axles().iter().copied().enumerate() {
             self.cool[i]-=DT;
             let pos=car.pos+f*y+r*x;
             let d=world.road_distance(pos);
@@ -171,7 +171,7 @@ impl Effects {
                 if dir.length_squared()<0.12 {continue;}
                 // Don't draw a line across a teleport or after leaving a patch.
                 if dir.length_squared()<9. {
-                    let side=right(dir.xz().normalize_or_zero())*if snow{0.172}else if soil{0.154}else{0.132};
+                    let side=right(dir.xz().normalize_or_zero())*if car.model.is_x6(){(if i<2{0.1475}else{0.1575})*if snow{1.13}else{1.}}else if snow{0.172}else if soil{0.154}else{0.132};
                     let corner=|p:Vec2|lift(p,world.wheel_height(p,world.road_distance(p),car.ride.height)+0.060);
                     let corners=[corner(last.xz()-side),corner(last.xz()+side),corner(p.xz()+side),corner(p.xz()-side)];
                     if self.marks.len()==620{self.marks.pop_front();}

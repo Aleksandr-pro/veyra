@@ -335,6 +335,9 @@ unsafe fn render_loop(
         game.set_control_preferences(p);
     }
     let mut settings_saved = game.control_preferences();
+    let garage_path=settings_path.as_ref().map(|p|p.with_file_name("garage.v1"));
+    if let Some(p)=garage_path.as_deref(){game.restore_vehicle(crate::garage::load_vehicle(p));}
+    let mut saved_vehicle=game.car.model;
     let mut egl: Option<Egl> = None;
     let (mut queue, mut window): (Handle, Handle) = (null_mut(), null_mut());
     let (mut resumed, mut focused) = (false, false);
@@ -407,6 +410,12 @@ unsafe fn render_loop(
                 }
             }
             settings_saved = now_settings;
+        }
+        if game.car.model!=saved_vehicle{
+            if let Some(path)=garage_path.as_deref(){
+                if crate::garage::save_vehicle(path,game.car.model).is_err(){error("Could not save garage selection");}
+            }
+            saved_vehicle=game.car.model;
         }
         timeout = -1; // Block on the input looper when paused, no busy-waiting.
         if active {

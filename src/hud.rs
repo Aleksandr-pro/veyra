@@ -414,7 +414,7 @@ impl Hud {
         self.shaded_arc(p,r+2.*s,6.*s,start,span,0xffc8edf4,0xff5797ab);
         self.shaded_arc(p,r-5.*s,8.*s,start,span,0x755d8292,0x2f12323c);
         self.arc(p,r+5.*s,2.*s,start,span,0x80c5f5ff);
-        let rpm=(g.car.rpm/8500.).clamp(0.,1.);
+        let rpm=(g.car.rpm/g.car.model.redline()).clamp(0.,1.);
         let green_span=span*rpm.min(0.82);
         if green_span>0.001{
             self.shaded_arc(p,r+6.*s,7.5*s,start,green_span,0x81a0f2ff,0x1264d1ff);
@@ -684,8 +684,8 @@ impl Hud {
             self.stroke_path(&[vec2(mark.x-18.*s,y-15.*s),vec2(mark.x,y),vec2(mark.x+18.*s,y-15.*s)],3.*s,WHITE);
         }
         self.left_text("V E Y R A",l.margin+57.*s,79.,45.*s,WHITE,true,1.6);
-        self.left_text("BLACK PANTHER / AWD / 1001 CV",l.margin,138.,18.*s,WHITE,false,0.25);
-        self.left_text("МОДЕЛЬ: SDC PERFORMANCE / CC BY 4.0",l.margin,164.,12.*s,MUTED,false,0.25);
+        self.left_text(g.car.model.label(),l.margin,138.,18.*s,WHITE,false,0.25);
+        self.left_text(if g.car.model.is_x6(){"МОДЕЛЬ: MK2DESIGN / CC BY 4.0"}else{"МОДЕЛЬ: SDC PERFORMANCE / CC BY 4.0"},l.margin,164.,12.*s,MUTED,false,0.25);
         self.left_text("ТРАФИК: MIPA111 / ANSERKON / MK2DESIGN / CC BY",l.margin,183.,10.8*s,MUTED,false,0.15);
         for (b,icon,title) in [(l.updates,Icon::Download,"ОБНОВЛЕНИЯ"),(l.controls,Icon::Wheel,"УПРАВЛЕНИЕ")]{
             self.glass(b,10.,false);self.icon(vec2(b.left()+22.*s,b.center.y),0.79*s,icon,CYAN_SOFT);
@@ -752,8 +752,27 @@ impl Hud {
         self.text("УДЕРЖИВАЙ ТОРМОЗ ДЛЯ ЗАДНЕГО ХОДА",vec2(v.x*0.5,y+29.),13.*s,SOFT,false,0.3);
         self.right_text(&format!("РАЗРЕШЕНИЕ: {} × {}",res.0,res.1),v.x-l.margin,y+29.,13.*s,SOFT);
     }
+    fn garage_picker(&mut self,g:&Game){
+        let v=g.layout;let (a,b,back)=crate::garage_cards(v);
+        self.rect(v*0.5,v,0xd7081018);
+        self.text("МОЙ ГАРАЖ",vec2(v.x*0.5,112.),38.,WHITE,true,1.1);
+        self.text("ДВА АВТОМОБИЛЯ / ВЫБЕРИ МАШИНУ",vec2(v.x*0.5,155.),17.,MUTED,false,0.45);
+        for (p,model,spec,detail) in [(a,crate::physics::Vehicle::Panther,"V10 / 1001 CV / AWD","BLACK PANTHER"),
+                                       (b,crate::physics::Vehicle::X6,"V8 / 625 CV / M XDRIVE","X6 M COMPETITION")]{
+            let active=g.car.model==model;
+            self.rounded(p,vec2(404.,220.),17.,0xf9253542,0xf9121e29);
+            self.outline(p,vec2(404.,220.),17.,if active{2.5}else{1.2},if active{CYAN_SOFT}else{0x8e91a5b1});
+            self.text(if active{"СЕЙЧАС ЗА РУЛЁМ"}else if model.is_x6(){"МЕСТО 03 / В ГАРАЖЕ"}else{"МЕСТО 02 / В ГАРАЖЕ"},p-vec2(0.,68.),15.,if active{CYAN_SOFT}else{ACCENT},false,0.4);
+            self.text(detail,p-vec2(0.,25.),23.,WHITE,true,0.5);
+            self.text(spec,p+vec2(0.,15.),16.,MUTED,false,0.35);
+            self.pill(p+vec2(0.,71.),278.,48.,if active{0xff293d48}else{ORANGE});
+            self.label(if active{"ПРОДОЛЖИТЬ"}else{"СЕСТЬ ЗА РУЛЬ"},p+vec2(0.,71.),17.,WHITE);
+        }
+        self.pill(back,230.,58.,0xff263640);self.label("НАЗАД",back,17.,WHITE);
+    }
     pub fn draw(&mut self, g: &Game, res: (i32, i32)) {
         self.0.clear();
+        if g.garage_menu{self.garage_picker(g);return;}
         if g.map_open {
             self.route_map(g);
             return;
@@ -770,8 +789,8 @@ impl Hud {
         self.map(g);
         if crate::garage::near(g.car.pos) {
             let p=vec2(w*0.5,45.);
-            self.pill(p,290.,39.,0xd71b2931);
-            let text=if let Some(bay)=crate::garage::bay(g.car.pos){format!("ГАРАЖ / МЕСТО {:02}",bay+1)}
+            self.pill(p,if g.car.speed()<=1.5{350.}else{290.},39.,0xd71b2931);
+            let text=if g.car.speed()<=1.5{"МОЙ ГАРАЖ / ВЫБРАТЬ АВТО".into()}else if let Some(bay)=crate::garage::bay(g.car.pos){format!("ГАРАЖ / МЕСТО {:02}",bay+1)}
                 else if !crate::garage::wants_open(g.car.pos) {"МОЙ ГАРАЖ / ПОДЪЕЗЖАЙ".into()}
                 else if g.world.garage_open<0.64 {"ГАРАЖ / ВОРОТА ОТКРЫВАЮТСЯ".into()}
                 else {"МОЙ ГАРАЖ / 4 МЕСТА".into()};

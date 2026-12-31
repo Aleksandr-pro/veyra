@@ -2,6 +2,7 @@
 // The mixer owns its oscillator state. The game only writes atomic parameters.
 use crate::{physics::Car, road::Material};
 use std::sync::atomic::{AtomicU32, Ordering};
+static ENGINE:AtomicU32=AtomicU32::new(0);
 static RPM: AtomicU32 = AtomicU32::new(930);
 static LOAD: AtomicU32 = AtomicU32::new(0);
 static SKID: AtomicU32 = AtomicU32::new(0);
@@ -68,6 +69,7 @@ impl Audio {
         let cold=crate::winter::climate(car.pos);
         WINTER.store((car.snow_mix*255.)as u32|(((car.ice_mix*255.)as u32)<<8)|(((cold*if wet{1.}else{0.12}*255.)as u32)<<16),Ordering::Relaxed);
         let wet=wet&&cold<0.25;
+        ENGINE.store(car.model.is_x6() as u32,Ordering::Relaxed);
         RPM.store(car.rpm as u32, Ordering::Relaxed);
         LOAD.store((car.engine_load * 1000.) as u32, Ordering::Relaxed);
         SURFACE.store(
@@ -119,11 +121,13 @@ struct Voices {
     intake: [f32; TABLE],
 }
 impl Voices {
-    fn new() -> Self {
+    fn new(suv:bool) -> Self {
         let mut closed = [0.; TABLE];
         let mut open = [0.; TABLE];
         let mut intake = [0.; TABLE];
         let ports = [1., 0.92, 1.04, 0.89, 0.97, 1.01, 0.94, 0.98, 1.05, 0.91];
+        let v8_ports=[1.,0.84,0.95,0.86,1.04,0.94,0.86,1.0];
+        let ports:&[f32]=if suv{&v8_ports}else{&ports};
         for h in 1..=42 {
             let k = h as f32;
             let mut ex = (0., 0.);
@@ -132,14 +136,15 @@ impl Voices {
                 // Bank A fires at .0/.2/.4/.6/.8; bank B follows 90° later.
                 // The remaining gap is 54°. Tiny fixed port offsets are
                 // acoustic path lengths; the firing timing remains exact.
-                let fire = (c / 2) as f32 * 0.2 + if c % 2 == 1 { 0.125 } else { 0. };
+                let fire = if suv{c as f32*0.125}else{(c / 2) as f32 * 0.2 + if c % 2 == 1 { 0.125 } else { 0. }};
                 let offset = [0., 0.0010, -0.0008, 0.0004, -0.0005][c / 2];
-                let e = TAU * k * (fire + offset + if c % 2 == 0 { 0. } else { 0.003 });
+                let bank_b=if suv{[false,true,false,true,true,false,true,false][c]}else{c%2==1};
+                let e = TAU * k * (fire + offset + if bank_b{if suv{0.007}else{0.003}}else{0.});
                 let i = TAU * k * (fire + 0.075 - offset);
                 ex.0 += gain * e.cos();
                 ex.1 -= gain * e.sin();
                 // The induction paths don't combine in exactly the same way.
-                let bank = if c % 2 == 0 { 1. } else { 0.64 };
+                let bank = if bank_b{if suv{0.56}else{0.64}}else{1.};
                 ind.0 += gain * bank * i.cos();
                 ind.1 -= gain * bank * i.sin();
             }
@@ -244,6 +249,7 @@ fn noise(seed: &mut u32) -> f32 {
 
 pub struct Synth {
     voices: Voices,
+    v8:Voices,
     phase: f32,
     pulse_cell: u32,
     pulse_gain: f32,
@@ -294,7 +300,7 @@ pub struct Synth {
 impl Default for Synth {
     fn default() -> Self {
         Self {
-            voices: Voices::new(), phase: 0., pulse_cell: 0, pulse_gain: 1.,
+            voices: Voices::new(false),v8:Voices::new(true), phase: 0., pulse_cell: 0, pulse_gain: 1.,
             pulse_target: 1., rpm: 930., gas: 0., pedal: 0.,
             lift: 0., cut: 0., rumble: 0., cabin: 0., cabin_filter: 0.,
             cabin_low: 0., slow: 0., body: 0., mid: 0., bright: 0.,
@@ -323,7 +329,8 @@ impl Synth {
             out.fill(0.);
             return;
         }
-        let rpm = (RPM.load(Ordering::Relaxed) as f32).clamp(850., 8400.);
+        let suv=ENGINE.load(Ordering::Relaxed)==1;
+        let rpm = (RPM.load(Ordering::Relaxed) as f32).clamp(if suv{750.}else{850.},if suv{7100.}else{8400.});
         let load = (LOAD.load(Ordering::Relaxed) as f32 * 0.001).min(1.);
         let surface = SURFACE.load(Ordering::Relaxed);
         let ground = (surface & 255) as f32 / 255.;
@@ -430,7 +437,7 @@ impl Synth {
             let mid = lp(&mut self.mid, n, mid_a);
             let bright = lp(&mut self.bright, n, bright_a);
             let diff = bright - mid;
-            let rev = ((self.rpm - 930.) / 7400.).clamp(0., 1.);
+            let rev = if suv{((self.rpm-780.)/6300.).clamp(0.,1.)}else{((self.rpm - 930.) / 7400.).clamp(0., 1.)};
             let opening = (self.gas * 0.78 + self.pedal * 0.25 + rev * 0.24).clamp(0., 1.);
             let flow = 0.18 + opening * 0.82;
             // Slight pressure irregularity at idle, vanishing toward high
@@ -438,13 +445,14 @@ impl Synth {
             self.phase += self.rpm * (1. + slow * (0.58 - 0.51 * rev)) * inv_rate / 120.;
             if self.phase >= 1. { self.phase -= 1.; }
             let p = self.phase;
-            let muted = Voices::sample(&self.voices.closed, p);
-            let raw = Voices::sample(&self.voices.open, p);
-            let ind = Voices::sample(&self.voices.intake, p);
+            let voice=if suv{&self.v8}else{&self.voices};
+            let muted=Voices::sample(&voice.closed,p);
+            let raw=Voices::sample(&voice.open,p);
+            let ind=Voices::sample(&voice.intake,p);
             // Small non-repeating cylinder-pressure differences, smoothed
             // over a millisecond so no digital clicks are introduced.
             let pair = (p * 5.) as u32;
-            let cell = pair * 2 + ((p * 5. - pair as f32) >= 0.625) as u32;
+            let cell=if suv{(p*8.)as u32}else{pair * 2 + ((p * 5. - pair as f32) >= 0.625) as u32};
             if cell != self.pulse_cell {
                 self.pulse_cell = cell;
                 self.pulse_target = 1. + n * (0.16 - self.gas * 0.08);
@@ -708,4 +716,18 @@ fn same_rpm_load_and_cabin_change_the_mix() {
     assert!(pcm[24000..].iter().all(|x| x.abs() < 0.0001));
     v10.fill(&mut pcm, f32::NAN);
     assert!(pcm.iter().all(|x| *x == 0.));
+}
+
+#[cfg(test)]
+#[test]
+fn x6_even_fire_v8_voice_is_not_the_panther_v10(){
+    let v8=Voices::new(true);let v10=Voices::new(false);
+    let power=|table:&[f32;TABLE],h:f32|{
+        let mut a=0.;let mut b=0.;
+        for(i,&v)in table.iter().enumerate(){let p=TAU*h*i as f32/TABLE as f32;a+=v*p.cos();b+=v*p.sin();}
+        a*a+b*b
+    };
+    assert!(power(&v8.open,8.)>8.*power(&v8.open,10.));
+    assert!(power(&v10.open,10.)>8.*power(&v10.open,8.));
+    assert!(v8.open.iter().all(|x|x.is_finite()));
 }

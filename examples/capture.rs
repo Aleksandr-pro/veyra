@@ -814,6 +814,31 @@ fn main() {
                 for _ in 0..3{game.key(6,true);game.key(6,false);}
             }
         }
+        if mode.starts_with("x6-"){
+            // The real garage selection flow, followed by capture-only
+            // scene positioning (not a replacement mesh or concept image).
+            game.car=physics::Car::on_surface(&game.world,garage::SPAWN,-core::f32::consts::FRAC_PI_2);
+            for _ in 0..100{game.advance(physics::DT);}
+            if mode=="x6-picker"{
+                game.touch(99,w as f32*0.5,45.*h as f32/720.,true);game.touch(99,0.,0.,false);
+            }else{
+                assert!(game.select_garage_vehicle(physics::Vehicle::X6));
+                if mode!="x6-garage"{
+                    let (p,yaw)=if mode=="x6-city"||mode=="x6-night"||mode=="x6-rain"{
+                        (glam::vec2(107.,-1899.),0.68)
+                    }else{game.world.start()};
+                    game.car=physics::Car::on_surface_model(&game.world,p,yaw,physics::Vehicle::X6);
+                    if mode=="x6-night"{game.climate.preset(4);}
+                    if mode=="x6-rain"{game.climate.preset(5);game.world.city_wet=game.climate.film;}
+                    for _ in 0..180{game.advance(physics::DT);}
+                    if mode=="x6-front"||mode=="x6-side"{
+                        let x=w as f32*0.5;let y=h as f32*0.34;game.touch(99,x,y,true);
+                        game.touch_move(99,x+if mode=="x6-front"{410.}else{224.},y-28.);
+                    }
+                    if mode=="x6-drive" {game.key(0,true);for _ in 0..400{game.advance(physics::DT);}}
+                }
+            }
+        }
         if mode.starts_with("meridian-") {
             game.key(14,true);
             let preset=if mode.starts_with("meridian-restaurant"){if mode.ends_with("-night"){4}else if mode.ends_with("-rain"){5}else if mode.ends_with("-sunset"){3}else{2}}else{match mode{

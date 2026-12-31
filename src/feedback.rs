@@ -117,7 +117,7 @@ impl Motion {
         look: f32,
     ) -> (Vec3, Vec3, Vec3, f32) {
         let fast = self.speed;
-        let (back, h, look_dist, fov) = if view == 1 {
+        let (mut back, mut h, mut look_dist, fov) = if view == 1 {
             (
                 8.30 + fast * 1.10,
                 3.58 + fast * 0.43,
@@ -132,6 +132,7 @@ impl Motion {
                 51. + fast * 12.,
             )
         };
+        if c.model.is_x6(){back+=1.35;h+=0.75;look_dist-=0.38;}
         // Raise the sightline smoothly to make tall landmarks legible from the road.
         let look=look+0.067*smooth((-c.pos.y-325.)/330.);
         let raw_height = c.ride.height + 0.028;
@@ -157,7 +158,7 @@ impl Motion {
             + side * lead
             + Vec3::Y * (grade * 2.0 + (boom + look_dist) * look - a.y * 0.025);
         // A point above the supercar roof is safe even with a retracted boom.
-        let anchor = lift(c.pos, raw_height + 1.46);
+        let anchor = lift(c.pos, raw_height + if c.model.is_x6(){1.99}else{1.46});
         (anchor, eye, target, fov)
     }
 
