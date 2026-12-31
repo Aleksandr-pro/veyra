@@ -1,0 +1,452 @@
+{
+  "parent": "e800dd35734f699822f12ffe70872bacde8435ce",
+  "stable_reference": "6469a2bae6e25f09fa923e511129ca60619ec198",
+  "release_published": false,
+  "physical_android_tested": false,
+  "full_gameplay_vulkan": false,
+  "driver": "Mesa lavapipe & llvmpipe LLVM 19.1.7",
+  "validation_layer_loaded": true,
+  "synchronization_validation_enabled": true,
+  "validation_errors_found": false,
+  "dimensions": [
+    960,
+    540
+  ],
+  "paired_views": 11,
+  "motion": [
+    {
+      "scene": "panther-coast",
+      "samples": 4,
+      "static_cache_hits": 4,
+      "wheel_delta": 4.71995,
+      "traffic_motion": false,
+      "shadow_mask_changed": 78520,
+      "shadow_mask_cleared": 42148,
+      "mean_max": 0.07738,
+      "min8": 99.975116,
+      "min32": 99.988619,
+      "frame_sha256": [
+        "20348c03d669b7959515558edb5de6ef09945758fd62690ac92f72afef37004c",
+        "8d34080135d3f3e1ff98a9e196711930d29357f3f59ee2f9cfd8e615bec70f0b",
+        "82961abfda8ea8febb9cc05f9b6e90e363008124618ba5c18268a09f31af2209",
+        "9b5413d85b8f8041b530bfeca2ba1a6ab1d43997185370e029a179890f54b1b7"
+      ]
+    },
+    {
+      "scene": "city-day",
+      "samples": 4,
+      "static_cache_hits": 4,
+      "wheel_delta": 3.68932,
+      "traffic_motion": true,
+      "shadow_mask_changed": 32408,
+      "shadow_mask_cleared": 19824,
+      "mean_max": 0.299614,
+      "min8": 99.69946,
+      "min32": 99.783372,
+      "frame_sha256": [
+        "e2a74003453c76f9a934d6b6b34c3d0a9c9ae1db66bd82aefe1982ba5e0cc7cb",
+        "8c8cf8d9a35b2ea1f4b29ebaa261affe447075952e2b030508cb88151e36840a",
+        "a41689b49cb413b617de68e1d0e26617e880a15151e44078accfa35aeb133355",
+        "550f77a07db213deac7988ffa62e59ec99d92cf3feb3e1c32786dde0a652faf2"
+      ]
+    }
+  ],
+  "views": [
+    {
+      "scene": "panther-coast",
+      "main_draws": 9,
+      "actor_parts": 9,
+      "traffic_instances": 0,
+      "moving_visible": 0,
+      "shadow_instances": 9,
+      "offscreen_shadow": 0,
+      "body_changed_pixels": 25193,
+      "dynamic_shadow_changed_pixels": 93887,
+      "shadow_effect_outside_actor_pixels": 88019,
+      "static_cache_reused": true,
+      "speed_kmh": 16.085506,
+      "mean_abs_rgb": 0.07314750514403293,
+      "within_8_pct": 99.97453703703704,
+      "within_32_pct": 99.98823302469135,
+      "exact_pct": 84.88368055555556,
+      "gles_sha256": "3e328df13545e42d4e12ab1d7239904fb5ebf479d0b1966f67657347ada98cfb",
+      "vulkan_sha256": "8ef3646ac968e674b2bca7fbcd3856e94435c0bc7a922faca0373a2fdb0cc6b4",
+      "without_dynamic_shadow_sha256": "63ee601d5b010f61e7ae6d974a467fc26652728ecf5007d8fdfc4454c1db5609",
+      "without_actors_sha256": "0f01fb2afc405d394b41d36c84d6f2b8429cdddaad3fde1c2c2bdefbfe2be3a6"
+    },
+    {
+      "scene": "panther-wet",
+      "main_draws": 9,
+      "actor_parts": 9,
+      "traffic_instances": 0,
+      "moving_visible": 0,
+      "shadow_instances": 9,
+      "offscreen_shadow": 0,
+      "body_changed_pixels": 47616,
+      "dynamic_shadow_changed_pixels": 94782,
+      "shadow_effect_outside_actor_pixels": 70506,
+      "static_cache_reused": true,
+      "speed_kmh": 26.86959,
+      "mean_abs_rgb": 0.06476787551440329,
+      "within_8_pct": 99.97453703703704,
+      "within_32_pct": 99.99305555555556,
+      "exact_pct": 85.96913580246913,
+      "gles_sha256": "ccc9b7c54f601f4f33237ebee4a332fbc4a68faf015671ec872001439067010a",
+      "vulkan_sha256": "824c7bca9034f183ad18917a6aa6e5f64235743ce76409616559b3532e2d7e4f",
+      "without_dynamic_shadow_sha256": "018dbd092627db587307f07c81505df7d3f27260bafccc616be54b7bd9ed68cb",
+      "without_actors_sha256": "bac64595922d791a6345bfce8f7b494d7d52329d9d6568f1217b13f74f7dee2f"
+    },
+    {
+      "scene": "panther-cockpit",
+      "main_draws": 6,
+      "actor_parts": 6,
+      "traffic_instances": 0,
+      "moving_visible": 0,
+      "shadow_instances": 9,
+      "offscreen_shadow": 4,
+      "body_changed_pixels": 386811,
+      "dynamic_shadow_changed_pixels": 88395,
+      "shadow_effect_outside_actor_pixels": 4,
+      "static_cache_reused": true,
+      "speed_kmh": 5.00169,
+      "mean_abs_rgb": 0.020866769547325102,
+      "within_8_pct": 99.98148148148148,
+      "within_32_pct": 99.99054783950618,
+      "exact_pct": 96.53684413580247,
+      "gles_sha256": "0cce83b7fb5db8ef171b8cc0286ca4c3448bfcb96b46adb2c307d6fed5c256d3",
+      "vulkan_sha256": "f6397d8d10c99388d7a7e99e113f4cd08be3585ada656a9dc75f3a1086ebcb52",
+      "without_dynamic_shadow_sha256": "b63c5ed639887e22e1c9b4adabcb5a01c70722cd57645b957783438bed25b5c7",
+      "without_actors_sha256": "a0f08d564f26474ac157b7f087da76a64e7231d331c36929ce33f1959ff958d4"
+    },
+    {
+      "scene": "x6-bridge",
+      "main_draws": 9,
+      "actor_parts": 9,
+      "traffic_instances": 0,
+      "moving_visible": 0,
+      "shadow_instances": 9,
+      "offscreen_shadow": 0,
+      "body_changed_pixels": 23815,
+      "dynamic_shadow_changed_pixels": 71382,
+      "shadow_effect_outside_actor_pixels": 70087,
+      "static_cache_reused": true,
+      "speed_kmh": 22.009045,
+      "mean_abs_rgb": 0.08176376028806584,
+      "within_8_pct": 99.953125,
+      "within_32_pct": 99.97511574074073,
+      "exact_pct": 85.40239197530865,
+      "gles_sha256": "a2997e2ffe9c5becdbc0bd29aa427e41cfe54992af1f0c8e5a713ed4b0a3befa",
+      "vulkan_sha256": "37f59a737c866b604004e6932a0c9e1bfefe102402934dd933bc18033b46033a",
+      "without_dynamic_shadow_sha256": "0d3d07c0f0a93d95d5e86342aad99da4a995e36477ec135570b4470d2c5bed78",
+      "without_actors_sha256": "d3d4ffc27f20e92e7a4679349a20e8a3111a81497acbac00818de035d4474165"
+    },
+    {
+      "scene": "x6-village",
+      "main_draws": 9,
+      "actor_parts": 9,
+      "traffic_instances": 0,
+      "moving_visible": 0,
+      "shadow_instances": 18,
+      "offscreen_shadow": 9,
+      "body_changed_pixels": 23534,
+      "dynamic_shadow_changed_pixels": 0,
+      "shadow_effect_outside_actor_pixels": 0,
+      "static_cache_reused": true,
+      "speed_kmh": 25.269476,
+      "mean_abs_rgb": 0.06477109053497943,
+      "within_8_pct": 99.95293209876543,
+      "within_32_pct": 99.9778163580247,
+      "exact_pct": 88.74768518518519,
+      "gles_sha256": "07bc687beb07b08c59fe70efaa7807734301bbdd686b3be5bc089cc4e25493b3",
+      "vulkan_sha256": "a19d0d96730f5ae285216d9675daf17ce552427e33d8bd749b4d4f111231b562",
+      "without_dynamic_shadow_sha256": "a19d0d96730f5ae285216d9675daf17ce552427e33d8bd749b4d4f111231b562",
+      "without_actors_sha256": "03d66b6f9381152d1f6b33656f1b767161141808613500348c1df26d3d25ce97"
+    },
+    {
+      "scene": "x6-quarry",
+      "main_draws": 9,
+      "actor_parts": 9,
+      "traffic_instances": 0,
+      "moving_visible": 0,
+      "shadow_instances": 9,
+      "offscreen_shadow": 0,
+      "body_changed_pixels": 25350,
+      "dynamic_shadow_changed_pixels": 0,
+      "shadow_effect_outside_actor_pixels": 0,
+      "static_cache_reused": true,
+      "speed_kmh": 8.404359,
+      "mean_abs_rgb": 0.2845363940329218,
+      "within_8_pct": 99.96315586419753,
+      "within_32_pct": 99.99691358024691,
+      "exact_pct": 59.401427469135804,
+      "gles_sha256": "0d745731e331a348f84aa3e420bcf3e172dab0d8aba9802917d8482a5aaac1ae",
+      "vulkan_sha256": "ca80bcdcfa4a810d7aa06de590613d5c3bd10265e40502f23eb4bd854b7bbb66",
+      "without_dynamic_shadow_sha256": "ca80bcdcfa4a810d7aa06de590613d5c3bd10265e40502f23eb4bd854b7bbb66",
+      "without_actors_sha256": "1f34550060d2ededfbcefb5fc5fd50f5cc0f14f49af6057208d81b7f121875cf"
+    },
+    {
+      "scene": "x6-winter",
+      "main_draws": 9,
+      "actor_parts": 9,
+      "traffic_instances": 0,
+      "moving_visible": 0,
+      "shadow_instances": 9,
+      "offscreen_shadow": 0,
+      "body_changed_pixels": 27429,
+      "dynamic_shadow_changed_pixels": 13894,
+      "shadow_effect_outside_actor_pixels": 12125,
+      "static_cache_reused": true,
+      "speed_kmh": 7.281933,
+      "mean_abs_rgb": 1.120562628600823,
+      "within_8_pct": 95.84760802469135,
+      "within_32_pct": 99.96643518518519,
+      "exact_pct": 53.81944444444444,
+      "gles_sha256": "cd50daf12302fa30d3365a293c93b48f41962aa3752b213dae21c392cfd17830",
+      "vulkan_sha256": "ed687537f0c4cd310ea88d86c93a1860638ca4bebae37b8718892c95d4d5e463",
+      "without_dynamic_shadow_sha256": "b83701c1f4a15e16e956fbebeb60b2d91f3ebe1f7f98868013c838caa907d580",
+      "without_actors_sha256": "a71d3c81e6f6c2fd01c1cd420017018c446510a823d02710365ed18b4a8b96c8"
+    },
+    {
+      "scene": "garage-both",
+      "main_draws": 18,
+      "actor_parts": 18,
+      "traffic_instances": 0,
+      "moving_visible": 0,
+      "shadow_instances": 18,
+      "offscreen_shadow": 0,
+      "body_changed_pixels": 33402,
+      "dynamic_shadow_changed_pixels": 2192,
+      "shadow_effect_outside_actor_pixels": 2192,
+      "static_cache_reused": true,
+      "speed_kmh": 0.0,
+      "mean_abs_rgb": 0.03815264917695473,
+      "within_8_pct": 99.95775462962962,
+      "within_32_pct": 99.9741512345679,
+      "exact_pct": 94.34394290123457,
+      "gles_sha256": "cb1134fdc7d838ab446f7bc22e57897c3ae86e89ceafc9e11e1df36cf6124bb9",
+      "vulkan_sha256": "cd62964349e946c335c88421ca3a8c72cd82dd058aea37d00a4e1fc8821e3daa",
+      "without_dynamic_shadow_sha256": "1e88c09e37efac591b64bcffab80c8080d4faab9959624992280171c45bf27db",
+      "without_actors_sha256": "30ad8365a8e1ec6d4ca952e9713f36c140c085f3816b6b96a5a07b68a0ec0133"
+    },
+    {
+      "scene": "city-day",
+      "main_draws": 23,
+      "actor_parts": 9,
+      "traffic_instances": 20,
+      "moving_visible": 5,
+      "shadow_instances": 18,
+      "offscreen_shadow": 7,
+      "body_changed_pixels": 26634,
+      "dynamic_shadow_changed_pixels": 9801,
+      "shadow_effect_outside_actor_pixels": 6920,
+      "static_cache_reused": true,
+      "speed_kmh": 28.279297,
+      "mean_abs_rgb": 0.2892502572016461,
+      "within_8_pct": 99.70081018518519,
+      "within_32_pct": 99.78568672839506,
+      "exact_pct": 79.02199074074075,
+      "gles_sha256": "32210eb081069d792165df0eb7e0250e6896260b99286cc01056b6ec1a000f18",
+      "vulkan_sha256": "c56d167a8bafd634f0625295cae914f7f5e5a1cc047fd49c5a36cebfffb7a92f",
+      "without_dynamic_shadow_sha256": "53f793d5051917c88fb3e96cf7dcdaba9bb05e514300fb776957cae683e8ce68",
+      "without_actors_sha256": "9d2c1d3707f605a90b4d7d42232d44d5b72a1cf52a12b8db0b9d485181bd7607"
+    },
+    {
+      "scene": "city-rain",
+      "main_draws": 19,
+      "actor_parts": 9,
+      "traffic_instances": 19,
+      "moving_visible": 5,
+      "shadow_instances": 19,
+      "offscreen_shadow": 8,
+      "body_changed_pixels": 46834,
+      "dynamic_shadow_changed_pixels": 0,
+      "shadow_effect_outside_actor_pixels": 0,
+      "static_cache_reused": true,
+      "speed_kmh": 25.51797,
+      "mean_abs_rgb": 0.13571823559670781,
+      "within_8_pct": 99.73726851851852,
+      "within_32_pct": 99.88541666666667,
+      "exact_pct": 89.46817129629629,
+      "gles_sha256": "8f4ea07ba3c4d7f910a0633d9015c54e3478e3aa8e32eb1b187aacb5cc2d7084",
+      "vulkan_sha256": "970662ed70f96b3001fdb58560fcedda845c4a7b51baa6e97f4033f76a40d9d2",
+      "without_dynamic_shadow_sha256": "970662ed70f96b3001fdb58560fcedda845c4a7b51baa6e97f4033f76a40d9d2",
+      "without_actors_sha256": "ce6f5200565393fc4fea44f062cf58574c0c5f8f91bacdc44e483fa065492355"
+    },
+    {
+      "scene": "city-night",
+      "main_draws": 15,
+      "actor_parts": 9,
+      "traffic_instances": 7,
+      "moving_visible": 1,
+      "shadow_instances": 23,
+      "offscreen_shadow": 14,
+      "body_changed_pixels": 25198,
+      "dynamic_shadow_changed_pixels": 0,
+      "shadow_effect_outside_actor_pixels": 0,
+      "static_cache_reused": true,
+      "speed_kmh": 33.313797,
+      "mean_abs_rgb": 0.16271733539094652,
+      "within_8_pct": 99.8150077160494,
+      "within_32_pct": 99.89390432098766,
+      "exact_pct": 91.01157407407408,
+      "gles_sha256": "6be9ee55253ef965bf83dc54694077568dae610485fea31be0713b0f55a33bca",
+      "vulkan_sha256": "5b9a2dc1797a14bb37afa6715c82df1db7e5345abef23c652c586d97b6be0014",
+      "without_dynamic_shadow_sha256": "5b9a2dc1797a14bb37afa6715c82df1db7e5345abef23c652c586d97b6be0014",
+      "without_actors_sha256": "c268f55f776bc6190584d56115ea88726676e41d97d1332f7639c19450537a16"
+    }
+  ],
+  "stats": {
+    "worst_mean_abs_rgb": 1.120562628600823,
+    "lowest_within_8_pct": 95.84760802469135,
+    "lowest_within_32_pct": 99.78568672839506,
+    "max_moving_visible": 5,
+    "max_traffic_instances": 20,
+    "max_offscreen_shadow": 14,
+    "static_depth_reused_motion": 8
+  },
+  "actor_geometry": {
+    "original_meshes": 20,
+    "geometry_bytes": 5708052,
+    "uniform_stride_bytes": 1456,
+    "depth_overlay_bytes": 9437184
+  },
+  "tests_passed": 205,
+  "previous_vulkan_surface_exact": [
+    {
+      "scene": "coast",
+      "sha256": "a0a982159467231a6a6bdfb5fb4cc8eaea1ee8f25dcaa5cbfe6b7788f1a3f1f1"
+    },
+    {
+      "scene": "coast-wet",
+      "sha256": "941560555fb86cc568ac3b781d9bf988f260da791404635d0df8ce20734a79d2"
+    },
+    {
+      "scene": "bridge",
+      "sha256": "065c7e4661a533cef30f2b9e0a2d1afc62f3fd5e01dc60ab19e19e0c80bbe156"
+    },
+    {
+      "scene": "village",
+      "sha256": "558bbd20e1867d0855ee8888a438434ec81c880ac84b7aa17e2a33c079c96793"
+    },
+    {
+      "scene": "garage",
+      "sha256": "b8414f5474c8cb0f9e9fc3e13a7254a46ce9b049f4932db865d3ca6ad4a5494f"
+    },
+    {
+      "scene": "forest",
+      "sha256": "5c7bbab0a87b01e8ec9849aa9ec353afde1e1687a4590e5051faf1264e1b4d0d"
+    },
+    {
+      "scene": "quarry",
+      "sha256": "194938d135fb3e8d2719955f74dbb5feb96f9ef49404221e43ab384785267d93"
+    },
+    {
+      "scene": "winter",
+      "sha256": "2e26f5e6576052fa995f18efb40adbd6fd76c572777eab11e5fbddf9ccfc5a6b"
+    },
+    {
+      "scene": "meridian",
+      "sha256": "adcb557fbaa291d91455fe4da34741e1d822b0ec3c4a6c12e209ec0c4ab67c96"
+    },
+    {
+      "scene": "meridian-night",
+      "sha256": "ce28c3968044978e1fa0e49cac86cfb86f6ee54dd49f4fce4de603e29a1a07c1"
+    },
+    {
+      "scene": "meridian-rain",
+      "sha256": "25cb865d9957767061474cfdb9de7058833958ef4c431a72db9d1873b3993fd6"
+    },
+    {
+      "scene": "port",
+      "sha256": "1d864d8504cd2851b0dc6feb48cb573687b7c6e1002c9f20e3adda6bd80f5e3a"
+    },
+    {
+      "scene": "meridian-morning",
+      "sha256": "cb9797dedf9a4a1d6eeca03c7700f8c5cd9c820c7a88f6f8d9f1fd170f69be27"
+    },
+    {
+      "scene": "meridian-sunset",
+      "sha256": "1ee9cce8bd4889f55352d16ca5876999e2f02fe1975ce9af90ea91ee00af92d2"
+    },
+    {
+      "scene": "meridian-overcast",
+      "sha256": "8089f396d290517ee82cd4506a4e13cdefafa47cf6f8ea8bad9f6392133404cd"
+    },
+    {
+      "scene": "coast-bay",
+      "sha256": "3d4f6f7fd5bae90d96e55dbe41fa658513c12fa6336cd5c1de00556b39c263fa"
+    },
+    {
+      "scene": "bridge-bay",
+      "sha256": "9d6744da3fb2a447a654920d7127a15dd184e20696df79788d8bca907e74cc19"
+    },
+    {
+      "scene": "nordvik-coast",
+      "sha256": "32d4e4bd9cbf8c2b52db0240cb6eb3de7989269264f50aced63bf6422cbd4b83"
+    },
+    {
+      "scene": "port-bay",
+      "sha256": "3ecaa91760f5daa156d44b8df9b1b0217e5d9b85f0832561daf0d1adc7bbbc08"
+    },
+    {
+      "scene": "port-bay-sunset",
+      "sha256": "24bac17df3c1de09b5e45b5380f1975f0e9d1715502e6d5fa0b179eac0f00be3"
+    },
+    {
+      "scene": "garage-exterior",
+      "sha256": "dcf96ee82ac8cfa565edcd28e3ea1fcb7320cba62c72e9a80d4e89515935367b"
+    },
+    {
+      "scene": "garage-exterior-wet",
+      "sha256": "3c1b9dc63d647d531850d8f8e65eb66fe4f48b7803dd31f5f97d00354c21608f"
+    },
+    {
+      "scene": "coast-bay-wave-later",
+      "sha256": "6b683b3a5b70321291e3a054acc79cdd9e2c933f31ecc3f6703fc9e6b539416e"
+    }
+  ],
+  "legacy_regression": [
+    {
+      "scene": "start",
+      "exact": true,
+      "sha256": "eefb8c47b0be8ba4277593e320a36e3832a5af8b2c8449c435064a1f52994b99",
+      "draw_calls": 33.0,
+      "triangles": 285704.0
+    },
+    {
+      "scene": "wetpad",
+      "exact": true,
+      "sha256": "abef2a5269d8a55655d37ab3c4726b670718b24c8b05d080fad4ee21c71b5637",
+      "draw_calls": 93.0,
+      "triangles": 312323.0
+    },
+    {
+      "scene": "meridian-street-night",
+      "exact": true,
+      "sha256": "f098cd0fbdadcf9bf8c3c6ac5ffc478ce3b52deb529088497c4655ef6d41d79b",
+      "draw_calls": 113.0,
+      "triangles": 206344.0
+    },
+    {
+      "scene": "winter-forest-ultra",
+      "exact": true,
+      "sha256": "c02009f99626abe6a9553ec68aa20ccf8ad22b86d86d6fbc787b2ac3633e7560",
+      "draw_calls": 34.0,
+      "triangles": 240754.0
+    },
+    {
+      "scene": "x6-garage",
+      "exact": true,
+      "sha256": "ee3e5e37900837e86f6ff8a28d87d61afa19f70e3fcb749e99ac922d2e78c97e",
+      "draw_calls": 65.0,
+      "triangles": 895674.0
+    }
+  ],
+  "native_vulkan_only_rgba_bytes": 2073600,
+  "arm64_lab_sha256": "ed3e240a0142a7b1c6bbf56cc6be5fe00e7de1b9143a82ee60a84bee7a446131",
+  "arm64_default_sha256": "92390870a7eabff974f54af2f526447668b1873f1bba03915d643a862f2c7363",
+  "arm64_load_alignment": 16384,
+  "arm64_native_activity_export": true,
+  "arm64_vehicle_lab_export": true,
+  "arm64_direct_libvulkan_dependency": false
+}

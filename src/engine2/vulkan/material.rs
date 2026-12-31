@@ -14,8 +14,13 @@ use crate::{
 use ash::{vk, Device};
 use glam::{Mat4, Vec2, Vec3, Vec3Swizzles, Vec4};
 use std::{collections::BTreeMap, io::Cursor, mem::size_of};
+mod actors;
 mod gpu;
 mod water;
+#[cfg(target_os = "linux")]
+pub use actors::compare_vehicle_passes;
+pub use actors::render_offscreen_vehicle_scene;
+use actors::*;
 #[cfg(target_os = "linux")]
 pub use water::compare_surface_passes;
 pub use water::render_offscreen_surface_scene;
@@ -46,11 +51,18 @@ enum Family {
     SeaSummer,
     SeaWinter,
     Glass,
+    Suv,
+    CityContact,
+    ActorDepth,
+    TrafficDepth,
 }
 impl Family {
     fn fields(self) -> &'static [Field] {
         match self {
-            Self::City => layout::CITY_FIELDS,
+            Self::City | Self::CityContact => layout::CITY_FIELDS,
+            Self::Suv => layout::SUV_FIELDS,
+            Self::ActorDepth => layout::ACTOR_DEPTH_FIELDS,
+            Self::TrafficDepth => layout::TRAFFIC_DEPTH_FIELDS,
             Self::Depth => layout::DEPTH_FIELDS,
             Self::Sky => layout::SKY_FIELDS,
             Self::WinterSky => layout::WINTER_SKY_FIELDS,
@@ -62,7 +74,10 @@ impl Family {
     }
     fn uniform_size(self) -> usize {
         match self {
-            Self::City => layout::CITY_BYTES,
+            Self::City | Self::CityContact => layout::CITY_BYTES,
+            Self::Suv => layout::SUV_BYTES,
+            Self::ActorDepth => layout::ACTOR_DEPTH_BYTES,
+            Self::TrafficDepth => layout::TRAFFIC_DEPTH_BYTES,
             Self::Depth => layout::DEPTH_BYTES,
             Self::Sky => layout::SKY_BYTES,
             Self::WinterSky => layout::WINTER_SKY_BYTES,
@@ -74,7 +89,10 @@ impl Family {
     }
     fn samplers(self) -> &'static [&'static str] {
         match self {
-            Self::City => layout::CITY_SAMPLERS,
+            Self::City | Self::CityContact => layout::CITY_SAMPLERS,
+            Self::Suv => layout::SUV_SAMPLERS,
+            Self::ActorDepth => layout::ACTOR_DEPTH_SAMPLERS,
+            Self::TrafficDepth => layout::TRAFFIC_DEPTH_SAMPLERS,
             Self::Depth => layout::DEPTH_SAMPLERS,
             Self::Sky => layout::SKY_SAMPLERS,
             Self::WinterSky => layout::WINTER_SKY_SAMPLERS,
@@ -92,7 +110,7 @@ impl Family {
                 include_bytes!("material_shaders/world_summer.frag.spv.zlib"),
             ),
             Self::Winter => (w, include_bytes!("material_shaders/world.frag.spv.zlib")),
-            Self::City => (
+            Self::City | Self::CityContact => (
                 include_bytes!("material_shaders/meridian.vert.spv.zlib"),
                 include_bytes!("material_shaders/meridian.frag.spv.zlib"),
             ),
@@ -120,6 +138,18 @@ impl Family {
                 include_bytes!("material_shaders/glass_world.vert.spv.zlib"),
                 include_bytes!("material_shaders/garage_glass.frag.spv.zlib"),
             ),
+            Self::Suv => (
+                include_bytes!("material_shaders/suv.vert.spv.zlib"),
+                include_bytes!("material_shaders/suv.frag.spv.zlib"),
+            ),
+            Self::ActorDepth => (
+                include_bytes!("material_shaders/actor_depth.vert.spv.zlib"),
+                include_bytes!("material_shaders/actor_depth.frag.spv.zlib"),
+            ),
+            Self::TrafficDepth => (
+                include_bytes!("material_shaders/traffic_depth_meridian.vert.spv.zlib"),
+                include_bytes!("material_shaders/traffic_depth_actor_depth.frag.spv.zlib"),
+            ),
         }
     }
     #[cfg(target_os = "linux")]
@@ -128,7 +158,7 @@ impl Family {
         match self {
             Self::Summer => (w, include_str!("../../../shaders/world_summer.frag")),
             Self::Winter => (w, include_str!("../../../shaders/world.frag")),
-            Self::City => (
+            Self::City | Self::CityContact => (
                 include_str!("../../../shaders/meridian.vert"),
                 include_str!("../../../shaders/meridian.frag"),
             ),
@@ -155,6 +185,18 @@ impl Family {
             Self::Glass => (
                 include_str!("../../../shaders/world.vert"),
                 include_str!("../../../shaders/garage_glass.frag"),
+            ),
+            Self::Suv => (
+                include_str!("../../../shaders/suv.vert"),
+                include_str!("../../../shaders/suv.frag"),
+            ),
+            Self::ActorDepth => (
+                include_str!("../../../shaders/actor_depth.vert"),
+                include_str!("../../../shaders/actor_depth.frag"),
+            ),
+            Self::TrafficDepth => (
+                include_str!("../../../shaders/meridian.vert"),
+                include_str!("../../../shaders/actor_depth.frag"),
             ),
         }
     }
@@ -208,6 +250,22 @@ impl Params {
                 .collect::<Vec<_>>(),
         )
     }
+    fn vec_array(&mut self, name: &str, values: &[Vec4]) {
+        let f = self
+            .family
+            .fields()
+            .iter()
+            .find(|f| f.name == name)
+            .expect("uniform array");
+        assert!(values.len() <= f.count);
+        let mut data = vec![0; f.count * 16];
+        for (i, v) in values.iter().enumerate() {
+            for (j, c) in v.to_array().iter().enumerate() {
+                data[i * 16 + j * 4..i * 16 + j * 4 + 4].copy_from_slice(&c.to_ne_bytes());
+            }
+        }
+        self.put(name, FieldKind::Vec4, &data);
+    }
     fn int(&mut self, name: &str, value: i32) {
         self.put(name, FieldKind::Int, &value.to_ne_bytes())
     }
@@ -222,6 +280,7 @@ struct View {
     wet: bool,
     climate: u8,
     clock: f32,
+    fov: f32,
 }
 impl View {
     fn new(family: Family, name: &'static str, eye: Vec3, look: Vec3, w: u32, h: u32) -> Self {
@@ -237,6 +296,7 @@ impl View {
             wet: false,
             climate: 2,
             clock: 4.,
+            fov: 62f32.to_radians(),
         }
     }
     fn climate(mut self, mode: u8) -> Self {
@@ -435,7 +495,7 @@ fn world_pass_candidates(
     clip: Vec4,
 ) -> Vec<Candidate> {
     let aspect = WIDTH as f32 / HEIGHT as f32;
-    let (s, c) = ((62f32.to_radians() * 0.5).tan() * (1. + aspect * aspect).sqrt())
+    let (s, c) = ((view.fov * 0.5).tan() * (1. + aspect * aspect).sqrt())
         .atan()
         .sin_cos();
     let mut out = Vec::new();

@@ -98,6 +98,17 @@ impl FramePlan {
         city: &[Candidate],
         city_distances: &[f32],
     ) -> Self {
+        Self::for_car(world, prepared, surfaces, view, city, city_distances, None)
+    }
+    pub fn for_car(
+        world: &World,
+        prepared: &PreparedWorld,
+        surfaces: &SurfaceGeometry,
+        view: View,
+        city: &[Candidate],
+        city_distances: &[f32],
+        actual: Option<&crate::physics::Car>,
+    ) -> Self {
         let light = view.lighting();
         let eye = view.eye.xz();
         let f = view.dir.xz().normalize_or_zero();
@@ -107,9 +118,18 @@ impl FramePlan {
         } else {
             world.nearest(eye + f * 5.).pos
         };
+        let (car_pos, f, slope) = if let Some(car) = actual {
+            (
+                car.pos,
+                crate::road::forward(car.yaw),
+                crate::suspension::Suspension::plane(car.ride.ground),
+            )
+        } else {
+            let r = crate::road::right(f);
+            let ground = crate::physics::AXLES.map(|(x, y)| world.ground(car_pos + r * x + f * y));
+            (car_pos, f, crate::suspension::Suspension::plane(ground))
+        };
         let r = crate::road::right(f);
-        let ground = crate::physics::AXLES.map(|(x, y)| world.ground(car_pos + r * x + f * y));
-        let slope = crate::suspension::Suspension::plane(ground);
         let n = crate::road::lift(-f * slope.y - r * slope.z, 1.).normalize();
         let plane = n.extend(-n.dot(crate::road::lift(car_pos, slope.x + 0.022)));
         let water = surfaces

@@ -1,6 +1,8 @@
 use super::super::Buffer;
 use super::*;
+mod actors_gpu;
 mod surfaces;
+use actors_gpu::ActorGpu;
 use surfaces::SurfaceGpu;
 
 struct Immediate<'a> {
@@ -643,6 +645,21 @@ impl<'a> Image<'a> {
                     .get_physical_device_format_properties(ctx.physical, f)
                     .optimal_tiling_features
                     .contains(F::DEPTH_STENCIL_ATTACHMENT | F::SAMPLED_IMAGE)
+                    && ctx
+                        .owner
+                        .instance
+                        .get_physical_device_image_format_properties(
+                            ctx.physical,
+                            f,
+                            vk::ImageType::TYPE_2D,
+                            vk::ImageTiling::OPTIMAL,
+                            vk::ImageUsageFlags::SAMPLED
+                                | vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT
+                                | vk::ImageUsageFlags::TRANSFER_SRC
+                                | vk::ImageUsageFlags::TRANSFER_DST,
+                            vk::ImageCreateFlags::empty(),
+                        )
+                        .is_ok()
             })
             .ok_or("no sampled depth attachment")?;
         let mut t = Self::new(
@@ -654,7 +671,10 @@ impl<'a> Image<'a> {
             false,
             format,
             vk::ImageAspectFlags::DEPTH,
-            vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
+            vk::ImageUsageFlags::SAMPLED
+                | vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT
+                | vk::ImageUsageFlags::TRANSFER_SRC
+                | vk::ImageUsageFlags::TRANSFER_DST,
         )?;
         t.sampler = unsafe {
             t.d.create_sampler(
@@ -682,6 +702,7 @@ fn alias(name: &str) -> &str {
     match name {
         "mirror" | "windowMirror" => "grain",
         "skyMap" => "panorama",
+        "atlas" => "trafficAtlas",
         "surfaceView" => "waves",
         "groundMap" => "ground",
         "scans" => "ruralColor",
@@ -733,6 +754,14 @@ impl<'a> Bank<'a> {
             self.resident_bytes += t.allocation_bytes;
             self.images.insert(name, t);
         }
+        Ok(())
+    }
+    fn add_actor_sources(&mut self, ctx: &'a Context, upload: &mut Upload<'a>) -> LabResult<()> {
+        let src = crate::materials::lab_texture("pbrMap").ok_or("missing authored X6 maps")?;
+        let t = Image::texture(ctx, &mut upload.0, &src)?;
+        self.decoded_bytes += src.bytes.len();
+        self.resident_bytes += t.allocation_bytes;
+        self.images.insert("pbrMap", t);
         Ok(())
     }
     fn desc(&self, name: &str) -> vk::DescriptorImageInfo {
@@ -974,8 +1003,10 @@ impl Drop for ShadowTarget<'_> {
 }
 impl<'a> ShadowTarget<'a> {
     fn new(ctx: &'a Context, bank: &Bank<'a>) -> LabResult<Self> {
+        Self::for_image(ctx, &bank.images["shade"], false)
+    }
+    fn for_image(ctx: &'a Context, image: &Image<'a>, load: bool) -> LabResult<Self> {
         let d = &ctx.device;
-        let image = &bank.images["shade"];
         let mut t = Self {
             d,
             pass: vk::RenderPass::null(),
@@ -986,9 +1017,17 @@ impl<'a> ShadowTarget<'a> {
             let attachments = [vk::AttachmentDescription::default()
                 .format(image.format)
                 .samples(vk::SampleCountFlags::TYPE_1)
-                .load_op(vk::AttachmentLoadOp::CLEAR)
+                .load_op(if load {
+                    vk::AttachmentLoadOp::LOAD
+                } else {
+                    vk::AttachmentLoadOp::CLEAR
+                })
                 .store_op(vk::AttachmentStoreOp::STORE)
-                .initial_layout(L::UNDEFINED)
+                .initial_layout(if load {
+                    L::DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+                } else {
+                    L::UNDEFINED
+                })
                 .final_layout(L::DEPTH_STENCIL_READ_ONLY_OPTIMAL)];
             let depth = vk::AttachmentReference {
                 attachment: 0,
@@ -1001,10 +1040,20 @@ impl<'a> ShadowTarget<'a> {
                 vk::SubpassDependency::default()
                     .src_subpass(vk::SUBPASS_EXTERNAL)
                     .dst_subpass(0)
-                    .src_stage_mask(S::FRAGMENT_SHADER)
+                    .src_stage_mask(if load {
+                        S::TRANSFER
+                    } else {
+                        S::FRAGMENT_SHADER
+                    })
                     .dst_stage_mask(S::EARLY_FRAGMENT_TESTS | S::LATE_FRAGMENT_TESTS)
-                    .src_access_mask(A::SHADER_READ)
-                    .dst_access_mask(A::DEPTH_STENCIL_ATTACHMENT_WRITE),
+                    .src_access_mask(if load {
+                        A::TRANSFER_WRITE
+                    } else {
+                        A::SHADER_READ
+                    })
+                    .dst_access_mask(
+                        A::DEPTH_STENCIL_ATTACHMENT_READ | A::DEPTH_STENCIL_ATTACHMENT_WRITE,
+                    ),
                 vk::SubpassDependency::default()
                     .src_subpass(0)
                     .dst_subpass(vk::SUBPASS_EXTERNAL)
@@ -1107,7 +1156,47 @@ impl<'a> Pipeline<'a> {
         bank: &Bank<'a>,
         uniform: &Buffer<'a>,
     ) -> LabResult<Self> {
+        Self::with_uniform(ctx, family, pass, width, height, bank, uniform, false)
+    }
+    fn dynamic(
+        ctx: &'a Context,
+        family: Family,
+        pass: vk::RenderPass,
+        width: u32,
+        height: u32,
+        bank: &Bank<'a>,
+        uniform: &Buffer<'a>,
+    ) -> LabResult<Self> {
+        Self::with_uniform(ctx, family, pass, width, height, bank, uniform, true)
+    }
+    unsafe fn bind_dynamic(&self, cmd: vk::CommandBuffer, offset: u32) {
+        self.d
+            .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipeline);
+        self.d.cmd_bind_descriptor_sets(
+            cmd,
+            vk::PipelineBindPoint::GRAPHICS,
+            self.layout,
+            0,
+            &[self.set],
+            &[offset],
+        );
+    }
+    fn with_uniform(
+        ctx: &'a Context,
+        family: Family,
+        pass: vk::RenderPass,
+        width: u32,
+        height: u32,
+        bank: &Bank<'a>,
+        uniform: &Buffer<'a>,
+        dynamic: bool,
+    ) -> LabResult<Self> {
         let d = &ctx.device;
+        let uniform_type = if dynamic {
+            vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC
+        } else {
+            vk::DescriptorType::UNIFORM_BUFFER
+        };
         let mut p = Self {
             d,
             descriptor_layout: vk::DescriptorSetLayout::null(),
@@ -1136,7 +1225,7 @@ impl<'a> Pipeline<'a> {
             }
             let mut bindings = vec![vk::DescriptorSetLayoutBinding::default()
                 .binding(0)
-                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                .descriptor_type(uniform_type)
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT)];
             bindings.extend(family.samplers().iter().enumerate().map(|(i, _)| {
@@ -1159,14 +1248,15 @@ impl<'a> Pipeline<'a> {
                     None,
                 )
                 .map_err(err)?;
-            let sizes = [
+            let mut sizes = vec![
                 vk::DescriptorPoolSize::default()
-                    .ty(vk::DescriptorType::UNIFORM_BUFFER)
+                    .ty(uniform_type)
                     .descriptor_count(1),
                 vk::DescriptorPoolSize::default()
                     .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                     .descriptor_count(family.samplers().len() as u32),
             ];
+            sizes.retain(|x| x.descriptor_count != 0);
             p.pool = d
                 .create_descriptor_pool(
                     &vk::DescriptorPoolCreateInfo::default()
@@ -1193,7 +1283,7 @@ impl<'a> Pipeline<'a> {
             let mut writes = vec![vk::WriteDescriptorSet::default()
                 .dst_set(p.set)
                 .dst_binding(0)
-                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                .descriptor_type(uniform_type)
                 .buffer_info(&info)];
             writes.extend(imgs.iter().enumerate().map(|(i, x)| {
                 vk::WriteDescriptorSet::default()
@@ -1293,19 +1383,29 @@ impl<'a> Pipeline<'a> {
                 .rasterization_samples(vk::SampleCountFlags::TYPE_1);
             let depth = vk::PipelineDepthStencilStateCreateInfo::default()
                 .depth_test_enable(true)
-                .depth_write_enable(!fullscreen && family != Family::Glass)
+                .depth_write_enable(
+                    !fullscreen && !matches!(family, Family::Glass | Family::CityContact),
+                )
                 .depth_compare_op(vk::CompareOp::LESS_OR_EQUAL);
             let blend = [vk::PipelineColorBlendAttachmentState::default()
                 .color_write_mask(vk::ColorComponentFlags::RGBA)
-                .blend_enable(family == Family::Glass)
+                .blend_enable(matches!(family, Family::Glass | Family::CityContact))
                 .src_color_blend_factor(vk::BlendFactor::SRC_ALPHA)
                 .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
                 .color_blend_op(vk::BlendOp::ADD)
                 .src_alpha_blend_factor(vk::BlendFactor::SRC_ALPHA)
                 .dst_alpha_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
                 .alpha_blend_op(vk::BlendOp::ADD)];
-            let cb = vk::PipelineColorBlendStateCreateInfo::default()
-                .attachments(if family == Family::Depth { &[] } else { &blend });
+            let cb = vk::PipelineColorBlendStateCreateInfo::default().attachments(
+                if matches!(
+                    family,
+                    Family::Depth | Family::ActorDepth | Family::TrafficDepth
+                ) {
+                    &[]
+                } else {
+                    &blend
+                },
+            );
             match d.create_graphics_pipelines(
                 vk::PipelineCache::null(),
                 &[vk::GraphicsPipelineCreateInfo::default()
@@ -1357,6 +1457,7 @@ pub(super) struct MaterialRenderer<'a> {
     last_cache_hit: bool,
     uniform: Buffer<'a>,
     surface: Option<SurfaceGpu<'a>>,
+    actors: Option<ActorGpu<'a>>,
     bank: Bank<'a>,
     pipelines: Vec<Pipeline<'a>>,
     readback: Buffer<'a>,
@@ -1421,6 +1522,7 @@ impl<'a> MaterialRenderer<'a> {
             last_cache_hit: false,
             uniform,
             surface: None,
+            actors: None,
             bank,
             pipelines,
             readback,
@@ -1440,6 +1542,22 @@ impl<'a> MaterialRenderer<'a> {
             &mut self.upload,
             &self.bank,
             &self.target,
+            geometry,
+        )?);
+        Ok(())
+    }
+    pub(super) fn enable_actors(&mut self, geometry: &ActorGeometry) -> LabResult<()> {
+        self.bank.add_actor_sources(self.ctx, &mut self.upload)?;
+        let surface = self
+            .surface
+            .as_ref()
+            .ok_or("enable surfaces before actors")?;
+        self.actors = Some(ActorGpu::new(
+            self.ctx,
+            &mut self.upload,
+            &self.bank,
+            &self.target,
+            surface,
             geometry,
         )?);
         Ok(())
@@ -1473,7 +1591,15 @@ impl<'a> MaterialRenderer<'a> {
         view: View,
         include_sky: bool,
     ) -> LabResult<Vec<u8>> {
-        self.render_inner(mesh, candidates, shadow_candidates, view, include_sky, None)
+        self.render_inner(
+            mesh,
+            candidates,
+            shadow_candidates,
+            view,
+            include_sky,
+            None,
+            None,
+        )
     }
     pub(super) fn render_surface_frame(
         &mut self,
@@ -1491,6 +1617,26 @@ impl<'a> MaterialRenderer<'a> {
             plan.view,
             true,
             Some((plan, reflection, surfaces)),
+            None,
+        )
+    }
+    pub(super) fn render_actor_frame(
+        &mut self,
+        mesh: &GpuMesh<'a>,
+        candidates: &[Candidate],
+        shadow_candidates: &[Candidate],
+        plan: &FramePlan,
+        passes: &ActorPasses,
+        dynamic: bool,
+    ) -> LabResult<Vec<u8>> {
+        self.render_inner(
+            mesh,
+            candidates,
+            shadow_candidates,
+            plan.view,
+            true,
+            Some((plan, true, true)),
+            Some((passes, dynamic)),
         )
     }
     fn render_inner(
@@ -1501,6 +1647,7 @@ impl<'a> MaterialRenderer<'a> {
         view: View,
         include_sky: bool,
         extra: Option<(&FramePlan, bool, bool)>,
+        actor_frame: Option<(&ActorPasses, bool)>,
     ) -> LabResult<Vec<u8>> {
         let _ = &self.bank; // Keep textures alive until pipelines/descriptors are retired.
         let candidates = mesh.commands(candidates);
@@ -1512,6 +1659,26 @@ impl<'a> MaterialRenderer<'a> {
             Family::City => 2,
             _ => unreachable!(),
         }];
+        let shade = if actor_frame.is_some_and(|(_, dynamic)| dynamic) {
+            self.actors
+                .as_ref()
+                .ok_or("actor renderer not initialized")?
+                .shadow_desc()
+        } else {
+            self.bank.desc("shade")
+        };
+        pipeline.image(view.family, "shade", shade);
+        if let Some((passes, dynamic)) = actor_frame {
+            let plan = extra.ok_or("actor frame needs surface plan")?.0;
+            let surface = self
+                .surface
+                .as_ref()
+                .ok_or("surface renderer not initialized")?;
+            self.actors
+                .as_mut()
+                .ok_or("actor renderer not initialized")?
+                .prepare(passes, dynamic, &self.bank, plan, surface)?;
+        }
         let lighting = view.lighting();
         let params = extra.map_or_else(
             || view.params(lighting),
@@ -1524,6 +1691,7 @@ impl<'a> MaterialRenderer<'a> {
                 .as_mut()
                 .ok_or("surface renderer not initialized")?;
             ext.prepare(self.ctx, mesh, plan, reflection, surfaces, &self.bank)?;
+            ext.set_shade(shade);
             let road = if reflection && plan.job(ReflectionKind::Road).is_some() {
                 ext.desc(ReflectionKind::Road)
             } else {
@@ -1675,11 +1843,26 @@ impl<'a> MaterialRenderer<'a> {
                     }
                     d.cmd_end_render_pass(cmd);
                 }
-                if let Some((plan, reflection, surfaces)) = extra {
-                    self.surface
+                if actor_frame.is_some_and(|(_, dynamic)| dynamic) {
+                    self.actors
                         .as_ref()
                         .unwrap()
-                        .record_prepasses(self.ctx, cmd, mesh, plan, reflection, surfaces)?;
+                        .record_shadow(cmd, &self.bank.images["shade"])?;
+                }
+                if let Some((plan, reflection, surfaces)) = extra {
+                    self.surface.as_ref().unwrap().record_prepasses(
+                        self.ctx,
+                        cmd,
+                        mesh,
+                        plan,
+                        reflection,
+                        surfaces,
+                        if actor_frame.is_some() {
+                            self.actors.as_ref()
+                        } else {
+                            None
+                        },
+                    )?;
                 }
                 let clears = [
                     vk::ClearValue {
@@ -1733,6 +1916,9 @@ impl<'a> MaterialRenderer<'a> {
                         (candidates.len() - start).min(max) as u32,
                         size_of::<DrawCommand>() as u32,
                     );
+                }
+                if actor_frame.is_some() {
+                    self.actors.as_ref().unwrap().record_color(cmd, 0)?;
                 }
                 // Sky uses the original fullscreen triangle at far depth,
                 // sharing the exact view and sun with the opaque material pass.

@@ -1181,3 +1181,12 @@ impl Renderer {
         }
     }
 }
+
+#[cfg(feature="vulkan-lab")]
+pub(crate) fn engine2_vehicle_camera(g:&Game,aspect:f32)->(Vec3,Vec3,Mat4,Mat4,f32){
+    let c=Camera::from(g,aspect);(c.pos,c.dir,c.vp,c.body,c.fov)
+}
+#[cfg(feature="vulkan-lab")]
+pub(crate) fn engine2_vehicle_hubs(c:&Car)->[Mat4;4]{driving_hubs(c)}
+#[cfg(feature="vulkan-lab")]
+pub(crate) fn engine2_parked_pose(model:Vehicle,p:glam::Vec2)->(Mat4,[Mat4;4]){fixed_vehicle_pose(model,p)}

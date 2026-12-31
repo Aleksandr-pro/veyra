@@ -109,6 +109,7 @@ fn alias(name: &str) -> &str {
     match name {
         "mirror" | "windowMirror" => "grain",
         "skyMap" => "panorama",
+        "atlas" => "trafficAtlas",
         "surfaceView" => "waves",
         "groundMap" => "ground",
         "scans" => "ruralColor",
@@ -240,6 +241,11 @@ struct GlesSurfaces {
     sea: Vec<Program>,
     glass: Program,
 }
+struct GlesActors {
+    meshes: Vec<Mesh>,
+    counts: Vec<i32>,
+    programs: Vec<(Family, Program)>,
+}
 pub(super) struct Reference {
     bank: BTreeMap<&'static str, GlesTexture>,
     shadow: Target,
@@ -249,6 +255,7 @@ pub(super) struct Reference {
     sky: Vec<Program>,
     empty: u32,
     surface: Option<GlesSurfaces>,
+    actors: Option<GlesActors>,
     _egl: Egl,
 }
 impl Reference {
@@ -317,6 +324,7 @@ impl Reference {
                 sky,
                 empty,
                 surface: None,
+                actors: None,
             })
         }
     }
@@ -366,6 +374,79 @@ impl Reference {
             }
         }
         Ok(())
+    }
+    pub(super) fn enable_actors(&mut self, g: &ActorGeometry) -> LabResult<()> {
+        unsafe {
+            reset_reference_cache();
+            self.bank.insert(
+                "pbrMap",
+                texture(&crate::materials::lab_texture("pbrMap").ok_or("missing SUV PBR")?),
+            );
+            let meshes = g.meshes.iter().map(Mesh::new).collect();
+            let counts = g.meshes.iter().map(|g| g.indices.len() as i32).collect();
+            let programs = [
+                Family::Summer,
+                Family::Winter,
+                Family::Suv,
+                Family::City,
+                Family::CityContact,
+                Family::ActorDepth,
+                Family::TrafficDepth,
+            ]
+            .into_iter()
+            .map(|f| {
+                let (v, p) = f.gles();
+                (f, Program::new(v, p))
+            })
+            .collect();
+            self.actors = Some(GlesActors {
+                meshes,
+                counts,
+                programs,
+            });
+            reset_reference_cache();
+            let e = glGetError();
+            if e != 0 {
+                return Err(format!("GLES actor initialization {e:#x}"));
+            }
+        }
+        Ok(())
+    }
+    unsafe fn draw_actors(&self, draws: &[ActorDraw], road: Option<(&str, u32)>) {
+        let ext = self.actors.as_ref().expect("GLES actors");
+        for draw in draws {
+            let family = draw.params.family;
+            let program = &ext.programs.iter().find(|(f, _)| *f == family).unwrap().1;
+            let over = if family == Family::Suv {
+                Some(("winterSky", self.bank["winterPanorama"].handle))
+            } else if matches!(
+                family,
+                Family::Summer | Family::Winter | Family::City | Family::CityContact
+            ) {
+                road
+            } else {
+                None
+            };
+            self.bind_params_override(program, &draw.params, over);
+            let blend = family == Family::CityContact;
+            if blend {
+                glEnable(BLEND);
+                glBlendFunc(0x0302, 0x0303);
+                glDepthMask(0);
+            }
+            glBindVertexArray(ext.meshes[draw.mesh].vao);
+            glDrawElementsInstanced(
+                4,
+                ext.counts[draw.mesh],
+                0x1405,
+                std::ptr::null(),
+                draw.instances as i32,
+            );
+            if blend {
+                glDepthMask(1);
+                glDisable(BLEND);
+            }
+        }
     }
     unsafe fn bind_params(&self, program: &Program, params: &Params) {
         self.bind_params_override(program, params, None)
@@ -451,7 +532,7 @@ impl Reference {
         shadow_candidates: &[Candidate],
         view: View,
     ) -> LabResult<Vec<u8>> {
-        self.render_inner(mesh, candidates, shadow_candidates, view, None)
+        self.render_inner(mesh, candidates, shadow_candidates, view, None, None)
     }
     pub(super) fn render_surface_frame(
         &mut self,
@@ -468,6 +549,25 @@ impl Reference {
             shadow_candidates,
             plan.view,
             Some((plan, reflection, surfaces)),
+            None,
+        )
+    }
+    pub(super) fn render_actor_frame(
+        &mut self,
+        mesh: &Mesh,
+        candidates: &[Candidate],
+        shadow_candidates: &[Candidate],
+        plan: &FramePlan,
+        passes: &ActorPasses,
+        dynamic: bool,
+    ) -> LabResult<Vec<u8>> {
+        self.render_inner(
+            mesh,
+            candidates,
+            shadow_candidates,
+            plan.view,
+            Some((plan, true, true)),
+            Some((passes, dynamic)),
         )
     }
     fn render_inner(
@@ -477,6 +577,7 @@ impl Reference {
         shadow_candidates: &[Candidate],
         view: View,
         extra: Option<(&FramePlan, bool, bool)>,
+        actors: Option<(&ActorPasses, bool)>,
     ) -> LabResult<Vec<u8>> {
         unsafe {
             let family = view.family;
@@ -511,6 +612,9 @@ impl Reference {
                     );
                 }
             }
+            if let Some((p, true)) = actors {
+                self.draw_actors(&p.depth, None);
+            }
             if let Some((plan, true, surfaces)) = extra {
                 let ext = self
                     .surface
@@ -527,6 +631,9 @@ impl Reference {
                     glClear(0x4100);
                     self.bind_params(program, &plan.material_params(Some(job), false));
                     self.draw_ranges(mesh, &job.candidates, job.view.vp);
+                    if let Some((p, _)) = actors {
+                        self.draw_actors(&p.reflected[job.kind.index()], None);
+                    }
                     self.draw_sky(job.view, &plan.sky_params(job.view));
                 }
             }
@@ -560,6 +667,9 @@ impl Reference {
                         (c.first_index as usize * 4) as *const c_void,
                     );
                 }
+            }
+            if let Some((p, _)) = actors {
+                self.draw_actors(&p.main, road);
             }
             self.draw_sky(
                 view,

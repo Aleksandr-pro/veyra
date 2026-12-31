@@ -279,6 +279,13 @@ pub(crate) fn lab_texture(name:&str)->Option<LabTexture>{
             bytes:masked(include_bytes!("../assets/meridian/canopy_color.jpg"),include_bytes!("../assets/meridian/canopy_alpha.jpg"))},
         "warehouseRelief"=>LabTexture{width:640,height:640,layers:1,channels:3,array:false,repeat_x:true,repeat_y:true,
             bytes:decoded(include_bytes!("../assets/meridian/warehouse_relief.jpg"))},
+        "pbrMap"=>{
+            let n=decoded(include_bytes!("../assets/garage/x6/normal.jpg"));
+            let m=decoded(include_bytes!("../assets/garage/x6/material.jpg"));
+            assert_eq!(n.len(),1024*1024*3);assert_eq!(m.len(),n.len());
+            LabTexture{width:1024,height:1024,layers:1,channels:4,array:false,repeat_x:false,repeat_y:false,
+                bytes:n.chunks_exact(3).zip(m.chunks_exact(3)).flat_map(|(n,m)|[n[0],n[1],m[1],m[2]]).collect()}
+        }
         "trafficAtlas"=>{
             let mut bytes=masked(include_bytes!("../assets/meridian/traffic/exo90_color.jpg"),include_bytes!("../assets/meridian/traffic/exo90_paint.jpg"));
             bytes.extend(masked(include_bytes!("../assets/meridian/traffic/generic_suv_color.jpg"),include_bytes!("../assets/meridian/traffic/generic_suv_paint.jpg")));

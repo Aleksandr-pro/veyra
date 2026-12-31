@@ -17,6 +17,9 @@ pub enum Access {
     IndirectRead,
     VertexRead,
     DepthWrite,
+    DepthLoadStore,
+    TransferRead,
+    TransferWrite,
     ColorWrite,
     ColorLoadStore,
     Sample,
@@ -31,6 +34,8 @@ impl Access {
                 | Self::IndirectRead
                 | Self::VertexRead
                 | Self::ColorLoadStore
+                | Self::DepthLoadStore
+                | Self::TransferRead
                 | Self::Sample
                 | Self::HostRead
                 | Self::Present
@@ -42,6 +47,8 @@ impl Access {
             Self::HostWrite
                 | Self::ComputeWrite
                 | Self::DepthWrite
+                | Self::DepthLoadStore
+                | Self::TransferWrite
                 | Self::ColorWrite
                 | Self::ColorLoadStore
         )
@@ -333,9 +340,76 @@ pub fn frame_graph(opt: FrameOptions) -> Graph {
     g
 }
 
+/// The moving-actor shadow branch preserves cached static depth and explicitly
+/// declares its exact transfer and depth-load/write dependencies.
+pub fn vehicle_shadow_graph(refresh_static: bool, dynamic: bool) -> Graph {
+    use Access::*;
+    let mut g = Graph::default();
+    let world = g.resource("static world geometry", true);
+    let actors = g.resource("actor vertex arenas", true);
+    let uniforms = g.resource("actor snapshot uniforms", false);
+    let cached = g.resource("cached static depth", !refresh_static);
+    if refresh_static {
+        g.pass("static depth", &[(world, VertexRead), (cached, DepthWrite)]);
+    }
+    g.pass("publish actor uniforms", &[(uniforms, HostWrite)]);
+    let depth = if dynamic {
+        let merged = g.resource("merged dynamic depth", false);
+        g.pass(
+            "copy static depth",
+            &[(cached, TransferRead), (merged, TransferWrite)],
+        );
+        g.pass(
+            "dynamic actor depth",
+            &[
+                (actors, VertexRead),
+                (uniforms, VertexRead),
+                (merged, DepthLoadStore),
+            ],
+        );
+        merged
+    } else {
+        cached
+    };
+    g.pass(
+        "actors and shaded world",
+        &[
+            (world, VertexRead),
+            (actors, VertexRead),
+            (uniforms, VertexRead),
+            (depth, Sample),
+        ],
+    );
+    g
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dynamic_shadow_copy_orders_load_and_sampling() {
+        for refresh in [false, true] {
+            for dynamic in [false, true] {
+                let g = vehicle_shadow_graph(refresh, dynamic);
+                let p = g.compile().unwrap();
+                assert_eq!(
+                    g.pass_name(*p.ordered.last().unwrap()),
+                    "actors and shaded world"
+                );
+                if dynamic {
+                    assert!(
+                        p.barriers
+                            .iter()
+                            .any(|b| b.from == Access::TransferWrite
+                                && b.to == Access::DepthLoadStore)
+                    );
+                    assert!(p
+                        .barriers
+                        .iter()
+                        .any(|b| b.from == Access::DepthLoadStore && b.to == Access::Sample));
+                }
+            }
+        }
+    }
     #[test]
     fn all_frame_variants_compile_with_present_last() {
         for flags in 0..64 {

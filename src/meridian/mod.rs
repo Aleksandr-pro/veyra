@@ -434,3 +434,16 @@ pub(crate) fn engine2_opaque_geometry_with_distances(eye:Vec3)->(crate::indexed:
     }
     (geometry,commands,distances)
 }
+
+#[cfg(feature="vulkan-lab")]
+pub(crate) fn engine2_traffic_mesh(family:usize,lod:usize)->crate::mesh::Mesh{traffic_models::mesh(family,lod)}
+#[cfg(feature="vulkan-lab")]
+pub(crate) fn engine2_traffic_wheel(id:usize)->[f32;5]{traffic_models::wheel(id)}
+#[cfg(feature="vulkan-lab")]
+pub(crate) fn engine2_traffic_color(id:usize)->u32{automobiles::body(id).color}
+#[cfg(feature="vulkan-lab")]
+pub(crate) fn engine2_traffic_contact()->crate::mesh::Mesh{automobiles::contact_mesh()}
+#[cfg(feature="vulkan-lab")]
+pub(crate) fn engine2_parked()->Vec<traffic::Visible>{
+    (0..196).flat_map(|i|street::parking(&address(i))).map(|a|traffic::Visible{pos:a.pos,yaw:a.yaw,id:a.id,angle:0.,brake:0.}).collect()
+}

@@ -119,6 +119,7 @@ impl<'a> ReflectionGpu<'a> {
         cmd: vk::CommandBuffer,
         mesh: &GpuMesh<'_>,
         job: &ReflectionJob,
+        actors: Option<&ActorGpu<'_>>,
     ) -> LabResult<()> {
         let d = &ctx.device;
         if self.count != 0 {
@@ -134,6 +135,9 @@ impl<'a> ReflectionGpu<'a> {
             let p = &self.pipelines[family_index(job.view.family)];
             p.bind(cmd);
             indirect(ctx, cmd, mesh, self.culler.as_ref().unwrap(), self.count);
+        }
+        if let Some(actors) = actors {
+            actors.record_color(cmd, job.kind.index() + 1)?;
         }
         self.sky[usize::from(job.view.family == Family::Winter)].bind(cmd);
         d.cmd_draw(cmd, 3, 1, 0, 0);
@@ -236,6 +240,19 @@ impl<'a> SurfaceGpu<'a> {
     pub(super) fn desc(&self, kind: ReflectionKind) -> vk::DescriptorImageInfo {
         self.reflections[kind.index()].target.desc()
     }
+    pub(super) fn target(&self, kind: ReflectionKind) -> &Target<'a> {
+        &self.reflections[kind.index()].target
+    }
+    pub(super) fn set_shade(&self, desc: vk::DescriptorImageInfo) {
+        for r in &self.reflections {
+            for (f, p) in [Family::Summer, Family::Winter, Family::City]
+                .into_iter()
+                .zip(&r.pipelines)
+            {
+                p.image(f, "shade", desc);
+            }
+        }
+    }
     pub(super) fn prepare(
         &mut self,
         ctx: &'a Context,
@@ -290,6 +307,7 @@ impl<'a> SurfaceGpu<'a> {
         plan: &FramePlan,
         reflection: bool,
         surfaces: bool,
+        actors: Option<&ActorGpu<'_>>,
     ) -> LabResult<()> {
         if reflection {
             for job in plan
@@ -297,7 +315,7 @@ impl<'a> SurfaceGpu<'a> {
                 .iter()
                 .filter(|j| surfaces || j.kind == ReflectionKind::Road)
             {
-                self.reflections[job.kind.index()].record(ctx, cmd, mesh, job)?;
+                self.reflections[job.kind.index()].record(ctx, cmd, mesh, job, actors)?;
             }
         }
         if surfaces && self.water_count != 0 {

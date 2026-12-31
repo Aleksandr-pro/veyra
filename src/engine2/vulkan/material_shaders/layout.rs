@@ -100,3 +100,33 @@ pub(super) const GLASS_FIELDS:&[Field]=&[
 ];
 pub(super) const GLASS_BYTES:usize=256;
 pub(super) const GLASS_SAMPLERS:&[&str]=&["panorama", "windowMirror", "grain"];
+pub(super) const SUV_FIELDS:&[Field]=&[
+    Field{name:"vp",kind:FieldKind::Mat4,offset:0,count:1},
+    Field{name:"model",kind:FieldKind::Mat4,offset:64,count:1},
+    Field{name:"eye",kind:FieldKind::Vec4,offset:128,count:1},
+    Field{name:"sun",kind:FieldKind::Vec4,offset:144,count:1},
+    Field{name:"climate",kind:FieldKind::Vec4,offset:160,count:1},
+    Field{name:"weather",kind:FieldKind::Vec4,offset:176,count:1},
+    Field{name:"state",kind:FieldKind::Vec4,offset:192,count:1},
+    Field{name:"clip",kind:FieldKind::Vec4,offset:208,count:1},
+    Field{name:"grime",kind:FieldKind::Vec4,offset:224,count:1},
+    Field{name:"garage",kind:FieldKind::Vec4,offset:240,count:1},
+    Field{name:"light",kind:FieldKind::Mat4,offset:256,count:1},
+];
+pub(super) const SUV_BYTES:usize=320;
+pub(super) const SUV_SAMPLERS:&[&str]=&["grain", "shade", "panorama", "atlas", "pbrMap", "winterSky"];
+pub(super) const ACTOR_DEPTH_FIELDS:&[Field]=&[
+    Field{name:"light",kind:FieldKind::Mat4,offset:0,count:1},
+    Field{name:"model",kind:FieldKind::Mat4,offset:64,count:1},
+];
+pub(super) const ACTOR_DEPTH_BYTES:usize=128;
+pub(super) const ACTOR_DEPTH_SAMPLERS:&[&str]=&[];
+pub(super) const TRAFFIC_DEPTH_FIELDS:&[Field]=&[
+    Field{name:"vp",kind:FieldKind::Mat4,offset:0,count:1},
+    Field{name:"instance",kind:FieldKind::Vec4,offset:64,count:1},
+    Field{name:"trafficPose",kind:FieldKind::Vec4,offset:80,count:24},
+    Field{name:"trafficMotion",kind:FieldKind::Vec4,offset:464,count:24},
+    Field{name:"wheelGeom",kind:FieldKind::Vec4,offset:848,count:1},
+];
+pub(super) const TRAFFIC_DEPTH_BYTES:usize=864;
+pub(super) const TRAFFIC_DEPTH_SAMPLERS:&[&str]=&[];
