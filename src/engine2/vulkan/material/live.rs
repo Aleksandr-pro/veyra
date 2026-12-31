@@ -115,6 +115,25 @@ fn submit_rate_is_wall_clock_not_simulation_delta() {
     rate.reset();
     assert!(rate.fps().is_none());
 }
+struct StaticShadowWindow {
+    anchor: Vec3,
+    sun: Vec3,
+    projection: Mat4,
+    family: Family,
+    city_epoch: usize,
+    has_city: bool,
+    primary: Vec<Candidate>,
+    other: Vec<Candidate>,
+}
+impl StaticShadowWindow {
+    fn needs_refresh(&self, plan: &FramePlan, city_epoch: usize, has_city: bool) -> bool {
+        self.family != plan.view.family
+            || self.city_epoch != city_epoch
+            || self.has_city != has_city
+            || self.anchor.distance(plan.view.eye) > 8.
+            || plan.light.urban > 0. && self.sun.distance(plan.light.sun) > 0.018
+    }
+}
 pub(crate) struct LiveRenderer<'a> {
     // Presenter must retire submitted work before the resources it references.
     presenter: Presenter<'a>,
@@ -130,6 +149,8 @@ pub(crate) struct LiveRenderer<'a> {
     effects: particles::System,
     extent: vk::Extent2D,
     scene_extent: (u32, u32),
+    shadow_size: u32,
+    shadow_window: Option<StaticShadowWindow>,
     winter: bool,
     last_pos: Vec2,
     last_vehicle: crate::physics::Vehicle,
@@ -155,7 +176,9 @@ impl<'a> LiveRenderer<'a> {
         let mut surfaces = SurfaceGeometry::new();
         let mut geometry = ActorGeometry::new();
         let scene_extent = crate::render::scene_extent(w, h, game.quality, game.scale);
-        let mut vk = gpu::MaterialRenderer::with_final_split_extent(ctx, scene_extent, (w, h))?;
+        let shadow_size = crate::render::shadow_extent(game.quality);
+        let mut vk =
+            gpu::MaterialRenderer::with_final_split_shadow(ctx, scene_extent, (w, h), shadow_size)?;
         vk.enable_surfaces(&game.world, &surfaces)?;
         vk.enable_actors(&geometry)?;
         vk.enable_grass()?;
@@ -190,6 +213,8 @@ impl<'a> LiveRenderer<'a> {
                 height: h,
             },
             scene_extent,
+            shadow_size,
+            shadow_window: None,
             winter: game.car.pos.x > 1690.,
             last_pos: game.car.pos,
             last_vehicle: game.car.model,
@@ -259,7 +284,7 @@ impl<'a> LiveRenderer<'a> {
             self.city = None;
             None
         } else {
-            let arena = self.city.get_or_insert_with(gpu::CityArena::default);
+            let arena = self.city.get_or_insert_with(gpu::CityArena::with_prefetch);
             let frame = self.vk.stream_city(arena, view.eye)?;
             if frame.changed {
                 self.city_uploads += 1;
@@ -298,7 +323,7 @@ impl<'a> LiveRenderer<'a> {
                 world_shadows.as_slice(),
             )
         };
-        let plan = FramePlan::for_car(
+        let mut plan = FramePlan::for_car(
             &game.world,
             &self.prepared,
             &self.surfaces,
@@ -307,6 +332,32 @@ impl<'a> LiveRenderer<'a> {
             distances,
             Some(&s.car),
         );
+        // Restore the original GLES static shadow refresh policy. All dynamic
+        // casters still use this same projection and are rendered every frame.
+        let has_city = city_mesh.is_some();
+        if self
+            .shadow_window
+            .as_ref()
+            .is_none_or(|s| s.needs_refresh(&plan, self.city_uploads, has_city))
+        {
+            self.shadow_window = Some(StaticShadowWindow {
+                anchor: view.eye,
+                sun: plan.light.sun,
+                projection: plan.light.light,
+                family,
+                city_epoch: self.city_uploads,
+                has_city,
+                primary: shadows.to_vec(),
+                other: if family == Family::City {
+                    world_shadows.clone()
+                } else {
+                    city_ranges.to_vec()
+                },
+            });
+        }
+        let shadow_window = self.shadow_window.as_ref().unwrap();
+        plan.light.light = shadow_window.projection;
+        let shadows = shadow_window.primary.as_slice();
         let mixed_plan = if family == Family::City {
             Some(other_layer_plan(
                 &plan,
@@ -331,7 +382,7 @@ impl<'a> LiveRenderer<'a> {
                 gpu::MixedInput {
                     mesh: city_mesh.unwrap(),
                     candidates: city_ranges,
-                    shadows: city_ranges,
+                    shadows: &shadow_window.other,
                     glass: city_glass,
                     plan: p,
                 }
@@ -339,7 +390,7 @@ impl<'a> LiveRenderer<'a> {
                 gpu::MixedInput {
                     mesh: &self.common,
                     candidates: &world_ranges,
-                    shadows: &world_shadows,
+                    shadows: &shadow_window.other,
                     glass: &[],
                     plan: p,
                 }
@@ -382,6 +433,7 @@ impl<'a> LiveRenderer<'a> {
             self.rate.observe();
         }
         let actual = self.presenter.actual_display_sample();
+        game.engine2_fallback = false;
         game.vulkan_stats = Some(crate::VulkanHudStats {
             submit_fps: self.rate.fps(),
             display_fps: actual.map(|x| x.fps),
@@ -391,6 +443,7 @@ impl<'a> LiveRenderer<'a> {
             route_result: self.presenter.display_route(),
             scene: self.scene_extent,
             screen: (w, h),
+            shadow_size: self.shadow_size,
         });
         Ok(outcome)
     }
@@ -408,7 +461,7 @@ impl<'a> LiveRenderer<'a> {
         let mut report = std::mem::take(&mut self.profile).report();
         if let Some(city) = &self.city {
             let s = city.stats();
-            report+=&format!(" city_batches={} city_added={} city_evicted={} city_upload_bytes={} city_growths={} city_resident={} city_resident_bytes={} city_capacity_bytes={}",s.batches,s.added,s.evicted,s.uploaded_bytes,s.growths,s.resident_sectors,s.resident_bytes,s.capacity_bytes);
+            report+=&format!(" city_batches={} city_added={} city_evicted={} city_upload_bytes={} city_growths={} city_resident={} city_resident_bytes={} city_capacity_bytes={} prefetch_hits={} sync_builds={} prefetch_requested={} prefetch_ready_bytes={}",s.batches,s.added,s.evicted,s.uploaded_bytes,s.growths,s.resident_sectors,s.resident_bytes,s.capacity_bytes,s.prefetch_hits,s.sync_builds,s.prefetch_requested,s.prefetch_ready_bytes);
         }
         Some(report)
     }
@@ -439,10 +492,13 @@ impl AndroidWindow {
         game: &mut crate::Game,
         w: u32,
         h: u32,
+        cache_path: Option<std::path::PathBuf>,
     ) -> LabResult<Self> {
-        let ctx =
-            std::ptr::NonNull::new(Box::into_raw(Box::new(Context::android_present(window)?)))
-                .unwrap();
+        let mut context = Context::android_present(window)?;
+        if let Some(path) = cache_path {
+            context.load_pipeline_cache(path);
+        }
+        let ctx = std::ptr::NonNull::new(Box::into_raw(Box::new(context))).unwrap();
         // The context lives in a dedicated allocation and is never moved or
         // mutably borrowed. All borrows are private to this owner; Drop
         // destroys all GPU resources (including presenter fences) first.
@@ -454,12 +510,14 @@ impl AndroidWindow {
         if self.live.as_ref().is_some_and(|live| {
             live.dimensions() == (w, h)
                 && live.scene_extent == crate::render::scene_extent(w, h, game.quality, game.scale)
+                && live.shadow_size == crate::render::shadow_extent(game.quality)
         }) {
             return Ok(());
         }
         drop(self.live.take());
         let ctx: &'static Context = unsafe { self.ctx.as_ref() };
         self.live = Some(LiveRenderer::new(ctx, game, w, h)?);
+        ctx.flush_pipeline_cache();
         Ok(())
     }
     pub(crate) fn stats(&self) -> super::super::wsi::PresentStats {
@@ -471,7 +529,7 @@ impl AndroidWindow {
         let live = self.live.as_mut()?;
         let (w, h) = live.scene_extent;
         live.take_profile_report()
-            .map(|s| format!("scene={}x{} {s}", w, h))
+            .map(|s| format!("scene={}x{} shadow={} {s}", w, h, live.shadow_size))
     }
     pub(crate) fn actual_display_sample(&self) -> Option<super::super::wsi::DisplaySample> {
         self.live.as_ref()?.presenter.actual_display_sample()
@@ -566,6 +624,12 @@ pub fn verify_live_runtime() -> LabResult<()> {
         }
         live.suspend()?;
         if live.timestamp_supported {
+            if i == 0 && live.profile.cached < 8 {
+                return Err(format!(
+                    "static shadow did not reuse source 8m window: {}",
+                    live.profile.cached
+                ));
+            }
             if live.profile.count != presented || live.profile.total_us <= 0. {
                 return Err(format!(
                     "missing or invalid GPU queries: {} samples for {presented} frames",
@@ -594,7 +658,7 @@ pub fn verify_city_residency() -> LabResult<()> {
     let mut game = crate::Game::new();
     let (w, h) = (960, 540);
     let mut live = LiveRenderer::new(&ctx, &mut game, w, h)?;
-    let mut arena = gpu::CityArena::default();
+    let mut arena = gpu::CityArena::with_prefetch();
     let mut previous = arena.stats();
     let mut edits = 0;
     let mut exact = 0;
@@ -607,6 +671,14 @@ pub fn verify_city_residency() -> LabResult<()> {
         game.place_car(glam::vec2(106., z), 0., crate::physics::Vehicle::X6);
         game.climate.preset(5);
         let (view, s) = actors::live_snapshot(&game, Family::City, w, h, &live.parked);
+        // Test worker availability deterministically, never done in live
+        // frame code. It must produce at least one future changed sector.
+        if i == 2 || i == 3 || i == 5 {
+            let start = std::time::Instant::now();
+            while arena.diagnostic_warm(view.eye) == 0 && start.elapsed().as_secs() < 4 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
         let frame = live.vk.stream_city(&mut arena, view.eye)?;
         let current = arena.stats();
         if i == 4 {
@@ -726,6 +798,20 @@ pub fn verify_city_residency() -> LabResult<()> {
         println!("CITY_ARENA pose={i} resident={} reused={} added={} evicted={} uploaded_bytes={} resident_bytes={} capacity_bytes={} growths={} different_pixels={different}",current.resident_sectors,current.resident_sectors as u64-(current.added-previous.added),current.added-previous.added,current.evicted-previous.evicted,current.uploaded_bytes-previous.uploaded_bytes,current.resident_bytes,current.capacity_bytes,current.growths);
         previous = current;
     }
+    let prefetch = arena.stats();
+    if prefetch.prefetch_hits < 3 {
+        return Err(format!(
+            "worker prefetch did not supply changed sectors: {}",
+            prefetch.prefetch_hits
+        ));
+    }
+    println!(
+        "PREFETCH_STATS hits={} sync_builds={} requested={} ready_bytes={}",
+        prefetch.prefetch_hits,
+        prefetch.sync_builds,
+        prefetch.prefetch_requested,
+        prefetch.prefetch_ready_bytes
+    );
     if edits < 2 {
         return Err("test did not cross enough city tier boundaries".into());
     }
@@ -1017,6 +1103,9 @@ pub fn verify_split_quality(output: &std::path::Path) -> LabResult<()> {
     game.prepare_frame(screen.0, screen.1, 0., |_| {});
     let mut live = LiveRenderer::new(&ctx, &mut game, screen.0, screen.1)?;
     let scene = live.scene_extent;
+    if live.shadow_size != 512 {
+        return Err("source low shadow resolution not preserved".into());
+    }
     if scene != (1080, 540) {
         return Err(format!("wrong internal quality extent {scene:?}"));
     }

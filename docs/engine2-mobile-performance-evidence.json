@@ -1,0 +1,23 @@
+{
+  "stage": "10I",
+  "test_count": 223,
+  "regression_frames_exact": 64,
+  "wsi_live_presents": 37,
+  "static_shadow_cache_hits": 34,
+  "prefetch": {
+    "hits": "5",
+    "sync_builds": "290",
+    "requested": "26",
+    "ready_bytes": "3239856"
+  },
+  "split_wsi_presents": 6,
+  "validation_errors": 0,
+  "arm64_native_sha256": "cfdac09f6436cd2df2ed491114f21470186dd559f144abf3cde62f3b453768ca",
+  "arm64_load_alignment": 16384,
+  "device_test_apk_sha256": "9eeb6043551aef1195a2114d6182ffb000e4068d9a1710282dbca03eb0f1c094",
+  "device_test_apk_package": "kz.veyra.drive.preview.v097_a15_engine2_20261231",
+  "private_test_approved": true,
+  "private_test_shared": true,
+  "physical_android_test": false,
+  "release": false
+}

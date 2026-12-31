@@ -35,8 +35,8 @@ impl<'a> DoorGpu<'a> {
             ctx,
             Family::Depth,
             pass,
-            SHADOW_SIZE,
-            SHADOW_SIZE,
+            bank.images["shade"].w,
+            bank.images["shade"].h,
             bank,
             uniform,
         )?;

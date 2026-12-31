@@ -862,7 +862,7 @@ impl Hud {
                 self.rounded(vec2(w-240.,156.),vec2(420.,103.),12.,0xd5111b24,0xd5111b24);
                 self.right_text(&format!("VULKAN | DISPLAY {display}"),w-42.,120.,13.,WHITE);
                 self.right_text(&format!("SUBMIT {submit} FPS | GPU {gpu}"),w-42.,140.,13.,WHITE);
-                self.right_text(&format!("DISPLAY P95 {p95} | {}×{} / {}×{}",d.scene.0,d.scene.1,d.screen.0,d.screen.1),w-42.,160.,11.,WHITE);
+                self.right_text(&format!("P95 {p95} | {}×{} / {}×{} | S{}",d.scene.0,d.scene.1,d.screen.0,d.screen.1,d.shadow_size),w-42.,160.,11.,WHITE);
                 if let Some(r)=d.route_result{
                     self.right_text(&format!("120S {} | {:.1} FPS | P99 {:.1} MS | {:.1}% JANK",if r.passed{"PASS"}else{"FAIL"},r.fps,r.p99_ms,r.missed_fraction*100.),w-42.,180.,11.,if r.passed{WHITE}else{ACCENT});
                 }else if let Some(t)=d.route_seconds{
@@ -870,6 +870,11 @@ impl Hud {
                 }else{
                     self.right_text("DISPLAY TEST N/A",w-42.,180.,11.,SOFT);
                 }
+                return;
+            }
+            #[cfg(feature="vulkan-lab")]
+            if g.engine2_fallback {
+                self.right_text("GLES FALLBACK | VULKAN FAILED",w-38.,19.,13.,ACCENT);
                 return;
             }
             let fps=g.fps.max(0.);

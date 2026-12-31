@@ -787,7 +787,7 @@ impl Renderer {
             if self.quality != quality || self.shadow_pos.distance(cam.pos) > 8. || gate_shadow_changed || (park_near&&self.parked_shadow_model!=Some(g.car.model)) || city_change || (urban>0. && self.metro.shadow_sun.distance(sun)>0.018) {
                 self.metro.shadow_sun=sun;
                 self.quality = quality;
-                let size = [512, 1024, 1536][quality as usize];
+                let size = shadow_extent(quality) as i32;
                 self.shadow.resize(size, size);
                 self.shadow_pos = cam.pos;
                 let focus = cam.pos;
@@ -1182,6 +1182,7 @@ impl Renderer {
 }
 
 // Exact original quality ceiling and aspect rounding, shared by both backends.
+pub(crate) fn shadow_extent(quality:i32)->u32{[512,1024,1536][quality.clamp(0,2) as usize]}
 pub(crate) fn scene_extent(width:u32,height:u32,quality:i32,scale:f32)->(u32,u32){
     if width==0||height==0{return (0,0)}
     let aspect=width as f32/height as f32;

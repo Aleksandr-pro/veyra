@@ -87,6 +87,7 @@ pub(crate) struct VulkanHudStats{
     pub(crate) route_result:Option<crate::engine2::vulkan::wsi::DisplayRoute>,
     pub(crate) scene:(u32,u32),
     pub(crate) screen:(u32,u32),
+    pub(crate) shadow_size:u32,
 }
 pub struct Game {
     garage_menu:bool,
@@ -135,6 +136,8 @@ pub struct Game {
     stats: bool,
     #[cfg(feature="vulkan-lab")]
     vulkan_stats:Option<VulkanHudStats>,
+    #[cfg(feature="vulkan-lab")]
+    engine2_fallback:bool,
 }
 impl Default for Game {
     fn default() -> Self {
@@ -194,6 +197,8 @@ impl Game {
             stats: false,
             #[cfg(feature="vulkan-lab")]
             vulkan_stats:None,
+            #[cfg(feature="vulkan-lab")]
+            engine2_fallback:false,
         }
     }
     fn reset(&mut self, destination: i32) {

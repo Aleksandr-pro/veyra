@@ -1,6 +1,7 @@
 //! Per-sector device-local residency. Existing visible geometry is never
 //! regenerated or uploaded when an unrelated sector crosses a tier boundary.
 //! All offsets refer to triangle-aligned original u16 index pages.
+use super::city_prefetch::CityPrefetch;
 use super::*;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -66,6 +67,10 @@ pub(in crate::engine2::vulkan::material) struct CityStats {
     pub evicted: u64,
     pub uploaded_bytes: u64,
     pub growths: u64,
+    pub prefetch_hits: u64,
+    pub sync_builds: u64,
+    pub prefetch_requested: u64,
+    pub prefetch_ready_bytes: usize,
     pub resident_sectors: usize,
     pub resident_bytes: usize,
     pub capacity_bytes: usize,
@@ -83,13 +88,65 @@ pub(in crate::engine2::vulkan::material) struct CityArena<'a> {
     islots: Slots,
     residents: BTreeMap<usize, Resident>,
     stats: CityStats,
+    prefetch: Option<CityPrefetch>,
+    last_eye: Option<Vec3>,
 }
 impl<'a> CityArena<'a> {
     pub fn mesh(&self) -> LabResult<&GpuMesh<'a>> {
         self.mesh.as_ref().ok_or("empty city arena".into())
     }
+    pub fn with_prefetch() -> Self {
+        Self {
+            prefetch: CityPrefetch::new(),
+            ..Self::default()
+        }
+    }
     pub fn stats(&self) -> CityStats {
-        self.stats
+        let mut s = self.stats;
+        if let Some(p) = &self.prefetch {
+            s.prefetch_requested = p.requested;
+            s.prefetch_ready_bytes = p.ready_bytes;
+        }
+        s
+    }
+    fn harvest(&mut self) {
+        let residents = &self.residents;
+        if let Some(p) = &mut self.prefetch {
+            p.poll(|(id, tier)| residents.get(&id).is_some_and(|r| r.tier == tier));
+        }
+    }
+    fn warm_for(&mut self, eye: Vec3) {
+        self.harvest();
+        if let Some(p) = &mut self.prefetch {
+            for (id, tier, _) in crate::meridian::engine2_city_specs(eye) {
+                if self.residents.get(&id).is_none_or(|r| r.tier != tier) {
+                    p.request((id, tier));
+                }
+            }
+        }
+    }
+    fn predict(&mut self, eye: Vec3) {
+        if let Some(last) = self.last_eye.replace(eye) {
+            let delta = eye - last;
+            // A camera cut/teleport is not a velocity observation. Ordinary
+            // driving looks ahead ~24 frames, bounded to 90 metres.
+            if delta.length_squared() > 0.0025 && delta.length_squared() < 6400. {
+                self.warm_for(eye + (delta * 24.).clamp_length_max(90.));
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    pub fn diagnostic_warm(&mut self, eye: Vec3) -> usize {
+        self.warm_for(eye);
+        self.prefetch.as_ref().map_or(0, |p| {
+            crate::meridian::engine2_city_specs(eye)
+                .iter()
+                .filter(|(id, tier, _)| {
+                    self.residents.get(id).is_none_or(|r| r.tier != *tier)
+                        && p.has_ready((*id, *tier))
+                })
+                .count()
+        })
     }
     fn allocate(
         ctx: &'a Context,
@@ -158,6 +215,7 @@ impl<'a> CityArena<'a> {
         upload: &mut Immediate<'a>,
         eye: Vec3,
     ) -> LabResult<CityFrame> {
+        self.harvest();
         let specs = crate::meridian::engine2_city_specs(eye);
         if specs.is_empty() {
             return Err("empty city residency selection".into());
@@ -167,6 +225,7 @@ impl<'a> CityArena<'a> {
                 .iter()
                 .all(|(id, tier, _)| self.residents.get(id).is_some_and(|r| r.tier == *tier))
         {
+            self.predict(eye);
             return self.frame(specs, false);
         }
         let desired = specs
@@ -202,7 +261,14 @@ impl<'a> CityArena<'a> {
             if self.residents.contains_key(&id) {
                 continue;
             }
-            let (g, mut ranges, mut glass) = crate::meridian::engine2_prepare_city_sector(id, tier);
+            let data = self.prefetch.as_mut().and_then(|p| p.take((id, tier)));
+            let (g, mut ranges, mut glass) = if let Some(data) = data {
+                self.stats.prefetch_hits += 1;
+                data
+            } else {
+                self.stats.sync_builds += 1;
+                crate::meridian::engine2_prepare_city_sector(id, tier)
+            };
             if g.vertices.is_empty() || g.indices.is_empty() {
                 return Err("empty city sector".into());
             }
@@ -389,6 +455,7 @@ impl<'a> CityArena<'a> {
             self.stats.resident_bytes = m.bytes;
             self.stats.capacity_bytes = self.vslots.cap * 20 + self.islots.cap * 2;
         }
+        self.predict(eye);
         self.frame(specs, changed)
     }
     fn frame(&self, specs: Vec<(usize, u8, f32)>, changed: bool) -> LabResult<CityFrame> {

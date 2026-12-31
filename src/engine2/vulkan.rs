@@ -46,6 +46,21 @@ impl Drop for InstanceOwner {
         }
     }
 }
+#[cfg(any(test,target_os="android"))]
+fn cache_header_matches(bytes:&[u8],vendor:u32,device:u32,uuid:[u8;16])->bool{
+    if bytes.len()<32||bytes.len()>16*1024*1024{return false}
+    let read=|i:usize|u32::from_ne_bytes(bytes[i..i+4].try_into().unwrap());
+    let size=read(0) as usize;
+    size>=32&&size<=bytes.len()&&read(4)==1&&read(8)==vendor&&read(12)==device&&bytes[16..32]==uuid
+}
+#[test]
+fn rejects_foreign_or_truncated_pipeline_cache(){
+    let mut data=vec![];for n in [32u32,1,0x1234,42]{data.extend_from_slice(&n.to_ne_bytes());}data.extend_from_slice(&[7u8;16]);
+    assert!(cache_header_matches(&data,0x1234,42,[7;16]));
+    assert!(!cache_header_matches(&data,0x1234,43,[7;16]));
+    assert!(!cache_header_matches(&data[..31],0x1234,42,[7;16]));
+    assert!(!cache_header_matches(&data,0x1234,42,[8;16]));
+}
 pub struct Context {
     owner: InstanceOwner,
     device: Device,
@@ -53,6 +68,9 @@ pub struct Context {
     memory: vk::PhysicalDeviceMemoryProperties,
     rgba8_color: bool,
     display_timing:bool,
+    pipeline_cache:vk::PipelineCache,
+    #[cfg(target_os="android")]
+    pipeline_cache_path:Option<std::path::PathBuf>,
     physical: vk::PhysicalDevice,
     pub caps: Capabilities,
     _not_sync: std::marker::PhantomData<std::cell::Cell<()>>,
@@ -61,6 +79,9 @@ impl Drop for Context {
     fn drop(&mut self) {
         unsafe {
             let _ = self.device.device_wait_idle();
+            #[cfg(target_os="android")]
+            self.flush_pipeline_cache();
+            self.device.destroy_pipeline_cache(self.pipeline_cache,None);
             self.device.destroy_device(None);
         }
     }
@@ -224,6 +245,8 @@ impl Context {
                 )
                 .map_err(err)?;
             let queue = device.get_device_queue(family, 0);
+            // Shared render-thread pipeline cache, optional on low-end drivers.
+            let pipeline_cache=device.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(),None).unwrap_or(vk::PipelineCache::null());
             let rgba8_color = i
                 .get_physical_device_format_properties(physical, vk::Format::R8G8B8A8_UNORM)
                 .optimal_tiling_features
@@ -254,11 +277,36 @@ impl Context {
                 memory,
                 rgba8_color,
                 display_timing,
+                pipeline_cache,
+                #[cfg(target_os="android")]
+                pipeline_cache_path:None,
                 physical,
                 caps,
                 _not_sync: std::marker::PhantomData,
             })
         }
+    }
+    #[cfg(target_os="android")]
+    pub(crate) fn load_pipeline_cache(&mut self,path:std::path::PathBuf){
+        self.pipeline_cache_path=Some(path.clone());
+        let Ok(meta)=std::fs::metadata(&path)else{return};
+        if meta.len()>16*1024*1024{return}
+        let Ok(bytes)=std::fs::read(&path)else{return};
+        let props=unsafe{self.owner.instance.get_physical_device_properties(self.physical)};
+        if !cache_header_matches(&bytes,props.vendor_id,props.device_id,props.pipeline_cache_uuid){return}
+        if let Ok(cache)=unsafe{self.device.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default().initial_data(&bytes),None)}{
+            unsafe{self.device.destroy_pipeline_cache(self.pipeline_cache,None);}
+            self.pipeline_cache=cache;
+        }
+    }
+    #[cfg(target_os="android")]
+    pub(crate) fn flush_pipeline_cache(&self){
+        let Some(path)=self.pipeline_cache_path.as_ref()else{return};
+        if self.pipeline_cache==vk::PipelineCache::null(){return}
+        let Ok(bytes)=(unsafe{self.device.get_pipeline_cache_data(self.pipeline_cache)})else{return};
+        if bytes.len()>16*1024*1024{return}
+        let temp=path.with_extension("tmp");
+        if std::fs::write(&temp,bytes).is_ok(){let _=std::fs::rename(&temp,path);}
     }
     // The instance is intentionally kept alive via owner, even though the
     // lab currently uses only the device after capability enumeration.
@@ -467,7 +515,7 @@ impl<'a> ComputeCuller<'a> {
                 .module(objects.module)
                 .name(c"main");
             match d.create_compute_pipelines(
-                vk::PipelineCache::null(),
+                ctx.pipeline_cache,
                 &[vk::ComputePipelineCreateInfo::default()
                     .stage(stage)
                     .layout(objects.pipeline_layout)],

@@ -99,7 +99,7 @@ impl<'a> ActorGpu<'a> {
                 .collect::<LabResult<Vec<_>>>()?;
             color.push(ps);
         }
-        let merged = Image::shadow(ctx)?;
+        let merged = Image::shadow(ctx, bank.images["shade"].w)?;
         if merged.format != bank.images["shade"].format {
             return Err("static and dynamic depth formats differ".into());
         }
@@ -107,15 +107,7 @@ impl<'a> ActorGpu<'a> {
         let depth = [Family::ActorDepth, Family::TrafficDepth]
             .into_iter()
             .map(|f| {
-                Pipeline::dynamic(
-                    ctx,
-                    f,
-                    merged_target.pass,
-                    SHADOW_SIZE,
-                    SHADOW_SIZE,
-                    bank,
-                    &arena,
-                )
+                Pipeline::dynamic(ctx, f, merged_target.pass, merged.w, merged.h, bank, &arena)
             })
             .collect::<LabResult<Vec<_>>>()?;
         println!("Actor GPU {} original meshes, {} geometry bytes, uniform stride {}, {} depth-overlay bytes",meshes.len(),meshes.iter().map(|m|m.gpu.bytes).sum::<usize>(),stride,merged.allocation_bytes);
@@ -266,8 +258,8 @@ impl<'a> ActorGpu<'a> {
             .src_subresource(static_map.levels(0))
             .dst_subresource(self.merged.levels(0))
             .extent(vk::Extent3D {
-                width: SHADOW_SIZE,
-                height: SHADOW_SIZE,
+                width: self.merged.w,
+                height: self.merged.h,
                 depth: 1,
             })];
         d.cmd_copy_image(
@@ -308,8 +300,8 @@ impl<'a> ActorGpu<'a> {
                 .render_area(vk::Rect2D {
                     offset: vk::Offset2D { x: 0, y: 0 },
                     extent: vk::Extent2D {
-                        width: SHADOW_SIZE,
-                        height: SHADOW_SIZE,
+                        width: self.merged.w,
+                        height: self.merged.h,
                     },
                 }),
             vk::SubpassContents::INLINE,

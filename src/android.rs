@@ -313,7 +313,7 @@ impl WindowBackend {
         match self {
             Self::Gles(egl)=>{
                 #[cfg(feature="android-vulkan-live")]
-                {game.vulkan_stats=None;}
+                {game.vulkan_stats=None;game.engine2_fallback=true;}
                 egl.draw(game,dt)
             },
             #[cfg(feature="android-vulkan-live")]
@@ -565,7 +565,7 @@ unsafe fn render_loop(
                     let w=ANativeWindow_getWidth(window).max(0) as u32;
                     let h=ANativeWindow_getHeight(window).max(0) as u32;
                     if w>0&&h>0{
-                        match crate::engine2::vulkan::material::AndroidWindow::open(window,&mut game,w,h){
+                        match crate::engine2::vulkan::material::AndroidWindow::open(window,&mut game,w,h,settings_path.as_ref().map(|p|p.with_file_name("vulkan-pipelines.v1"))){
                             Ok(v)=>egl=Some(WindowBackend::Vulkan(v,LiveFrameStats::new())),
                             Err(e)=>{error(&format!("Vulkan initialization failed, GLES fallback: {e}"));vulkan_failed=true;}
                         }

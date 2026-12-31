@@ -3,6 +3,7 @@ use super::*;
 mod actors_gpu;
 mod city_arena;
 mod city_glass;
+mod city_prefetch;
 mod garage_doors;
 mod mixed_layer;
 pub(super) use city_arena::CityArena;
@@ -649,7 +650,7 @@ impl<'a> Image<'a> {
         };
         Ok(t)
     }
-    fn shadow(ctx: &'a Context) -> LabResult<Self> {
+    fn shadow(ctx: &'a Context, size: u32) -> LabResult<Self> {
         use vk::FormatFeatureFlags as F;
         let format = [vk::Format::X8_D24_UNORM_PACK32, vk::Format::D32_SFLOAT]
             .into_iter()
@@ -678,8 +679,8 @@ impl<'a> Image<'a> {
             .ok_or("no sampled depth attachment")?;
         let mut t = Self::new(
             ctx,
-            SHADOW_SIZE,
-            SHADOW_SIZE,
+            size,
+            size,
             1,
             1,
             false,
@@ -730,6 +731,7 @@ impl<'a> Bank<'a> {
         ctx: &'a Context,
         upload: &mut Upload<'a>,
         botanical: bool,
+        shadow_size: u32,
     ) -> LabResult<Self> {
         let mut bank = Self {
             botanical,
@@ -748,7 +750,7 @@ impl<'a> Bank<'a> {
                 continue;
             }
             if name == "shade" {
-                let image = Image::shadow(ctx)?;
+                let image = Image::shadow(ctx, shadow_size)?;
                 bank.resident_bytes += image.allocation_bytes;
                 bank.images.insert(name, image);
                 continue;
@@ -1176,8 +1178,8 @@ impl<'a> ShadowTarget<'a> {
                     &vk::FramebufferCreateInfo::default()
                         .render_pass(t.pass)
                         .attachments(&[image.view])
-                        .width(SHADOW_SIZE)
-                        .height(SHADOW_SIZE)
+                        .width(image.w)
+                        .height(image.h)
                         .layers(1),
                     None,
                 )
@@ -1603,7 +1605,7 @@ impl<'a> Pipeline<'a> {
                 },
             );
             match d.create_graphics_pipelines(
-                vk::PipelineCache::null(),
+                ctx.pipeline_cache,
                 &[vk::GraphicsPipelineCreateInfo::default()
                     .stages(&stages)
                     .vertex_input_state(&vi)
@@ -1681,7 +1683,7 @@ impl<'a> MaterialRenderer<'a> {
         Self::with_botanical(ctx, false)
     }
     pub(super) fn with_botanical(ctx: &'a Context, botanical: bool) -> LabResult<Self> {
-        Self::with_options(ctx, botanical, false, WIDTH, HEIGHT, None)
+        Self::with_options(ctx, botanical, false, WIDTH, HEIGHT, None, SHADOW_SIZE)
     }
     pub(super) fn with_final(ctx: &'a Context) -> LabResult<Self> {
         Self::with_final_extent(ctx, WIDTH, HEIGHT)
@@ -1694,7 +1696,23 @@ impl<'a> MaterialRenderer<'a> {
         scene: (u32, u32),
         display: (u32, u32),
     ) -> LabResult<Self> {
-        Self::with_options(ctx, true, true, scene.0, scene.1, Some(display))
+        Self::with_final_split_shadow(ctx, scene, display, SHADOW_SIZE)
+    }
+    pub(super) fn with_final_split_shadow(
+        ctx: &'a Context,
+        scene: (u32, u32),
+        display: (u32, u32),
+        shadow_size: u32,
+    ) -> LabResult<Self> {
+        Self::with_options(
+            ctx,
+            true,
+            true,
+            scene.0,
+            scene.1,
+            Some(display),
+            shadow_size,
+        )
     }
     fn with_options(
         ctx: &'a Context,
@@ -1703,6 +1721,7 @@ impl<'a> MaterialRenderer<'a> {
         w: u32,
         h: u32,
         display: Option<(u32, u32)>,
+        shadow_size: u32,
     ) -> LabResult<Self> {
         let display = display.unwrap_or((w, h));
         let limit = unsafe {
@@ -1734,7 +1753,7 @@ impl<'a> MaterialRenderer<'a> {
             layout::CITY_BYTES.max(layout::WORLD_BYTES) as u64,
             vk::BufferUsageFlags::UNIFORM_BUFFER,
         )?;
-        let mut bank = Bank::new(ctx, &mut upload, botanical)?;
+        let mut bank = Bank::new(ctx, &mut upload, botanical, shadow_size)?;
         let final_gpu = if final_render {
             bank.add_final_sources(ctx, &mut upload)?;
             Some(FinalGpu::new(ctx, &bank, &target, display)?)
@@ -1761,8 +1780,8 @@ impl<'a> MaterialRenderer<'a> {
             ctx,
             Family::Depth,
             shadow.pass,
-            SHADOW_SIZE,
-            SHADOW_SIZE,
+            shadow_size,
+            shadow_size,
             &bank,
             &depth_uniform,
         )?;
@@ -2319,7 +2338,7 @@ impl<'a> MaterialRenderer<'a> {
                 .ok_or("actor renderer not initialized")?
                 .prepare(passes, dynamic, &self.bank, plan, surface)?;
         }
-        let lighting = view.lighting();
+        let lighting = extra.map_or_else(|| view.lighting(), |(p, _, _)| p.light);
         let params = extra.map_or_else(
             || view.params(lighting),
             |(p, r, _)| p.material_params(None, r),
@@ -2509,8 +2528,8 @@ impl<'a> MaterialRenderer<'a> {
                             .render_area(vk::Rect2D {
                                 offset: vk::Offset2D { x: 0, y: 0 },
                                 extent: vk::Extent2D {
-                                    width: SHADOW_SIZE,
-                                    height: SHADOW_SIZE,
+                                    width: self.bank.images["shade"].w,
+                                    height: self.bank.images["shade"].h,
                                 },
                             })
                             .clear_values(&shadow_clear),
@@ -2838,8 +2857,8 @@ impl<'a> GrassGpu<'a> {
             ctx,
             Family::GrassDepth,
             pass,
-            SHADOW_SIZE,
-            SHADOW_SIZE,
+            bank.images["shade"].w,
+            bank.images["shade"].h,
             bank,
             &depth_uniform,
         )?;

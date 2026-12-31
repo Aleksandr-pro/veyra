@@ -518,7 +518,7 @@ impl<'a> Swap<'a> {
                 .color_write_mask(vk::ColorComponentFlags::RGBA)];
             let cb = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend);
             match d.create_graphics_pipelines(
-                vk::PipelineCache::null(),
+                ctx.pipeline_cache,
                 &[vk::GraphicsPipelineCreateInfo::default()
                     .stages(&stages)
                     .vertex_input_state(&vi)
