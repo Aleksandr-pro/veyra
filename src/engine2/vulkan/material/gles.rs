@@ -19,6 +19,9 @@ extern "C" {
 }
 #[link(name = "libGLESv2.so.2", kind = "dylib", modifiers = "+verbatim")]
 extern "C" {
+    #[link_name = "glActiveTexture"]
+    fn raw_active_texture(unit: u32);
+    fn glPixelStorei(pname: u32, param: i32);
     fn glReadPixels(x: i32, y: i32, w: i32, h: i32, format: u32, t: u32, p: *mut u8);
     fn glClearColor(r: f32, g: f32, b: f32, a: f32);
     fn glClearDepthf(z: f32);
@@ -26,6 +29,14 @@ extern "C" {
     fn glGetError() -> u32;
     fn glDeleteBuffers(n: i32, b: *const u32);
     fn glDeleteVertexArrays(n: i32, b: *const u32);
+}
+// The production cache reset assumes texture unit zero. Our diagnostic
+// repeatedly allocates/destroys city meshes after different texture units
+// were active. Explicitly synchronize the real GL state before invalidating
+// the cache so the next depth pass cannot sample stale foliage.
+unsafe fn reset_reference_cache() {
+    raw_active_texture(0x84c0);
+    reset_driver_cache();
 }
 struct Egl {
     d: Ptr,
@@ -85,7 +96,7 @@ impl Egl {
             if e.s.is_null() || e.c.is_null() || eglMakeCurrent(d, e.s, e.s, e.c) == 0 {
                 return Err("EGL surface/context failed".into());
             }
-            reset_driver_cache();
+            reset_reference_cache();
             Ok(e)
         }
     }
@@ -96,7 +107,9 @@ struct GlesTexture {
 }
 fn alias(name: &str) -> &str {
     match name {
-        "mirror" => "grain",
+        "mirror" | "windowMirror" => "grain",
+        "skyMap" => "panorama",
+        "surfaceView" => "waves",
         "groundMap" => "ground",
         "scans" => "ruralColor",
         "normalMap" => "ruralNrm",
@@ -104,6 +117,10 @@ fn alias(name: &str) -> &str {
     }
 }
 unsafe fn texture(src: &LabTexture) -> GlesTexture {
+    // All LabTexture data is tightly packed, notably Nordvik's 421-wide
+    // R8 seabed. Default four-byte unpack alignment would skew every row
+    // and read beyond the authored bytes, unrelated to Vulkan visual parity.
+    glPixelStorei(0x0cf5, 1);
     let mut t = 0;
     glGenTextures(1, &mut t);
     let target = if src.array { TEX_ARRAY } else { TEX };
@@ -150,6 +167,7 @@ unsafe fn texture(src: &LabTexture) -> GlesTexture {
         );
     }
     glGenerateMipmap(target);
+    glPixelStorei(0x0cf5, 4);
     GlesTexture {
         handle: t,
         array: src.array,
@@ -170,14 +188,14 @@ impl Drop for Mesh {
             glDeleteVertexArrays(1, &self.vao);
             glDeleteBuffers(1, &self.vertex);
             glDeleteBuffers(1, &self.index);
-            reset_driver_cache();
+            reset_reference_cache();
         }
     }
 }
 impl Mesh {
     pub(super) fn new(g: &Geometry) -> Self {
         unsafe {
-            reset_driver_cache();
+            reset_reference_cache();
             let mut m = Self {
                 vao: 0,
                 vertex: 0,
@@ -214,8 +232,15 @@ impl Mesh {
         }
     }
 }
+struct GlesSurfaces {
+    mirrors: Vec<Target>,
+    water: Mesh,
+    panes: [Mesh; 2],
+    pane_counts: [i32; 2],
+    sea: Vec<Program>,
+    glass: Program,
+}
 pub(super) struct Reference {
-    _egl: Egl,
     bank: BTreeMap<&'static str, GlesTexture>,
     shadow: Target,
     target: Target,
@@ -223,6 +248,8 @@ pub(super) struct Reference {
     depth: Program,
     sky: Vec<Program>,
     empty: u32,
+    surface: Option<GlesSurfaces>,
+    _egl: Egl,
 }
 impl Reference {
     pub(super) fn new() -> LabResult<Self> {
@@ -289,14 +316,96 @@ impl Reference {
                 depth,
                 sky,
                 empty,
+                surface: None,
             })
         }
     }
+    pub(super) fn enable_surfaces(
+        &mut self,
+        world: &World,
+        geometry: &SurfaceGeometry,
+    ) -> LabResult<()> {
+        unsafe {
+            reset_reference_cache();
+            for (name, src) in crate::sea::engine2_textures(world) {
+                self.bank.insert(name, texture(&src));
+            }
+            let mirrors = ReflectionKind::ALL
+                .into_iter()
+                .map(|k| {
+                    let (w, h) = k.dimensions();
+                    let mut t = Target::new(false);
+                    t.resize(w as i32, h as i32);
+                    t
+                })
+                .collect();
+            let water = Mesh::new(&geometry.water);
+            let panes = [Mesh::new(&geometry.panes[0]), Mesh::new(&geometry.panes[1])];
+            let pane_counts = geometry.panes.each_ref().map(|g| g.indices.len() as i32);
+            let sea = [Family::SeaSummer, Family::SeaWinter]
+                .into_iter()
+                .map(|f| {
+                    let (v, p) = f.gles();
+                    Program::new(v, p)
+                })
+                .collect();
+            let (v, p) = Family::Glass.gles();
+            let glass = Program::new(v, p);
+            self.surface = Some(GlesSurfaces {
+                mirrors,
+                water,
+                panes,
+                pane_counts,
+                sea,
+                glass,
+            });
+            reset_reference_cache();
+            let e = glGetError();
+            if e != 0 {
+                return Err(format!("GLES surface upload: {e:#x}"));
+            }
+        }
+        Ok(())
+    }
     unsafe fn bind_params(&self, program: &Program, params: &Params) {
+        self.bind_params_override(program, params, None)
+    }
+    unsafe fn draw_ranges(&self, mesh: &Mesh, candidates: &[Candidate], vp: Mat4) {
+        glBindVertexArray(mesh.vao);
+        let planes = PlaneSet::from_matrix(vp, ClipDepth::GlMinusOneToOne);
+        for c in candidates {
+            if planes.visible(c) {
+                glDrawElements(
+                    4,
+                    c.index_count as i32,
+                    0x1405,
+                    (c.first_index as usize * 4) as *const c_void,
+                );
+            }
+        }
+    }
+    unsafe fn draw_sky(&self, view: View, params: &Params) {
+        self.bind_params(
+            &self.sky[usize::from(view.family == Family::Winter)],
+            params,
+        );
+        glBindVertexArray(self.empty);
+        glDepthMask(0);
+        glDrawArrays(4, 0, 3);
+        glDepthMask(1);
+    }
+    unsafe fn bind_params_override(
+        &self,
+        program: &Program,
+        params: &Params,
+        override_image: Option<(&str, u32)>,
+    ) {
         program.bind();
         for (i, &name) in params.family.samplers().iter().enumerate() {
             let t = &self.bank[alias(name)];
-            if t.array {
+            if let Some((_, handle)) = override_image.filter(|(key, _)| *key == name) {
+                bind(i as u32, handle);
+            } else if t.array {
                 bind_array(i as u32, t.handle)
             } else {
                 bind(i as u32, t.handle)
@@ -342,10 +451,40 @@ impl Reference {
         shadow_candidates: &[Candidate],
         view: View,
     ) -> LabResult<Vec<u8>> {
+        self.render_inner(mesh, candidates, shadow_candidates, view, None)
+    }
+    pub(super) fn render_surface_frame(
+        &mut self,
+        mesh: &Mesh,
+        candidates: &[Candidate],
+        shadow_candidates: &[Candidate],
+        plan: &FramePlan,
+        reflection: bool,
+        surfaces: bool,
+    ) -> LabResult<Vec<u8>> {
+        self.render_inner(
+            mesh,
+            candidates,
+            shadow_candidates,
+            plan.view,
+            Some((plan, reflection, surfaces)),
+        )
+    }
+    fn render_inner(
+        &mut self,
+        mesh: &Mesh,
+        candidates: &[Candidate],
+        shadow_candidates: &[Candidate],
+        view: View,
+        extra: Option<(&FramePlan, bool, bool)>,
+    ) -> LabResult<Vec<u8>> {
         unsafe {
             let family = view.family;
             let lighting = view.lighting();
-            let params = view.params(lighting);
+            let params = extra.map_or_else(
+                || view.params(lighting),
+                |(p, r, _)| p.material_params(None, r),
+            );
             let program = &self.programs[match family {
                 Family::Summer => 0,
                 Family::Winter => 1,
@@ -372,6 +511,25 @@ impl Reference {
                     );
                 }
             }
+            if let Some((plan, true, surfaces)) = extra {
+                let ext = self
+                    .surface
+                    .as_ref()
+                    .ok_or("GLES surface renderer not initialized")?;
+                for job in plan
+                    .jobs
+                    .iter()
+                    .filter(|j| surfaces || j.kind == ReflectionKind::Road)
+                {
+                    ext.mirrors[job.kind.index()].begin();
+                    glClearColor(0.12, 0.18, 0.24, 1.);
+                    glClearDepthf(1.);
+                    glClear(0x4100);
+                    self.bind_params(program, &plan.material_params(Some(job), false));
+                    self.draw_ranges(mesh, &job.candidates, job.view.vp);
+                    self.draw_sky(job.view, &plan.sky_params(job.view));
+                }
+            }
             self.target.begin();
             glEnable(DEPTH);
             glDepthFunc(0x0203);
@@ -380,7 +538,17 @@ impl Reference {
             glClearColor(0.12, 0.18, 0.24, 1.);
             glClearDepthf(1.);
             glClear(0x4100);
-            self.bind_params(program, &params);
+            let road = extra.and_then(|(p, r, _)| {
+                if r && p.job(ReflectionKind::Road).is_some() {
+                    Some((
+                        "mirror",
+                        self.surface.as_ref().unwrap().mirrors[ReflectionKind::Road.index()].color,
+                    ))
+                } else {
+                    None
+                }
+            });
+            self.bind_params_override(program, &params, road);
             glBindVertexArray(mesh.vao);
             let planes = PlaneSet::from_matrix(view.vp, ClipDepth::GlMinusOneToOne);
             for c in candidates {
@@ -393,14 +561,52 @@ impl Reference {
                     );
                 }
             }
-            self.bind_params(
-                &self.sky[usize::from(view.family == Family::Winter)],
-                &lighting.sky_params(view),
+            self.draw_sky(
+                view,
+                &extra.map_or_else(|| lighting.sky_params(view), |(p, _, _)| p.sky_params(view)),
             );
-            glBindVertexArray(self.empty);
-            glDepthMask(0);
-            glDrawArrays(4, 0, 3);
-            glDepthMask(1);
+            if let Some((plan, reflection, true)) = extra {
+                let ext = self.surface.as_ref().unwrap();
+                let p = plan.water_params(reflection);
+                let bay = if reflection && plan.job(ReflectionKind::Sea).is_some() {
+                    Some((
+                        "surfaceView",
+                        ext.mirrors[ReflectionKind::Sea.index()].color,
+                    ))
+                } else {
+                    None
+                };
+                self.bind_params_override(
+                    &ext.sea[usize::from(p.family == Family::SeaWinter)],
+                    &p,
+                    bay,
+                );
+                self.draw_ranges(&ext.water, &plan.water, view.vp);
+                if plan.glass {
+                    let window = if reflection && plan.job(ReflectionKind::Window).is_some() {
+                        Some((
+                            "windowMirror",
+                            ext.mirrors[ReflectionKind::Window.index()].color,
+                        ))
+                    } else {
+                        None
+                    };
+                    glEnable(BLEND);
+                    glBlendFunc(0x0302, 0x0303);
+                    glDepthMask(0);
+                    for side in plan.pane_order() {
+                        self.bind_params_override(
+                            &ext.glass,
+                            &plan.glass_params(side, reflection),
+                            window,
+                        );
+                        glBindVertexArray(ext.panes[side].vao);
+                        glDrawElements(4, ext.pane_counts[side], 0x1405, std::ptr::null());
+                    }
+                    glDepthMask(1);
+                    glDisable(BLEND);
+                }
+            }
             glFinish();
             let mut b = vec![0u8; (WIDTH * HEIGHT * 4) as usize];
             glReadPixels(

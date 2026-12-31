@@ -218,3 +218,24 @@ impl Sea {
         (self.mesh.ranges(&self.commands,&mut bound_page),tris)
     }
 }
+
+#[cfg(feature="vulkan-lab")]
+pub(crate) fn engine2_geometry()->(crate::indexed::Geometry,Vec<crate::indexed::Chunk>,usize){
+    let mut g=crate::indexed::Geometry::default();
+    let (legacy,extension)=surface();
+    let mut chunks=g.append(&legacy.0,96.,1,0.30);
+    let summer=chunks.len();
+    chunks.extend(g.append(&extension.0,96.,1,0.30));
+    (g,chunks,summer)
+}
+#[cfg(feature="vulkan-lab")]
+pub(crate) fn engine2_textures(world:&World)->Vec<(&'static str,crate::materials::LabTexture)>{
+    use crate::materials::LabTexture;
+    let bed=|w:usize,h:usize,heights:&[f32]|LabTexture{width:w as u32,height:h as u32,layers:1,channels:1,array:false,repeat_x:false,repeat_y:false,
+        bytes:heights.iter().map(|h|((h+6.)*21.25) as u8).collect()};
+    vec![
+        ("waves",LabTexture{width:128,height:128,layers:1,channels:3,array:false,repeat_x:true,repeat_y:true,bytes:spectrum()}),
+        ("depthMap",bed(GRID_X,GRID_Z,&world.bed)),
+        ("winterBed",bed(crate::winter::NX,crate::winter::NZ,&world.winter_bed)),
+    ]
+}

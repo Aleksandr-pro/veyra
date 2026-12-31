@@ -15,6 +15,11 @@ use ash::{vk, Device};
 use glam::{Mat4, Vec2, Vec3, Vec3Swizzles, Vec4};
 use std::{collections::BTreeMap, io::Cursor, mem::size_of};
 mod gpu;
+mod water;
+#[cfg(target_os = "linux")]
+pub use water::compare_surface_passes;
+pub use water::render_offscreen_surface_scene;
+use water::*;
 #[path = "material_shaders/layout.rs"]
 mod layout;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +43,9 @@ enum Family {
     Depth,
     Sky,
     WinterSky,
+    SeaSummer,
+    SeaWinter,
+    Glass,
 }
 impl Family {
     fn fields(self) -> &'static [Field] {
@@ -46,6 +54,9 @@ impl Family {
             Self::Depth => layout::DEPTH_FIELDS,
             Self::Sky => layout::SKY_FIELDS,
             Self::WinterSky => layout::WINTER_SKY_FIELDS,
+            Self::SeaSummer => layout::SEA_SUMMER_FIELDS,
+            Self::SeaWinter => layout::SEA_WINTER_FIELDS,
+            Self::Glass => layout::GLASS_FIELDS,
             _ => layout::WORLD_FIELDS,
         }
     }
@@ -55,6 +66,9 @@ impl Family {
             Self::Depth => layout::DEPTH_BYTES,
             Self::Sky => layout::SKY_BYTES,
             Self::WinterSky => layout::WINTER_SKY_BYTES,
+            Self::SeaSummer => layout::SEA_SUMMER_BYTES,
+            Self::SeaWinter => layout::SEA_WINTER_BYTES,
+            Self::Glass => layout::GLASS_BYTES,
             _ => layout::WORLD_BYTES,
         }
     }
@@ -64,6 +78,9 @@ impl Family {
             Self::Depth => layout::DEPTH_SAMPLERS,
             Self::Sky => layout::SKY_SAMPLERS,
             Self::WinterSky => layout::WINTER_SKY_SAMPLERS,
+            Self::SeaSummer => layout::SEA_SUMMER_SAMPLERS,
+            Self::SeaWinter => layout::SEA_WINTER_SAMPLERS,
+            Self::Glass => layout::GLASS_SAMPLERS,
             _ => layout::WORLD_SAMPLERS,
         }
     }
@@ -91,6 +108,18 @@ impl Family {
                 include_bytes!("material_shaders/winter_sky_triangle.vert.spv.zlib"),
                 include_bytes!("material_shaders/sky.frag.spv.zlib"),
             ),
+            Self::SeaSummer => (
+                include_bytes!("material_shaders/sea_summer_sea.vert.spv.zlib"),
+                include_bytes!("material_shaders/sea_summer.frag.spv.zlib"),
+            ),
+            Self::SeaWinter => (
+                include_bytes!("material_shaders/sea_winter_sea.vert.spv.zlib"),
+                include_bytes!("material_shaders/sea.frag.spv.zlib"),
+            ),
+            Self::Glass => (
+                include_bytes!("material_shaders/glass_world.vert.spv.zlib"),
+                include_bytes!("material_shaders/garage_glass.frag.spv.zlib"),
+            ),
         }
     }
     #[cfg(target_os = "linux")]
@@ -114,6 +143,18 @@ impl Family {
             Self::WinterSky => (
                 include_str!("../../../shaders/triangle.vert"),
                 include_str!("../../../shaders/sky.frag"),
+            ),
+            Self::SeaSummer => (
+                include_str!("../../../shaders/sea.vert"),
+                include_str!("../../../shaders/sea_summer.frag"),
+            ),
+            Self::SeaWinter => (
+                include_str!("../../../shaders/sea.vert"),
+                include_str!("../../../shaders/sea.frag"),
+            ),
+            Self::Glass => (
+                include_str!("../../../shaders/world.vert"),
+                include_str!("../../../shaders/garage_glass.frag"),
             ),
         }
     }
@@ -180,6 +221,7 @@ struct View {
     vp: Mat4,
     wet: bool,
     climate: u8,
+    clock: f32,
 }
 impl View {
     fn new(family: Family, name: &'static str, eye: Vec3, look: Vec3, w: u32, h: u32) -> Self {
@@ -194,6 +236,7 @@ impl View {
             vp,
             wet: false,
             climate: 2,
+            clock: 4.,
         }
     }
     fn climate(mut self, mode: u8) -> Self {
@@ -236,7 +279,7 @@ impl View {
         p.mat("vp", self.vp);
         p.mat("light", lighting.light);
         p.mat("mirroredVP", self.vp);
-        p.vec("eye", self.eye.extend(4.0));
+        p.vec("eye", self.eye.extend(self.clock));
         p.vec("sun", lighting.sun.extend(2.));
         p.vec("car", Vec4::new(-9999., -9999., 0., 1.));
         if self.family == Family::City {
@@ -296,7 +339,7 @@ impl Lighting {
             Family::Sky
         });
         p.mat("inv_vp", view.vp.inverse());
-        p.vec("eye", view.eye.extend(4.));
+        p.vec("eye", view.eye.extend(view.clock));
         p.vec("sun", self.sun.extend(2.));
         p.vec("dynamics", Vec4::new(0., self.film, 0., 0.));
         if p.family == Family::WinterSky {
@@ -382,6 +425,15 @@ fn scene_views(world: &World) -> Vec<View> {
     ]
 }
 fn world_candidates(prepared: &indexed::PreparedWorld, view: View, depth: bool) -> Vec<Candidate> {
+    world_pass_candidates(prepared, view, depth, 0, Vec4::ZERO)
+}
+fn world_pass_candidates(
+    prepared: &indexed::PreparedWorld,
+    view: View,
+    depth: bool,
+    pass: u32,
+    clip: Vec4,
+) -> Vec<Candidate> {
     let aspect = WIDTH as f32 / HEIGHT as f32;
     let (s, c) = ((62f32.to_radians() * 0.5).tan() * (1. + aspect * aspect).sqrt())
         .atan()
@@ -419,6 +471,25 @@ fn world_candidates(prepared: &indexed::PreparedWorld, view: View, depth: bool) 
         if parent.center.x > 500. && parent.range == 152. && dist > 152. + parent.radius {
             continue;
         }
+        if pass == 3 && parent.range < 1000. && (dist > parent.radius + 132. || parent.range < 160.)
+        {
+            continue;
+        }
+        if pass == 2 && parent.range < 1000. && (dist > parent.radius + 316. || parent.range < 160.)
+        {
+            continue;
+        }
+        if pass == 2
+            && parent.range < 1000.
+            && parent.center.x < 151.
+            && parent.center.z.abs() < 277.
+        {
+            continue;
+        }
+        if pass == 1 && (parent.range < 100. || parent.range > 1000. || dist > parent.radius + 105.)
+        {
+            continue;
+        }
         let dot = view.dir.dot(delta);
         let lateral = (delta.length_squared() - dot * dot).max(0.).sqrt();
         if if depth {
@@ -433,6 +504,12 @@ fn world_candidates(prepared: &indexed::PreparedWorld, view: View, depth: bool) 
         out.extend(
             tile.chunks
                 .iter()
+                .filter(|c| match pass {
+                    1 => c.reflects_wet && c.bounds.projection(clip).1 >= 0.003,
+                    2 => c.bounds.hi.y >= 0.,
+                    3 => c.bounds.projection(clip).1 >= 0.012,
+                    _ => true,
+                })
                 .map(|c| Candidate::new(c.bounds.lo, c.bounds.hi, c.count as u32, c.first as u32)),
         );
     }

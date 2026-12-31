@@ -69,3 +69,34 @@ pub(super) const WINTER_SKY_FIELDS:&[Field]=&[
 ];
 pub(super) const WINTER_SKY_BYTES:usize=128;
 pub(super) const WINTER_SKY_SAMPLERS:&[&str]=&["panorama", "winterPanorama", "winterSky"];
+pub(super) const SEA_SUMMER_FIELDS:&[Field]=&[
+    Field{name:"vp",kind:FieldKind::Mat4,offset:0,count:1},
+    Field{name:"eye",kind:FieldKind::Vec4,offset:64,count:1},
+    Field{name:"sun",kind:FieldKind::Vec4,offset:80,count:1},
+    Field{name:"params",kind:FieldKind::Vec4,offset:96,count:1},
+    Field{name:"bedOffset",kind:FieldKind::Vec4,offset:112,count:1},
+];
+pub(super) const SEA_SUMMER_BYTES:usize=128;
+pub(super) const SEA_SUMMER_SAMPLERS:&[&str]=&["waves", "depthMap", "surfaceView", "skyMap"];
+pub(super) const SEA_WINTER_FIELDS:&[Field]=&[
+    Field{name:"vp",kind:FieldKind::Mat4,offset:0,count:1},
+    Field{name:"eye",kind:FieldKind::Vec4,offset:64,count:1},
+    Field{name:"sun",kind:FieldKind::Vec4,offset:80,count:1},
+    Field{name:"params",kind:FieldKind::Vec4,offset:96,count:1},
+    Field{name:"bedOffset",kind:FieldKind::Vec4,offset:112,count:1},
+    Field{name:"winterBedInfo",kind:FieldKind::Vec4,offset:128,count:1},
+    Field{name:"winterWeather",kind:FieldKind::Vec4,offset:144,count:1},
+];
+pub(super) const SEA_WINTER_BYTES:usize=160;
+pub(super) const SEA_WINTER_SAMPLERS:&[&str]=&["waves", "depthMap", "surfaceView", "skyMap", "winterBed", "winterPanorama"];
+pub(super) const GLASS_FIELDS:&[Field]=&[
+    Field{name:"vp",kind:FieldKind::Mat4,offset:0,count:1},
+    Field{name:"model",kind:FieldKind::Mat4,offset:64,count:1},
+    Field{name:"eye",kind:FieldKind::Vec4,offset:128,count:1},
+    Field{name:"sun",kind:FieldKind::Vec4,offset:144,count:1},
+    Field{name:"glassInfo",kind:FieldKind::Vec4,offset:160,count:1},
+    Field{name:"glassVP",kind:FieldKind::Mat4,offset:176,count:1},
+    Field{name:"garageRoom",kind:FieldKind::Vec4,offset:240,count:1},
+];
+pub(super) const GLASS_BYTES:usize=256;
+pub(super) const GLASS_SAMPLERS:&[&str]=&["panorama", "windowMirror", "grain"];
