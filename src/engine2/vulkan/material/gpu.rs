@@ -3,11 +3,13 @@ use super::*;
 mod actors_gpu;
 mod final_gpu;
 mod surfaces;
+mod timing;
 use super::super::wsi::{FrameOutcome, Presenter};
 use actors_gpu::ActorGpu;
 pub(super) use final_gpu::DisplayGpu;
 use final_gpu::FinalGpu;
 use surfaces::SurfaceGpu;
+pub(super) use timing::{Sample as GpuSample, PASS_NAMES};
 
 struct Immediate<'a> {
     ctx: &'a Context,
@@ -1654,6 +1656,7 @@ pub(super) struct MaterialRenderer<'a> {
     readback: Buffer<'a>,
     upload: Upload<'a>,
     culler: Option<ComputeCuller<'a>>,
+    timer: Option<timing::GpuTimer<'a>>,
 }
 impl<'a> MaterialRenderer<'a> {
     pub(super) fn new(ctx: &'a Context) -> LabResult<Self> {
@@ -1668,8 +1671,20 @@ impl<'a> MaterialRenderer<'a> {
     pub(super) fn with_final_extent(ctx: &'a Context, w: u32, h: u32) -> LabResult<Self> {
         Self::with_options(ctx, true, true, w, h)
     }
-    fn with_options(ctx: &'a Context, botanical: bool, final_render: bool, w: u32, h: u32) -> LabResult<Self> {
-        let limit = unsafe { ctx.owner.instance.get_physical_device_properties(ctx.physical).limits.max_image_dimension2_d };
+    fn with_options(
+        ctx: &'a Context,
+        botanical: bool,
+        final_render: bool,
+        w: u32,
+        h: u32,
+    ) -> LabResult<Self> {
+        let limit = unsafe {
+            ctx.owner
+                .instance
+                .get_physical_device_properties(ctx.physical)
+                .limits
+                .max_image_dimension2_d
+        };
         if w == 0 || h == 0 || w > limit || h > limit {
             return Err("invalid renderer extent".into());
         }
@@ -1749,7 +1764,15 @@ impl<'a> MaterialRenderer<'a> {
             readback,
             upload,
             culler: None,
+            timer: None,
         })
+    }
+    pub(super) fn enable_timer(&mut self) -> bool {
+        self.timer = timing::GpuTimer::new(self.ctx).ok().flatten();
+        self.timer.is_some()
+    }
+    pub(super) fn collect_timing(&mut self) -> Option<GpuSample> {
+        self.timer.as_mut()?.collect()
     }
     pub(super) fn enable_surfaces(
         &mut self,
@@ -1852,7 +1875,10 @@ impl<'a> MaterialRenderer<'a> {
                     vk::MemoryMapFlags::empty(),
                 )
                 .map_err(err)?;
-            let words = std::slice::from_raw_parts(ptr.cast::<u32>(), self.target.w as usize * self.target.h as usize);
+            let words = std::slice::from_raw_parts(
+                ptr.cast::<u32>(),
+                self.target.w as usize * self.target.h as usize,
+            );
             let values = words
                 .iter()
                 .map(|&x| {
@@ -2153,8 +2179,16 @@ impl<'a> MaterialRenderer<'a> {
         let culler = self.culler.as_ref().unwrap();
         culler.input.write_candidates(&candidates)?;
         let planes = PlaneSet::from_matrix(view.vp, ClipDepth::GlMinusOneToOne);
+        let timer = if present.is_some() {
+            self.timer.as_ref()
+        } else {
+            None
+        };
         let record_main = |cmd: vk::CommandBuffer| -> LabResult<()> {
             unsafe {
+                if let Some(t) = timer {
+                    t.begin(cmd);
+                }
                 culler.record_compute_on(
                     cmd,
                     &planes,
@@ -2244,12 +2278,18 @@ impl<'a> MaterialRenderer<'a> {
                     }
                     d.cmd_end_render_pass(cmd);
                 }
+                if let Some(t) = timer {
+                    t.mark(cmd, 1);
+                }
                 if actor_frame.is_some_and(|(_, dynamic)| dynamic) {
                     self.actors.as_ref().unwrap().record_shadow(
                         cmd,
                         &self.bank.images["shade"],
                         self.grass.as_ref(),
                     )?;
+                }
+                if let Some(t) = timer {
+                    t.mark(cmd, 2);
                 }
                 if let Some((plan, reflection, surfaces)) = extra {
                     self.surface.as_ref().unwrap().record_prepasses(
@@ -2265,6 +2305,9 @@ impl<'a> MaterialRenderer<'a> {
                             None
                         },
                     )?;
+                }
+                if let Some(t) = timer {
+                    t.mark(cmd, 3);
                 }
                 let clears = [
                     vk::ClearValue {
@@ -2353,12 +2396,18 @@ impl<'a> MaterialRenderer<'a> {
                     fx.record(cmd);
                 }
                 d.cmd_end_render_pass(cmd);
+                if let Some(t) = timer {
+                    t.mark(cmd, 4);
+                }
                 let result = if let Some(final_gpu) = &self.final_gpu {
                     final_gpu.record(cmd)?;
                     &final_gpu.output.color
                 } else {
                     &target.color
                 };
+                if let Some(t) = timer {
+                    t.mark(cmd, 5);
+                }
                 if !readback {
                     result.barrier(
                         cmd,
@@ -2414,11 +2463,17 @@ impl<'a> MaterialRenderer<'a> {
                 live.presenter.record_frame(live.extent, |_, frame| {
                     record_main(frame.command)?;
                     live.display.record(self.ctx, &self.bank, output, frame)?;
+                    if let Some(t) = timer {
+                        t.mark(frame.command, 6);
+                    }
                     did_record = true;
                     Ok(())
                 })
             }?;
             if did_record {
+                if let Some(t) = self.timer.as_mut() {
+                    t.submitted(cached);
+                }
                 self.shadow_key = Some(key);
                 self.last_cache_hit = cached;
             }

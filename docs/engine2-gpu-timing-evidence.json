@@ -1,0 +1,44 @@
+{
+  "stage": "10B",
+  "test_count": 215,
+  "regression_frames_exact": 64,
+  "validation_errors": 0,
+  "profiles": [
+    {
+      "extent": "1040x520",
+      "gpu_samples": 14.0,
+      "static_cache_hits": 2.0,
+      "gpu_total_mean_us": 163300.8,
+      "gpu_total_max_us": 250271.1,
+      "gpu_total_p50_us": 150825.9,
+      "gpu_total_p95_us": 250271.1,
+      "gpu_first_us": 250271.1,
+      "static_shadow_cull_mean_us": 9742.0,
+      "dynamic_shadow_mean_us": 10250.6,
+      "reflections_mean_us": 15876.5,
+      "main_scene_mean_us": 113496.5,
+      "post_hud_mean_us": 11773.8,
+      "display_mean_us": 2161.4
+    },
+    {
+      "extent": "1229x567",
+      "gpu_samples": 23.0,
+      "static_cache_hits": 2.0,
+      "gpu_total_mean_us": 166396.1,
+      "gpu_total_max_us": 222344.6,
+      "gpu_total_p50_us": 162952.3,
+      "gpu_total_p95_us": 214462.0,
+      "gpu_first_us": 202462.9,
+      "static_shadow_cull_mean_us": 15835.4,
+      "dynamic_shadow_mean_us": 8830.5,
+      "reflections_mean_us": 22483.3,
+      "main_scene_mean_us": 101507.2,
+      "post_hud_mean_us": 15750.6,
+      "display_mean_us": 1989.0
+    }
+  ],
+  "device": "Mesa llvmpipe headless software Vulkan; not Android physical FPS",
+  "android_arm64_cargo_check_live": true,
+  "android_physical_test": false,
+  "release": false
+}

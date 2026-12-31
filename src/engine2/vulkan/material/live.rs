@@ -12,6 +12,45 @@ struct CityMesh<'a> {
     distances: Vec<f32>,
 }
 
+#[derive(Default)]
+struct ProfileWindow {
+    count: u64,
+    cached: u64,
+    sums: [f64; 6],
+    max_us: f64,
+    total_us: f64,
+    totals: Vec<f64>,
+}
+impl ProfileWindow {
+    fn record(&mut self, s: gpu::GpuSample) {
+        self.count += 1;
+        self.cached += u64::from(s.static_shadow_cached);
+        for (sum, value) in self.sums.iter_mut().zip(s.intervals_us) {
+            *sum += value;
+        }
+        self.total_us += s.total_us;
+        self.totals.push(s.total_us);
+        self.max_us = self.max_us.max(s.total_us);
+    }
+    fn report(&self) -> String {
+        let n = self.count.max(1) as f64;
+        let ranges = gpu::PASS_NAMES
+            .iter()
+            .zip(self.sums)
+            .map(|(name, s)| format!("{name}_mean_us={:.1}", s / n))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut sorted = self.totals.clone();
+        sorted.sort_by(f64::total_cmp);
+        let percentile = |q: f64| {
+            sorted
+                .get(((sorted.len() as f64 * q).ceil() as usize).saturating_sub(1))
+                .copied()
+                .unwrap_or(0.)
+        };
+        format!("gpu_samples={} static_cache_hits={} gpu_total_mean_us={:.1} gpu_total_max_us={:.1} gpu_total_p50_us={:.1} gpu_total_p95_us={:.1} gpu_first_us={:.1} {ranges}",self.count,self.cached,self.total_us/n,self.max_us,percentile(0.50),percentile(0.95),self.totals.first().copied().unwrap_or(0.))
+    }
+}
 pub(crate) struct LiveRenderer<'a> {
     // Presenter must retire submitted work before the resources it references.
     presenter: Presenter<'a>,
@@ -31,6 +70,8 @@ pub(crate) struct LiveRenderer<'a> {
     last_vehicle: crate::physics::Vehicle,
     pending_dt: f32,
     pub(super) city_uploads: usize,
+    profile: ProfileWindow,
+    timestamp_supported: bool,
 }
 impl<'a> LiveRenderer<'a> {
     pub(crate) fn new(ctx: &'a Context, game: &mut crate::Game, w: u32, h: u32) -> LabResult<Self> {
@@ -50,6 +91,7 @@ impl<'a> LiveRenderer<'a> {
         vk.enable_grass()?;
         vk.enable_particles()?;
         vk.enable_decals()?;
+        let timestamp_supported = vk.enable_timer();
         let grass = GrassScene::owned(std::mem::take(&mut prepared.meadow));
         let common = vk.mesh(&prepared.geometry)?;
         // Device local copy is authoritative. Retain only CPU culling metadata.
@@ -79,6 +121,8 @@ impl<'a> LiveRenderer<'a> {
             last_vehicle: game.car.model,
             pending_dt: 0.,
             city_uploads: 0,
+            profile: ProfileWindow::default(),
+            timestamp_supported,
         })
     }
     pub(crate) fn dimensions(&self) -> (u32, u32) {
@@ -93,6 +137,7 @@ impl<'a> LiveRenderer<'a> {
         if !self.presenter.wait_renderer_ready()? {
             return Ok(FrameOutcome::Deferred);
         }
+        self.collect_profile();
         let dt = std::mem::take(&mut self.pending_dt);
         // Fast travel/restart must not carry a cloud from the old location.
         if self.last_pos.distance_squared(game.car.pos) > 120. * 120.
@@ -180,8 +225,22 @@ impl<'a> LiveRenderer<'a> {
             self.extent,
         )
     }
+    fn collect_profile(&mut self) {
+        if let Some(s) = self.vk.collect_timing() {
+            self.profile.record(s)
+        }
+    }
+    #[cfg(all(target_os = "android", feature = "android-vulkan-live"))]
+    fn take_profile_report(&mut self) -> Option<String> {
+        if self.profile.count < 30 {
+            return None;
+        }
+        Some(std::mem::take(&mut self.profile).report())
+    }
     pub(crate) fn suspend(&mut self) -> LabResult<()> {
-        self.presenter.suspend()
+        self.presenter.suspend()?;
+        self.collect_profile();
+        Ok(())
     }
     pub(crate) fn resume(&mut self) {
         self.presenter.resume();
@@ -233,6 +292,9 @@ impl AndroidWindow {
         self.live
             .as_ref()
             .map_or(Default::default(), LiveRenderer::stats)
+    }
+    pub(crate) fn take_profile_report(&mut self) -> Option<String> {
+        self.live.as_mut()?.take_profile_report()
     }
     pub(crate) fn draw(
         &mut self,
@@ -318,6 +380,18 @@ pub fn verify_live_runtime() -> LabResult<()> {
                 crate::physics::Vehicle::Panther,
             );
             present(&mut live, &mut game, 0.)?;
+        }
+        live.suspend()?;
+        if live.timestamp_supported {
+            if live.profile.count != presented || live.profile.total_us <= 0. {
+                return Err(format!(
+                    "missing or invalid GPU queries: {} samples for {presented} frames",
+                    live.profile.count
+                ));
+            }
+            println!("GPU_PROFILE extent={w}x{h} {}", live.profile.report());
+        } else {
+            return Err("headless device timestamp queries unavailable".into());
         }
         let actual = live.stats();
         assert_eq!(presented, actual.presented);

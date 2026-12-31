@@ -320,6 +320,11 @@ impl WindowBackend {
                 match vk.draw(game,w,h,dt){
                     Ok(outcome)=>{
                         stats.report(vk.stats(),outcome,w,h,game.quality,began.elapsed());
+                        if let Some(report)=vk.take_profile_report(){
+                            if let Ok(line)=CString::new(format!("surface={}x{} quality={} {}",w,h,game.quality,report)){
+                                __android_log_write(4,c"VeyraVulkanGpu".as_ptr(),line.as_ptr());
+                            }
+                        }
                         true
                     },
                     Err(e)=>{error(&format!("Vulkan live backend failed: {e}"));false}
