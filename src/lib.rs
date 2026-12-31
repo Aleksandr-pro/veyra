@@ -23,6 +23,7 @@ pub mod taiga;
 pub mod winter;
 pub mod scenery;
 mod vessels;
+mod coastal;
 mod sea;
 pub mod suspension;
 pub use render::Renderer;

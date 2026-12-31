@@ -255,6 +255,68 @@ vec3 reflection(vec3 r){
  }
  return c;
 }
+
+// Coastal scan sampler in metric units; gradients remain valid even inside
+// height/slope branches, and parallax is limited to close, non-grazing views.
+struct CoastPbr {vec3 color;vec2 normal;float roughness;float ao;};
+CoastPbr coastPlane(vec2 p,vec2 dx,vec2 dy,vec2 view,vec3 N,vec3 V,float dist,float layer,float relLayer,float scale){
+    vec2 uv=p*scale;dx*=scale;dy*=scale;
+    vec2 heightAo=vec2(.5,1.);
+    float near=terrainQuality>0?(1.-smoothstep(terrainQuality==2?10.:5.,terrainQuality==2?29.:17.,dist)):0.;
+    if(dist<100.){
+        heightAo=textureGrad(earthRelief,vec3(uv,relLayer),dx,dy).rg;
+        if(near>.002){
+            vec2 shift=view*scale*.036*near/max(.42,abs(dot(N,V)));
+            uv+=shift*(heightAo.r-.5);
+            vec2 extra=textureGrad(earthRelief,vec3(uv,relLayer),dx,dy).rg;
+            uv+=shift*(extra.r-heightAo.r)*.57;
+            heightAo=extra;
+        }
+        heightAo=mix(heightAo,vec2(.5,1.),smoothstep(75.,100.,dist));
+    }
+    vec3 col=textureGrad(earthColor,vec3(uv,layer),dx,dy).rgb;
+    vec3 nrm=textureGrad(earthNrm,vec3(uv,layer),dx,dy).rgb;
+    col*=mix(.91,1.10,heightAo.r);
+    return CoastPbr(col,nrm.rg*2.-1.,nrm.b,heightAo.g);
+}
+struct CoastStone {vec3 color;vec3 normal;float roughness;float ao;};
+CoastStone coastRock(vec3 N,vec3 V,float dist){
+    vec3 weights=pow(abs(N)+.0001,vec3(5.));weights/=dot(weights,vec3(1.));
+    vec3 color=vec3(0.),d=vec3(0.);float rough=0.,ao=0.,total=0.;
+    // True normal-weighted triplanar projections: vertical cliffs never
+    // inherit stretched horizontal texture coordinates.
+    float scale=.50;
+    if(weights.x>.02){
+        CoastPbr r=coastPlane(xyz.zy+vec2(.37,.21),geoDx.zy,geoDy.zy,V.zy,N,V,dist,15.,9.,scale);
+        color+=r.color*weights.x;d+=vec3(0.,r.normal.y,r.normal.x*sign(N.x))*weights.x;
+        rough+=r.roughness*weights.x;ao+=r.ao*weights.x;total+=weights.x;
+    }
+    if(weights.y>.02){
+        CoastPbr r=coastPlane(xyz.xz+vec2(.16,.81),geoDx.xz,geoDy.xz,V.xz,N,V,dist,15.,9.,scale);
+        color+=r.color*weights.y;d+=vec3(r.normal.x,0.,r.normal.y)*weights.y;
+        rough+=r.roughness*weights.y;ao+=r.ao*weights.y;total+=weights.y;
+    }
+    if(weights.z>.02){
+        CoastPbr r=coastPlane(xyz.xy+vec2(.73,.41),geoDx.xy,geoDy.xy,V.xy,N,V,dist,15.,9.,scale);
+        color+=r.color*weights.z;d+=vec3(r.normal.x*sign(N.z),r.normal.y,0.)*weights.z;
+        rough+=r.roughness*weights.z;ao+=r.ao*weights.z;total+=weights.z;
+    }
+    color/=max(total,.02);d/=max(total,.02);rough/=max(total,.02);ao/=max(total,.02);
+    // Independent broad mineral variation and angled strata; the actual
+    // scanned color supplies cracks and mineral grain at close distances.
+    float broad=texture(variation,xyz.xz*.047+xyz.y*vec2(.024,.019)).r;
+    float seam=abs(fract((xyz.y+xyz.x*.11+xyz.z*.075)/1.83)-.5);
+    float bedding=(1.-smoothstep(.024,.081,seam))*(.22+.78*broad);
+    // Existing scanned fractured rock provides broad weathered faces;
+    // new seaside scan retains its coarse mineral pores at physical scale.
+    vec3 strataColor=weights.x*textureGrad(earthColor,vec3(xyz.zy*.27,5.),geoDx.zy*.27,geoDy.zy*.27).rgb+
+        weights.y*textureGrad(earthColor,vec3(xyz.xz*.27,5.),geoDx.xz*.27,geoDy.xz*.27).rgb+
+        weights.z*textureGrad(earthColor,vec3(xyz.xy*.27,5.),geoDx.xy*.27,geoDy.xy*.27).rgb;
+    color=mix(color,strataColor,dist<75.?(.35+.27*broad):.40);
+    color*=(.90+.26*broad)*(1.-.24*bedding*(1.-smoothstep(.45,.84,abs(N.y))));
+    return CoastStone(color,normalize(N+d*.57),rough,ao);
+}
+
 void main(){
  int m=materialId;
  bool wet=dynamics.y>.5;
@@ -263,7 +325,7 @@ void main(){
     if(dot(windowClip,vec4(xyz,1.))<.012) discard;
  }else if(dynamics.w>1.5){
     if(xyz.y<0.)discard;
- }else if(mirrored&&(m==1||m==13||m==2||m==40||m==90||m==91||m==100||dot(clipPlane,vec4(xyz,1.))<.003))discard;
+ }else if(mirrored&&(m==1||m==13||m==2||m==40||m==90||m==91||m==206||m==100||dot(clipPlane,vec4(xyz,1.))<.003))discard;
  bool panel=m==18||m==22||m==23||m==25||(m>=27&&m<=29);
  vec3 N=normalize(panel?vec3(n.x,0.,n.z):n),V=eye.xyz-xyz;
  float dist=length(V);V/=max(dist,.01);
@@ -755,6 +817,75 @@ void main(){
         N=groundNormal(N,g.slope,1.0-cliff*.73);
         if(wet){albedo*=mix(.83,.72,pit);rough*=.85;}
         albedo*=.58+.42*smoothstep(.12,2.1,xyz.y);
+
+    }else if(m==206||m==207){
+        float edge=m==206?clamp(lateral,0.,1.):1.;
+        float field=texture(variation,uv*.094).r;
+        CoastStone rock=coastRock(N,V,dist);
+        vec3 shoreColor=rock.color;vec3 shoreN=rock.normal;float shoreR=rock.roughness,shoreAO=rock.ao;
+        if(m==206){
+            // Real mixed sand, weathered pebbles and vegetation, 15m scan
+            // scale, plus the 2m rock scan on stone ledges and slopes.
+            CoastPbr sand=coastPlane(uv,geoDx.xz,geoDy.xz,V.xz,N,V,dist,16.,10.,1./15.);
+            float rocky=clamp((1.-smoothstep(.33,.86,abs(N.y)))*.85+smoothstep(.52,.82,field)*.34,0.,1.);
+            vec3 fine=textureGrad(earthColor,vec3(uv*.63,15.),geoDx.xz*.63,geoDy.xz*.63).rgb;
+            vec3 sandColor=sand.color*(.94+.12*dot(fine,vec3(.22,.68,.10)));
+            shoreColor=mix(sandColor,rock.color,rocky);
+            shoreN=normalize(mix(normalize(N+vec3(sand.normal.x,0.,sand.normal.y)*.28),rock.normal,rocky));
+            shoreR=mix(sand.roughness,rock.roughness,rocky);shoreAO=mix(sand.ao,rock.ao,rocky);
+        }
+        // Wet sand, barnacle/algae patina in the splash band, darker pores
+        // in the scanned displacement. Existing ocean height never changes.
+        float tide=1.-smoothstep(.13,1.85,xyz.y+(.5-field)*.55);
+        float moss=(1.-smoothstep(.75,2.7,xyz.y))*smoothstep(.29,.78,field)*(.26+.45*(1.-abs(N.y)));
+        shoreColor=mix(shoreColor,shoreColor*vec3(.66,.76,.49),moss);
+        shoreColor*=1.-.25*tide;
+        if(wet)shoreColor*=.84;
+        shoreR=mix(clamp(shoreR,.41,.97),.40,clamp(tide*.72+(wet?.35:0.),0.,1.));
+        if(m==206&&edge<.999){
+            // Exact existing nearby soil material at the zero-weight end:
+            // no border decal, geometry overlap or abrupt inland color change.
+            vec3 fld=terrainField(uv);vec2 st=terrainWarp(uv);
+            GroundSample g=naturalGround(uv,st,fld,V,N,dist);
+            vec3 old=g.color;
+            vec3 oldN=N;
+            float face=1.-smoothstep(.31,.89,abs(N.y));
+            if(face>.045){
+              vec3 wt=pow(abs(N)+.001,vec3(5.));wt/=dot(wt,vec3(1.));
+              vec2 ax=xyz.zy*.49+vec2(.18,.62),az=xyz.xy*.49+vec2(.76,.21),ay=uv*.48;
+              vec3 cx=texture(earthColor,vec3(ax,5.)).rgb;
+              vec3 cy=texture(earthColor,vec3(ay,5.)).rgb;
+              vec3 cz=texture(earthColor,vec3(az,5.)).rgb;
+              old=mix(old,(cx*wt.x+cy*wt.y+cz*wt.z)*1.12,face);
+              vec3 nx=texture(earthNrm,vec3(ax,5.)).rgb,nz=texture(earthNrm,vec3(az,5.)).rgb;
+              oldN=normalize(N+vec3(0.,nx.g-.5,nx.r-.5)*wt.x*face+vec3(nz.r-.5,nz.g-.5,0.)*wt.z*face);
+            }
+            oldN=groundNormal(oldN,g.slope,1.0-face*.73);
+            if(wet)old*=.83;
+            old*=.58+.42*smoothstep(.12,2.1,xyz.y);
+            albedo=mix(old,shoreColor,edge);N=normalize(mix(oldN,shoreN,edge));
+            rough=mix(g.roughness*(wet?.85:1.),shoreR,edge);
+            soilAO=mix(mix(.57,1.,g.ao),mix(.67,1.,shoreAO),edge);
+        }else{
+           albedo=shoreColor;N=shoreN;rough=shoreR;soilAO=mix(.65,1.,shoreAO);
+        }
+    }else if(m==208){
+        // Distant closed mountain volumes: low-frequency real coastal scan
+        // colors, exposed strata on slopes and muted green on gentler ground.
+        // No high-frequency normal sampling or mesh cards at the horizon.
+        vec2 q=uv*.022;
+        vec3 w=pow(abs(N)+.001,vec3(4.));w/=dot(w,vec3(1.));
+        vec3 rock=w.x*texture(earthColor,vec3(xyz.zy*.031,15.)).rgb+
+                   w.y*texture(earthColor,vec3(q,15.)).rgb+
+                   w.z*texture(earthColor,vec3(xyz.xy*.031,15.)).rgb;
+        vec3 groundScan=texture(earthColor,vec3(q*.78,16.)).rgb;
+        float macro=texture(variation,uv*.0086).r;
+        float cliff=(1.-smoothstep(.25,.78,abs(N.y)));
+        float bare=clamp(cliff*.92+smoothstep(74.,162.,xyz.y)*.29+smoothstep(.60,.84,macro)*.25,0.,1.);
+        vec3 green=mix(groundScan*vec3(.63,.76,.48),vec3(.28,.34,.24),.46);
+        float strata=1.-.13*(1.-smoothstep(.025,.11,abs(fract((xyz.y+xyz.x*.13+xyz.z*.09)/12.5)-.5)))*cliff;
+        albedo=mix(green,rock*vec3(.81,.83,.84),bare)*(.86+.26*macro)*strata;
+        albedo*=mix(.70,1.,smoothstep(.15,8.,xyz.y));rough=.89;soilAO=.92;
     }else if(m==95){
         albedo=base.rgb;rough=.87;soilAO=.9;
         quarryCliff(N,albedo,soilAO,rough,V,dist,.60);
@@ -826,7 +957,7 @@ void main(){
     float nh=max(0.,dot(N,H));
     shadeVal=shadow(m==100?normalize(n):N,dist);
     vec3 skyLight=mix(vec3(.42,.375,.35),vec3(.62,.734,.86),N.y*.5+.5);
-    bool terrainMat=m==40||m==2||m==90||m==91||m==95||m==100||m==101;
+    bool terrainMat=m==40||m==2||m==90||m==91||m==95||m==206||m==100||m==101;
     float quarryLight=terrainMat&&uv.x>1060.?quarryMask(uv):0.;
     skyLight=mix(skyLight,vec3(.70,.70,.67),quarryLight*.82);
     float ambient=terrainMat?.98+.10*quarryLight:.84;
@@ -861,6 +992,9 @@ void main(){
         env=mix(env,vec3(.12,.24,.27),smoothstep(.03,.65,-R.y));
         float amount=(m==201?.38:m==204?.30:.085)+fres*(m==201?.46:.27);
         c=mix(c,env,amount)+vec3(.95,.95,.91)*pow(nh,m==201?130.:65.)*.39*shadeVal;
+    }else if(m==206||m==207){
+        // Dielectric specular on genuinely wet stone rather than metal gloss.
+        c+=vec3(.94,.97,1.)*pow(nh,mix(68.,19.,rough))*(.035+.15*(1.-rough))*shadeVal;
     }else if(m==4||m==5||m==6||m==14){
         vec3 R=reflect(-V,N);
         vec3 env=reflection(R);

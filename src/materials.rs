@@ -45,7 +45,7 @@ fn rgb(map: &Map) -> Vec<u8> {
     assert_eq!(bytes.len(), map.w as usize * map.h as usize * 3);
     bytes
 }
-const EARTH:[Map;30]=[
+const EARTH:[Map;34]=[
     Map{data:include_bytes!("../assets/terrain/gravel_road_color.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/terrain/gravel_road_nrm.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/earth/gravel_color.jpg"),w:768,h:768},
@@ -77,6 +77,10 @@ const EARTH:[Map;30]=[
     Map{data:include_bytes!("../assets/winter/snow_01_nrm.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/winter/snow_03_color.jpg"),w:768,h:768},
     Map{data:include_bytes!("../assets/winter/snow_03_nrm.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/coast/seaside_rock_color.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/coast/seaside_rock_nrm.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/coast/coast_sand_rocks_02_color.jpg"),w:768,h:768},
+    Map{data:include_bytes!("../assets/coast/coast_sand_rocks_02_nrm.jpg"),w:768,h:768},
 ];
 const RURAL:[Map;38]=[
     Map{data:include_bytes!("../assets/rural/weathered_planks_color.jpg"),w:640,h:640},
@@ -172,7 +176,7 @@ unsafe fn upload_panorama(map:&Map)->u32{
 #[test]
 fn winter_env_map_decodes(){assert_eq!(rgb(&WINTER_ENV).len(),1024*512*3);assert_eq!(rgb(&WINTER_SKY).len(),1024*512*3);}
 
-const SOIL_RELIEF:[Map;9]=[
+const SOIL_RELIEF:[Map;11]=[
     Map{data:include_bytes!("../assets/earth/rocks_ground_02_relief.jpg"),w:512,h:512},
     Map{data:include_bytes!("../assets/earth/grass_path_3_relief.jpg"),w:512,h:512},
     Map{data:include_bytes!("../assets/earth/gravel_relief.jpg"),w:512,h:512},
@@ -182,6 +186,8 @@ const SOIL_RELIEF:[Map;9]=[
     Map{data:include_bytes!("../assets/winter/snow_01_relief.jpg"),w:512,h:512},
     Map{data:include_bytes!("../assets/winter/snow_05_tread.jpg"),w:512,h:512},
     Map{data:include_bytes!("../assets/winter/snow_03_relief.jpg"),w:512,h:512},
+    Map{data:include_bytes!("../assets/coast/seaside_rock_relief.jpg"),w:512,h:512},
+    Map{data:include_bytes!("../assets/coast/coast_sand_rocks_02_relief.jpg"),w:512,h:512},
 ];
 pub(super) unsafe fn upload_earth()->[u32;3]{
     let [color,normal]=paired_array(&EARTH);

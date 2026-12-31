@@ -284,52 +284,8 @@ pub fn build(w: &mut World) -> MapMesh {
         far: (0..72).map(|_| Mesh::default()).collect(),
     };
     let mut rng = Rng(46295);
-    for layer in 0..3 {
-        let radius = 610. + layer as f32 * 395.;
-        let at = |j: i32, k: i32| {
-            let a = TAU * j.rem_euclid(480) as f32 / 480.;
-            let v = vec2(a.cos(), a.sin());
-            let f = |freq: f32| (a * freq + layer as f32 * 2.).sin();
-            let peak = (105.
-                + f(9.) * 36.
-                + f(14.) * 14.
-                + f(23.) * 12.
-                + f(39.) * 11.
-                + f(75.) * 5.
-                + f(114.) * 3.1
-                + f(173.) * 2.8)
-                * (1. + 0.60 * layer as f32)
-                * (1. - smooth((a.cos() - 0.13) * 2.) * 0.84);
-            let t = k as f32 / 6.;
-            let rough = 0.049 * (v.x * 43. + t * 9.).sin() * (v.y * 42. - t * 4.).cos();
-            lift(
-                v * (radius + (t + rough) * 138. + 1570.*smooth((v.x-0.38)/0.42)),
-                peak * (t + rough * 0.73) - 12.,
-            )
-        };
-        let point = |j: i32, k: i32| {
-            let n = (at(j + 1, k) - at(j - 1, k))
-                .cross(at(j, k + 1) - at(j, k - 1))
-                .normalize_or_zero();
-            let col = tint(0x54625e, 0.73 + 0.09 * k as f32);
-            Vertex::new(at(j, k), n, ROCK | col)
-        };
-        let row: Vec<_> = (0..480)
-            .flat_map(|i| (0..7).map(move |k| point(i, k)))
-            .collect();
-        for i in 0..480 {
-            let ridge=at(i as i32,0);
-            if ridge.z< -400. && (ridge.x-100.).abs()<1200.{continue;}
-            let chunk = &mut b.far[layer * 24 + i / 20];
-            for j in 0..6 {
-                let l = i * 7 + j;
-                let r = (i + 1) % 480 * 7 + j;
-                chunk
-                    .0
-                    .extend([row[l], row[r], row[r + 1], row[l], row[r + 1], row[l + 1]]);
-            }
-        }
-    }
+    crate::coastal::distant(&mut b.far);
+    let shore=crate::coastal::shoreline(w);
     let normals: Vec<_> = (0..GRID_X * GRID_Z)
         .map(|i| {
             if i < GRID_X || i >= GRID_X * (GRID_Z - 1) || i % GRID_X == 0 || i % GRID_X == GRID_X - 1 {
@@ -392,13 +348,19 @@ pub fn build(w: &mut World) -> MapMesh {
         }
         if pts.iter().all(|p|p.y< -1.){continue;}
         let m=b.here(pts[0],false);
+        // One canonical terrain mesh, with interpolated coastal weight.
+        // No extra overlapping terrain surface or collision displacement.
+        let coastal=corners.iter().any(|&i|shore[i]>0.002)&&paint>>24!=90;
+        let paint=if coastal{crate::coastal::SHORE|(paint&0xffffff)}else{paint};
         for idx in [0,1,2,0,2,3]{
             let p=pts[idx];let mut v=Vertex::new(p,normals[corners[idx]],paint);
-            v.n[3]=(flora::moisture(p.xz())*127.)as i8;
+            v.n[3]=((if coastal{shore[corners[idx]]}else{flora::moisture(p.xz())})*127.)as i8;
             m.0.push(v);
         }
     }}
     drop(normals);
+    crate::coastal::stones(w,&shore,|p,dim,seed,lod|crate::coastal::boulder(b.here(p,false),p,dim,seed,lod));
+    drop(shore);
     for path_id in 0..crate::winter::BRIDGE_ROUTE {
         let pts = w.paths[path_id].clone();
         if dirt_route(path_id){dirt_details(&mut b,w,&pts,path_id);continue;}
@@ -715,23 +677,12 @@ pub fn build(w: &mut World) -> MapMesh {
     // A striped lighthouse on a separate rocky skerry.
     let base = vec3(307., 0., -35.);
     let m = b.here(base, false);
-    m.pipe(
-        base + Y * 2.5,
-        base + Y * 6.65,
-        5.45,
-        4.98,
-        ROCK | 0x857d74,
-        20,
-    );
+    crate::coastal::boulder(m,base+Y*2.45,vec3(5.65,4.25,5.36),72191,2);
     for i in 0..42 {
         let p = base.xz() + forward(i as f32 * 2.4) * vec2(18., 21.) * rng.range(0.81, 1.08);
         let size = rng.range(0.7, 2.3);
-        m.oval(
-            lift(p, w.ground(p) - 0.36),
-            vec3(1.6, 0.85, 1.2) * size,
-            ROCK | 0x6f6961,
-            6,
-        );
+        crate::coastal::boulder(m,lift(p,w.ground(p)-0.36),
+            vec3(1.6,1.22,1.2)*size,7121u32.wrapping_add(i as u32*997),2);
     }
     for i in 0..6 {
         let p = base + Y * (5. + i as f32 * 3.7);

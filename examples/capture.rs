@@ -732,6 +732,31 @@ fn main() {
                 }
             }
         }
+        if mode.starts_with("coast-detail-") {
+            let (p,target,ride,wet)=match mode{
+                "coast-detail-lighthouse"=>(glam::vec2(343.,-55.),glam::vec2(307.,-35.),4.1,false),
+                "coast-detail-cliff"=>(glam::vec2(263.,-96.),glam::vec2(223.,-61.),3.5,false),
+                "coast-detail-village"=>(glam::vec2(670.,402.),glam::vec2(660.,343.),5.5,false),
+                "coast-detail-wet"=>(glam::vec2(343.,-55.),glam::vec2(307.,-35.),4.1,true),
+                _=>panic!("unknown coastal inspection pose")
+            };
+            // Off-sea diagnostic camera using the real native hood view,
+            // not a gameplay travel point or new reachable terrain.
+            game.world.wet=wet;
+            game.car=physics::Car::on_surface(&game.world,p,road::heading((target-p).normalize()));
+            game.car.ride.initialize([ride;4]);
+            for _ in 0..3{game.key(6,true);game.key(6,false);}
+            game.frame(&mut renderer,w as u32,h as u32,0.);
+            let unit=(h as f32/720.).min(w as f32/1040.);
+            let lw=w as f32/unit;let lh=h as f32/unit;
+            let scale=(lw/1440.).clamp(0.70,1.15);let margin=56.*scale;let gap=23.*scale;
+            let usable=lw-2.*margin-2.*gap;
+            let gx=(margin+usable*0.66+2.*gap+(usable*0.34-16.*scale)/4.)*unit;
+            let gy=(lh*0.5-115.+64.5)*unit;
+            game.pause();game.touch(92,gx,gy,true);game.touch(92,gx,gy,false);game.pause();
+            let x=w as f32*0.48;let y=h as f32*0.29;
+            game.touch(91,x,y,true);game.touch_move(91,x,y+20.*unit);
+        }
         if mode.starts_with("vessel-") {
             // Native geometry inspection only. These sea/deck poses are
             // not drivable map pins. Use the unchanged hood camera.

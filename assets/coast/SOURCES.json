@@ -1,0 +1,62 @@
+[
+  {
+    "asset": "seaside_rock",
+    "author": "Dimitrios Savva",
+    "license": "CC0 1.0",
+    "physical_repeat_metres": 2,
+    "sources": {
+      "diff": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/seaside_rock/seaside_rock_diff_1k.jpg",
+        "sha256": "7e1f1ce252c30d36fe442fcc529183b87cad112d26f6f656705172128efd936e"
+      },
+      "nor_gl": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/seaside_rock/seaside_rock_nor_gl_1k.jpg",
+        "sha256": "a08c85d5c5b57484892ecfc0569512ecfd75d4e499a15bc142779aaf61d8d6a7"
+      },
+      "rough": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/seaside_rock/seaside_rock_rough_1k.jpg",
+        "sha256": "308e154e8b68c79e119609bfc6a724299b1454e52c68b90fa9f5814cff5b18dc"
+      },
+      "disp": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/seaside_rock/seaside_rock_disp_1k.jpg",
+        "sha256": "524849984e333db898852e798389b62fe61f213ce6be1e0f1825d555c07e2d51"
+      },
+      "ao": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/seaside_rock/seaside_rock_ao_1k.jpg",
+        "sha256": "53bbf2c049c47859c5258f727ac30b57d10f2d295cf4ac7121a69680688d6015"
+      }
+    },
+    "packed_resolution": 768,
+    "relief_resolution": 512
+  },
+  {
+    "asset": "coast_sand_rocks_02",
+    "author": "Rob Tuytel",
+    "license": "CC0 1.0",
+    "physical_repeat_metres": 15,
+    "sources": {
+      "diff": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/coast_sand_rocks_02/coast_sand_rocks_02_diff_1k.jpg",
+        "sha256": "78eae8ce6209f79417a15ba863fe828f983c22f7e63a9ee3ef504a0062a05ea9"
+      },
+      "nor_gl": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/coast_sand_rocks_02/coast_sand_rocks_02_nor_gl_1k.jpg",
+        "sha256": "52776374a8f64aaa8334a87ef8484048baa6f689428a9f8b812004871417ef3e"
+      },
+      "rough": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/coast_sand_rocks_02/coast_sand_rocks_02_rough_1k.jpg",
+        "sha256": "02209fc6bb56673585fa29ab78f96651975317839292c31a96844ab7d90a413d"
+      },
+      "disp": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/coast_sand_rocks_02/coast_sand_rocks_02_disp_1k.jpg",
+        "sha256": "d19f27effd0cf07d40630169488cb657358881509d2c35a6bad6a1123acf0581"
+      },
+      "ao": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/coast_sand_rocks_02/coast_sand_rocks_02_ao_1k.jpg",
+        "sha256": "d81efe8e9c331461a649e463e5fbe68af9d531c9c39bc35ec17d0852e7a9881f"
+      }
+    },
+    "packed_resolution": 768,
+    "relief_resolution": 512
+  }
+]
