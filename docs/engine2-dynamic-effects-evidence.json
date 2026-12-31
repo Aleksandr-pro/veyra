@@ -1,0 +1,543 @@
+{
+  "parent": "97a345b59e2ba0da96441a40ab82fb86621ef85c",
+  "test_count": 213,
+  "viewport": [
+    960,
+    540
+  ],
+  "backend": "Mesa llvmpipe Vulkan; validation and synchronization enabled",
+  "physical_android_fps": null,
+  "release_published": false,
+  "kind_order": [
+    "dust",
+    "smoke",
+    "mist",
+    "spray",
+    "rain",
+    "gravel",
+    "snow",
+    "flake",
+    "splash"
+  ],
+  "instance_bytes": 64,
+  "instance_capacity": 1188,
+  "instance_buffer_bytes": 76032,
+  "max_visible_instances": 189,
+  "max_live_particles": 619,
+  "native_rgba_bytes": 2073600,
+  "default_android_sha256": "92390870a7eabff974f54af2f526447668b1873f1bba03915d643a862f2c7363",
+  "lab_android_sha256": "e5133a6eb5294c45b749fe4f6037616d366acc0e2a8a2953e53c3a16d810f1ce",
+  "prior_botanical_capture_exact_count": 36,
+  "validation_error_count": 0,
+  "clip_frames": {
+    "forest-dust": 32,
+    "plaza-drift": 36,
+    "city-rain": 38
+  },
+  "views": {
+    "clean-coast": {
+      "samples": 4,
+      "moving_camera_m": 6.741,
+      "distance_m": 11.545,
+      "born": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "max_live": 0,
+      "visible_peak": 0,
+      "max_changed_pixels": 0,
+      "body_hits": 0,
+      "ground_hits": 0,
+      "traffic_mist": 0,
+      "traffic_spray": 0,
+      "dropped": 0,
+      "ticks": 121,
+      "desktop_sim_us_per_tick": 0.72,
+      "frame_pairs": [
+        {
+          "tick_index": 0,
+          "changed_pixels": 0,
+          "strong_pixels_over_32": 0,
+          "effects_sha256": "1388975e370c1c9fcf2edbb2225dff278565ce415c2fefb0aa03973304d55b31",
+          "disabled_sha256": "1388975e370c1c9fcf2edbb2225dff278565ce415c2fefb0aa03973304d55b31"
+        },
+        {
+          "tick_index": 1,
+          "changed_pixels": 0,
+          "strong_pixels_over_32": 0,
+          "effects_sha256": "0785d7b01bef139eed5e3174cde1e1887cfbb4270d2f57c350d8e50a1f910e0c",
+          "disabled_sha256": "0785d7b01bef139eed5e3174cde1e1887cfbb4270d2f57c350d8e50a1f910e0c"
+        },
+        {
+          "tick_index": 2,
+          "changed_pixels": 0,
+          "strong_pixels_over_32": 0,
+          "effects_sha256": "9314a37b863ecbb6e1548568c3d1719f7b9ad62569c31fb882d516ec9576146d",
+          "disabled_sha256": "9314a37b863ecbb6e1548568c3d1719f7b9ad62569c31fb882d516ec9576146d"
+        },
+        {
+          "tick_index": 3,
+          "changed_pixels": 0,
+          "strong_pixels_over_32": 0,
+          "effects_sha256": "54116fca1021bcdfe9318c1f1e00dc9632ebabde8aa23e80c7d95dc0c1361b79",
+          "disabled_sha256": "54116fca1021bcdfe9318c1f1e00dc9632ebabde8aa23e80c7d95dc0c1361b79"
+        }
+      ]
+    },
+    "forest-dust": {
+      "samples": 4,
+      "moving_camera_m": 9.002,
+      "distance_m": 16.323,
+      "born": [
+        52,
+        0,
+        0,
+        0,
+        0,
+        6,
+        0,
+        0,
+        0
+      ],
+      "max_live": 49,
+      "visible_peak": 29,
+      "max_changed_pixels": 40777,
+      "body_hits": 0,
+      "ground_hits": 0,
+      "traffic_mist": 0,
+      "traffic_spray": 0,
+      "dropped": 0,
+      "ticks": 139,
+      "desktop_sim_us_per_tick": 2.91,
+      "frame_pairs": [
+        {
+          "tick_index": 0,
+          "changed_pixels": 24658,
+          "strong_pixels_over_32": 0,
+          "effects_sha256": "92753a8ad2462d36d0c67f19238254abd2e3ef3f8c7e5a4e0cf395c28bbeb32c",
+          "disabled_sha256": "ea689ceba825f144c2147aba857b5239c32fe24c2470e0020fe6cde36bd71d70"
+        },
+        {
+          "tick_index": 1,
+          "changed_pixels": 40777,
+          "strong_pixels_over_32": 0,
+          "effects_sha256": "243d4de1dbc9cff3189823636e89a29042bfdfccf3591f4ec9db04132f5c2422",
+          "disabled_sha256": "058112545e656a891fa60b9dc951b8c214dd3b3dc9b817436f0df08e6a6070c1"
+        },
+        {
+          "tick_index": 2,
+          "changed_pixels": 37060,
+          "strong_pixels_over_32": 0,
+          "effects_sha256": "1236456721e9fe6d18891139514e10f56c5742c69ce5f7cb245ba00679d1a326",
+          "disabled_sha256": "bfa9120d1feaf73e7b9326d804d622737b064510f33f02fe1778a224743746df"
+        },
+        {
+          "tick_index": 3,
+          "changed_pixels": 31247,
+          "strong_pixels_over_32": 0,
+          "effects_sha256": "2828bf40071944bbc3cf065a1f272f67803cacfad3481eea08002d304112bf82",
+          "disabled_sha256": "98aa0381bc10d7d7dea232615cccf98eac7719909908ba2d573f99fc90bb0a6a"
+        }
+      ]
+    },
+    "quarry-dust": {
+      "samples": 4,
+      "moving_camera_m": 8.988,
+      "distance_m": 15.381,
+      "born": [
+        46,
+        0,
+        0,
+        0,
+        0,
+        4,
+        0,
+        0,
+        0
+      ],
+      "max_live": 43,
+      "visible_peak": 29,
+      "max_changed_pixels": 41296,
+      "body_hits": 0,
+      "ground_hits": 0,
+      "traffic_mist": 0,
+      "traffic_spray": 0,
+      "dropped": 0,
+      "ticks": 139,
+      "desktop_sim_us_per_tick": 3.24,
+      "frame_pairs": [
+        {
+          "tick_index": 0,
+          "changed_pixels": 31858,
+          "strong_pixels_over_32": 0,
+          "effects_sha256": "bb22b2a495651297d36fba5f4b79fb1c60776c0bd9cac802efcc599053641d6e",
+          "disabled_sha256": "f79968545a61ab7baf7f3ffa6a0345fc311adcb9a22ab02e5cfb9419c4165fb6"
+        },
+        {
+          "tick_index": 1,
+          "changed_pixels": 41296,
+          "strong_pixels_over_32": 0,
+          "effects_sha256": "8799625142ac2abd5580538262434e060ddf059f90835cd61576e2539ddbc240",
+          "disabled_sha256": "cc5b3c6cb6f56a592560d3d309f1a00b5cc32404439987848a07831b24b83eda"
+        },
+        {
+          "tick_index": 2,
+          "changed_pixels": 39068,
+          "strong_pixels_over_32": 0,
+          "effects_sha256": "45dcb0097b5d1ccdcac459448c0de675d4eb471db400ca8c1b6770548c3edb30",
+          "disabled_sha256": "b9d89ed12dd8258a4e2bfabe6adf47ad839dd91b5966b574e926fc57c1974e49"
+        },
+        {
+          "tick_index": 3,
+          "changed_pixels": 26645,
+          "strong_pixels_over_32": 0,
+          "effects_sha256": "0372751276824d70a2a3352d1d52a31f14fb8ccae74fd83c6c9e61671fc39523",
+          "disabled_sha256": "b3bfa29db49baf1466420fc1bb8fa31ce29c0e6800883c2a2cd2ea740c648f39"
+        }
+      ]
+    },
+    "plaza-drift": {
+      "samples": 4,
+      "moving_camera_m": 9.468,
+      "distance_m": 25.125,
+      "born": [
+        0,
+        63,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "max_live": 63,
+      "visible_peak": 39,
+      "max_changed_pixels": 77050,
+      "body_hits": 0,
+      "ground_hits": 0,
+      "traffic_mist": 0,
+      "traffic_spray": 0,
+      "dropped": 0,
+      "ticks": 157,
+      "desktop_sim_us_per_tick": 2.26,
+      "frame_pairs": [
+        {
+          "tick_index": 0,
+          "changed_pixels": 39410,
+          "strong_pixels_over_32": 15881,
+          "effects_sha256": "24c81f5ebb7bb9b66a8b1dee88c167f5df135b6a490ae5fcd59ceb7c02e0cbf8",
+          "disabled_sha256": "8dd862503d8a08791b0bb9521f14bc0791a075d31eaf597a12b93eebbc196d5c"
+        },
+        {
+          "tick_index": 1,
+          "changed_pixels": 43513,
+          "strong_pixels_over_32": 14226,
+          "effects_sha256": "51398109027e8ace10ca15deac9d01c5d1259b15ee54dce5eee8ff5d1e9a732c",
+          "disabled_sha256": "575313958f48fb8beb7cfdab3a5b0c608e3e02a4ca3e2efd56bb63fcbdb601fd"
+        },
+        {
+          "tick_index": 2,
+          "changed_pixels": 55558,
+          "strong_pixels_over_32": 12255,
+          "effects_sha256": "047d5b94938818588ecb18464e224dd8a0db1f7e9632e1aa51b45f358584e903",
+          "disabled_sha256": "0603301732a3c8f40687ddb8b5cb7059d8b196d27040cc179f8a6697bf3d33eb"
+        },
+        {
+          "tick_index": 3,
+          "changed_pixels": 77050,
+          "strong_pixels_over_32": 21807,
+          "effects_sha256": "d2c39eb87eb81e998a0b1c9a2296af74a765ac65b6ac152e33790bc7ffe7c93b",
+          "disabled_sha256": "b035d73e1bb05d3f9815bbe1e05b04c2403e8bcc114c328b17d6a3a77356cb77"
+        }
+      ]
+    },
+    "wet-forest": {
+      "samples": 4,
+      "moving_camera_m": 8.516,
+      "distance_m": 15.718,
+      "born": [
+        0,
+        0,
+        55,
+        117,
+        327,
+        0,
+        0,
+        0,
+        0
+      ],
+      "max_live": 260,
+      "visible_peak": 81,
+      "max_changed_pixels": 31609,
+      "body_hits": 14,
+      "ground_hits": 47,
+      "traffic_mist": 0,
+      "traffic_spray": 0,
+      "dropped": 0,
+      "ticks": 139,
+      "desktop_sim_us_per_tick": 12.37,
+      "frame_pairs": [
+        {
+          "tick_index": 0,
+          "changed_pixels": 24189,
+          "strong_pixels_over_32": 41,
+          "effects_sha256": "78ac189133c7e2a990367537486325dd0fd91070af269b71b90440b1e2d7338f",
+          "disabled_sha256": "3d150190672fb1828dcbdb286d7643d496a058f8c55f472c1f105b13b48686c4"
+        },
+        {
+          "tick_index": 1,
+          "changed_pixels": 27439,
+          "strong_pixels_over_32": 86,
+          "effects_sha256": "a15a31932f1d91dd0df8fe717542fb02e143ca2ed3c434415c8f5904aecabad9",
+          "disabled_sha256": "a834a18860c695a75ac43cf53321373ce5625325004593c402a667b700a3612d"
+        },
+        {
+          "tick_index": 2,
+          "changed_pixels": 31609,
+          "strong_pixels_over_32": 52,
+          "effects_sha256": "608be4d46aa99c065d30d8cdad1de37d3a1629d9ae49b7eb7a16abfb672730da",
+          "disabled_sha256": "f531ceda7168dda9009aacaed7a8728d6122ba2fa87ad839cd40fe5a12d15cc6"
+        },
+        {
+          "tick_index": 3,
+          "changed_pixels": 30781,
+          "strong_pixels_over_32": 42,
+          "effects_sha256": "57a9355d91ce4a3122aa4134d0d6a6dcf7708a63667b538fc163bdb5acc1c256",
+          "disabled_sha256": "755f3a04e10b3d34ecfd5d7e1c535431cb271dff02ea3cb008419bc46db0a0a3"
+        }
+      ]
+    },
+    "city-rain": {
+      "samples": 4,
+      "moving_camera_m": 11.937,
+      "distance_m": 24.717,
+      "born": [
+        0,
+        0,
+        194,
+        541,
+        840,
+        0,
+        0,
+        0,
+        7
+      ],
+      "max_live": 619,
+      "visible_peak": 189,
+      "max_changed_pixels": 34356,
+      "body_hits": 54,
+      "ground_hits": 95,
+      "traffic_mist": 20,
+      "traffic_spray": 20,
+      "dropped": 0,
+      "ticks": 169,
+      "desktop_sim_us_per_tick": 21.97,
+      "frame_pairs": [
+        {
+          "tick_index": 0,
+          "changed_pixels": 34356,
+          "strong_pixels_over_32": 285,
+          "effects_sha256": "e3db4dcbb3c94776b1b15c8bfef3a38c65197830af299d38ff31a6377234f388",
+          "disabled_sha256": "ec97538f3d6e94d2422cb8ad3a7e7fda8804570a74c57fd28502ce908acaa162"
+        },
+        {
+          "tick_index": 1,
+          "changed_pixels": 30201,
+          "strong_pixels_over_32": 297,
+          "effects_sha256": "69cd4e6b058cb13b83b55ce9b02e91724af9e83d442d1d396cd6e67f12ea22e6",
+          "disabled_sha256": "1d7eb71589be9ae7eaae257b9156487932441b6a67da1465210d50f8e49c0320"
+        },
+        {
+          "tick_index": 2,
+          "changed_pixels": 27288,
+          "strong_pixels_over_32": 376,
+          "effects_sha256": "dd6641f2a0a7917fbb619ae80d7802d029a747ed5cb5804a5b88cf2648e5721e",
+          "disabled_sha256": "7d7cf595633a55b83f44d5707abfb2a17a824047da719b90c1549f093d2824f1"
+        },
+        {
+          "tick_index": 3,
+          "changed_pixels": 25827,
+          "strong_pixels_over_32": 87,
+          "effects_sha256": "50ea5f6b51ef3856055e58291c628661ad8b3747037cb896127e7e85e731d270",
+          "disabled_sha256": "f9dd204d8b888cf7321fd7fad6b8673fb2515932d91c8d1ad9319076d2f63708"
+        }
+      ]
+    },
+    "parked-rain": {
+      "samples": 4,
+      "moving_camera_m": 0.0,
+      "distance_m": 0.0,
+      "born": [
+        0,
+        0,
+        28,
+        28,
+        787,
+        0,
+        0,
+        0,
+        15
+      ],
+      "max_live": 423,
+      "visible_peak": 125,
+      "max_changed_pixels": 1824,
+      "body_hits": 7,
+      "ground_hits": 381,
+      "traffic_mist": 28,
+      "traffic_spray": 28,
+      "dropped": 0,
+      "ticks": 241,
+      "desktop_sim_us_per_tick": 18.64,
+      "frame_pairs": [
+        {
+          "tick_index": 0,
+          "changed_pixels": 1216,
+          "strong_pixels_over_32": 15,
+          "effects_sha256": "f6cffe9dd076147f1a4451ea99daf0296169ce523cc411adfbf2a0e856da58bd",
+          "disabled_sha256": "4ed3068a05a9ab1e2cd573a0019a7ade08b450e262a3547f807c632a5e143f6b"
+        },
+        {
+          "tick_index": 1,
+          "changed_pixels": 1040,
+          "strong_pixels_over_32": 12,
+          "effects_sha256": "adc9ae1b9e8ff2e1ac168c421eebbadb6145886e19a4a48b06618123bb5270e8",
+          "disabled_sha256": "21a0f7b32f3efd9820e5a7f4e8332f3eb0b6422b947c49117acfc0e94c4b71aa"
+        },
+        {
+          "tick_index": 2,
+          "changed_pixels": 1245,
+          "strong_pixels_over_32": 0,
+          "effects_sha256": "c889a2e59f1489eaaf2b8bef13cdf640dd166fdd5bcef0d37e7397a25e92e96c",
+          "disabled_sha256": "c9faec8571034cbb3329ad13d3d99916b0da6211488478fcfedbc38d1ca8464d"
+        },
+        {
+          "tick_index": 3,
+          "changed_pixels": 1824,
+          "strong_pixels_over_32": 9,
+          "effects_sha256": "b15def2acfb7158e77d0bf75c1c398c90a1d172cdb69fd386c301ecf251c356d",
+          "disabled_sha256": "7c6d442772204f43d629c64e9e8ea9232be588c688cb976c78591fe53afced3c"
+        }
+      ]
+    },
+    "winter-powder": {
+      "samples": 4,
+      "moving_camera_m": 8.079,
+      "distance_m": 14.316,
+      "born": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        21,
+        153,
+        0
+      ],
+      "max_live": 134,
+      "visible_peak": 20,
+      "max_changed_pixels": 24531,
+      "body_hits": 0,
+      "ground_hits": 7,
+      "traffic_mist": 0,
+      "traffic_spray": 0,
+      "dropped": 0,
+      "ticks": 139,
+      "desktop_sim_us_per_tick": 5.56,
+      "frame_pairs": [
+        {
+          "tick_index": 0,
+          "changed_pixels": 8472,
+          "strong_pixels_over_32": 4,
+          "effects_sha256": "13146710bdfe04e93d9152cd04823c26acbd764a65137d2b5bb231790e362b4b",
+          "disabled_sha256": "bf793aa91426205f37dbce92eca2a48f402ee6eccd699e8017d7efd6ffc77145"
+        },
+        {
+          "tick_index": 1,
+          "changed_pixels": 24531,
+          "strong_pixels_over_32": 0,
+          "effects_sha256": "9df444d5349e31cca18bb15724760df2009894441270514a0ec4557de9fd1ee5",
+          "disabled_sha256": "17f63a8fa26f65c8f5f4788e840555ea2ac4f49da6be5a92426dbffdd2b7c3e2"
+        },
+        {
+          "tick_index": 2,
+          "changed_pixels": 16142,
+          "strong_pixels_over_32": 10,
+          "effects_sha256": "6cbf18f31937fc0d9bf35abe9a072b6fbb23c12fc5925db0ccdd227abdc0770f",
+          "disabled_sha256": "ad8b8ba86f7316d33c3c525d557ea42641afbab72d799056a0f576a02b10b72a"
+        },
+        {
+          "tick_index": 3,
+          "changed_pixels": 16283,
+          "strong_pixels_over_32": 14,
+          "effects_sha256": "f8c49e73370f25d81ff1ea0821c5597474bdff9dd83a80de33585c779830833f",
+          "disabled_sha256": "6b4211876355fd32fd78d9e59d7ab201dadd3f76d175fe36608d93d2a029e330"
+        }
+      ]
+    },
+    "covered-garage": {
+      "samples": 4,
+      "moving_camera_m": 0.0,
+      "distance_m": 0.0,
+      "born": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "max_live": 0,
+      "visible_peak": 0,
+      "max_changed_pixels": 0,
+      "body_hits": 0,
+      "ground_hits": 0,
+      "traffic_mist": 0,
+      "traffic_spray": 0,
+      "dropped": 0,
+      "ticks": 121,
+      "desktop_sim_us_per_tick": 1.51,
+      "frame_pairs": [
+        {
+          "tick_index": 0,
+          "changed_pixels": 0,
+          "strong_pixels_over_32": 0,
+          "effects_sha256": "aa013165106e13c1f73989b687fc2f7446d2d0905a8452de4640492d7bf8d079",
+          "disabled_sha256": "aa013165106e13c1f73989b687fc2f7446d2d0905a8452de4640492d7bf8d079"
+        },
+        {
+          "tick_index": 1,
+          "changed_pixels": 0,
+          "strong_pixels_over_32": 0,
+          "effects_sha256": "4247c9c5a1f649ef7eaaca5c9146eb98533bdf71511a1f42c37b611e3fb5f108",
+          "disabled_sha256": "4247c9c5a1f649ef7eaaca5c9146eb98533bdf71511a1f42c37b611e3fb5f108"
+        },
+        {
+          "tick_index": 2,
+          "changed_pixels": 0,
+          "strong_pixels_over_32": 0,
+          "effects_sha256": "e860f69b8f5bb165e400c021e8108f753ca24b0ec525f9962671e4a02d3d5c61",
+          "disabled_sha256": "e860f69b8f5bb165e400c021e8108f753ca24b0ec525f9962671e4a02d3d5c61"
+        },
+        {
+          "tick_index": 3,
+          "changed_pixels": 0,
+          "strong_pixels_over_32": 0,
+          "effects_sha256": "5b19866bfc4b7ebc707cca624c7e199cba3f8bd1bce69e1dfa24049ae8b9550f",
+          "disabled_sha256": "5b19866bfc4b7ebc707cca624c7e199cba3f8bd1bce69e1dfa24049ae8b9550f"
+        }
+      ]
+    }
+  }
+}

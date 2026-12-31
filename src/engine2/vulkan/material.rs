@@ -18,6 +18,10 @@ mod actors;
 mod gpu;
 mod water;
 mod vegetation;
+mod particles;
+pub use actors::render_offscreen_effect_scene;
+#[cfg(target_os="linux")]
+pub use actors::{compare_effect_scenes,capture_effect_clips};
 use vegetation::*;
 pub use actors::render_offscreen_botanical_scene;
 #[cfg(target_os = "linux")]
@@ -62,6 +66,7 @@ enum Family {
     TrafficDepth,
     Grass,
     GrassDepth,
+    Particles,
 }
 impl Family {
     fn fields(self) -> &'static [Field] {
@@ -72,6 +77,7 @@ impl Family {
             Self::TrafficDepth => layout::TRAFFIC_DEPTH_FIELDS,
             Self::Grass => layout::GRASS_FIELDS,
             Self::GrassDepth => layout::GRASS_DEPTH_FIELDS,
+            Self::Particles => layout::PARTICLES_FIELDS,
             Self::Depth => layout::DEPTH_FIELDS,
             Self::Sky => layout::SKY_FIELDS,
             Self::WinterSky => layout::WINTER_SKY_FIELDS,
@@ -89,6 +95,7 @@ impl Family {
             Self::TrafficDepth => layout::TRAFFIC_DEPTH_BYTES,
             Self::Grass => layout::GRASS_BYTES,
             Self::GrassDepth => layout::GRASS_DEPTH_BYTES,
+            Self::Particles => layout::PARTICLES_BYTES,
             Self::Depth => layout::DEPTH_BYTES,
             Self::Sky => layout::SKY_BYTES,
             Self::WinterSky => layout::WINTER_SKY_BYTES,
@@ -106,6 +113,7 @@ impl Family {
             Self::TrafficDepth => layout::TRAFFIC_DEPTH_SAMPLERS,
             Self::Grass => layout::GRASS_SAMPLERS,
             Self::GrassDepth => layout::GRASS_DEPTH_SAMPLERS,
+            Self::Particles => layout::PARTICLES_SAMPLERS,
             Self::Depth => layout::DEPTH_SAMPLERS,
             Self::Sky => layout::SKY_SAMPLERS,
             Self::WinterSky => layout::WINTER_SKY_SAMPLERS,
@@ -159,6 +167,7 @@ impl Family {
                 include_bytes!("material_shaders/actor_depth.vert.spv.zlib"),
                 include_bytes!("material_shaders/actor_depth.frag.spv.zlib"),
             ),
+            Self::Particles => (include_bytes!("material_shaders/effect_particles.vert.spv.zlib"),include_bytes!("material_shaders/effect_particles.frag.spv.zlib")),
             Self::GrassDepth => (include_bytes!("material_shaders/grass_depth_botanical_grass.vert.spv.zlib"),include_bytes!("material_shaders/grass_depth_actor_depth.frag.spv.zlib")),
             Self::Grass => (include_bytes!("material_shaders/botanical_grass.vert.spv.zlib"),include_bytes!("material_shaders/botanical_grass.frag.spv.zlib")),
             Self::TrafficDepth => (
@@ -209,6 +218,7 @@ impl Family {
                 include_str!("../../../shaders/actor_depth.vert"),
                 include_str!("../../../shaders/actor_depth.frag"),
             ),
+            Self::Particles => (include_str!("../../../shaders/effect_particles.vert"),include_str!("../../../shaders/effect_particles.frag")),
             Self::GrassDepth => (include_str!("../../../shaders/botanical_grass.vert"),include_str!("../../../shaders/actor_depth.frag")),
             Self::Grass => (include_str!("../../../shaders/botanical_grass.vert"),include_str!("../../../shaders/botanical_grass.frag")),
             Self::TrafficDepth => (

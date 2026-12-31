@@ -159,3 +159,37 @@ mod tests {
         assert!(stopped);
     }
 }
+
+// Read-only lab emitter snapshot: actual simulated speed, pose and the
+// original licensed model axle geometry. Stable traffic structures and
+// behaviour remain untouched.
+#[cfg(feature="vulkan-lab")]
+#[derive(Clone, Copy)]
+pub(crate) struct EffectContact {
+    pub slot: usize,
+    pub pos: Vec2,
+    pub forward: Vec2,
+    pub speed: f32,
+    pub rear: f32,
+    pub half_width: f32,
+}
+#[cfg(feature="vulkan-lab")]
+impl Traffic {
+    pub(crate) fn effect_contacts(&self,eye:Vec2)->Vec<EffectContact>{
+        let mut out=Vec::with_capacity(8);
+        for (route,c) in self.circuits.iter().enumerate(){
+            for (i,driver) in c.cars.iter().enumerate(){
+                if driver.speed<3.0{continue;}
+                let (pos,forward)=c.pose(driver.distance);
+                if pos.distance_squared(eye)>48.*48.{continue;}
+                let id=(i+route*4)%automobiles::MODELS;
+                let rear=traffic_models::wheel(id)[2];
+                let half_width=(automobiles::body(id).half-0.12).clamp(0.66,1.02);
+                out.push(EffectContact{slot:route*27+i,pos,forward,speed:driver.speed,rear,half_width});
+            }
+        }
+        out.sort_by(|a,b|a.pos.distance_squared(eye).total_cmp(&b.pos.distance_squared(eye)));
+        out.truncate(6);
+        out
+    }
+}

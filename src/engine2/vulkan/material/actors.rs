@@ -1380,3 +1380,441 @@ pub extern "C" fn veyra_botanical_lab_probe(scene_index: u32) -> i32 {
         _ => -1,
     }
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EffectDrive {
+    Coast,
+    Dirt,
+    Drift,
+    WetDirt,
+    Rain,
+    ParkedRain,
+    Snow,
+    Covered,
+}
+#[derive(Clone, Copy)]
+struct EffectScene {
+    scene: Scene,
+    drive: EffectDrive,
+    speed: f32,
+    samples: [usize; 4],
+}
+fn effect_scenes() -> Vec<EffectScene> {
+    use glam::vec2;
+    let base = scenes();
+    let make = |name, model, pos, yaw, family, weather, wet, drive, speed, samples| EffectScene {
+        scene: Scene {
+            name,
+            model,
+            pos,
+            yaw,
+            family,
+            weather,
+            wet,
+            ticks: 0,
+            camera: 0,
+        },
+        drive,
+        speed,
+        samples,
+    };
+    vec![
+        make(
+            "clean-coast",
+            Vehicle::Panther,
+            base[0].pos,
+            0.,
+            Family::Summer,
+            2,
+            false,
+            EffectDrive::Coast,
+            12.,
+            [48, 72, 96, 120],
+        ),
+        make(
+            "forest-dust",
+            Vehicle::X6,
+            vec2(1658., 160.),
+            0.,
+            Family::Summer,
+            2,
+            false,
+            EffectDrive::Dirt,
+            13.,
+            [66, 90, 114, 138],
+        ),
+        make(
+            "quarry-dust",
+            Vehicle::X6,
+            vec2(1479., 201.),
+            1.57,
+            Family::Summer,
+            2,
+            false,
+            EffectDrive::Dirt,
+            11.,
+            [66, 90, 114, 138],
+        ),
+        make(
+            "plaza-drift",
+            Vehicle::Panther,
+            crate::road::PLAZA + vec2(-20., 19.),
+            0.,
+            Family::Summer,
+            2,
+            false,
+            EffectDrive::Drift,
+            18.,
+            [98, 116, 136, 156],
+        ),
+        make(
+            "wet-forest",
+            Vehicle::X6,
+            vec2(1658., 160.),
+            0.,
+            Family::Summer,
+            5,
+            true,
+            EffectDrive::WetDirt,
+            13.,
+            [66, 90, 114, 138],
+        ),
+        make(
+            "city-rain",
+            Vehicle::X6,
+            vec2(106., -2160.),
+            0.,
+            Family::City,
+            5,
+            true,
+            EffectDrive::Rain,
+            15.,
+            [96, 120, 144, 168],
+        ),
+        make(
+            "parked-rain",
+            Vehicle::Panther,
+            vec2(106., -1894.),
+            0.,
+            Family::City,
+            5,
+            true,
+            EffectDrive::ParkedRain,
+            0.,
+            [96, 144, 192, 240],
+        ),
+        make(
+            "winter-powder",
+            Vehicle::X6,
+            vec2(3230., 1152.),
+            1.57,
+            Family::Winter,
+            2,
+            true,
+            EffectDrive::Snow,
+            11.,
+            [66, 90, 114, 138],
+        ),
+        make(
+            "covered-garage",
+            Vehicle::Panther,
+            crate::garage::vehicle_slot(Vehicle::Panther),
+            1.57,
+            Family::Summer,
+            2,
+            true,
+            EffectDrive::Covered,
+            0.,
+            [48, 72, 96, 120],
+        ),
+    ]
+}
+fn setup_effect_drive(game: &mut crate::Game, case: EffectScene) {
+    setup_game(game, case.scene);
+    if matches!(case.drive, EffectDrive::Drift | EffectDrive::Covered) {
+        game.car = Car::on_surface_model(
+            &game.world,
+            case.scene.pos,
+            case.scene.yaw,
+            case.scene.model,
+        );
+        game.view_yaw = case.scene.yaw;
+        for _ in 0..120 {
+            game.advance(crate::physics::DT);
+        }
+    }
+    // Controlled rolling initial condition as in the existing handling
+    // regressions. From here the actual Game::advance and normal key inputs
+    // drive every wheel, body pose, rain film and camera.
+    let dir = crate::road::forward(game.car.yaw);
+    game.car.vel = dir * case.speed;
+    game.car.gear = if case.speed > 16. {
+        2
+    } else if case.speed > 10. {
+        1
+    } else {
+        0
+    };
+    game.car.rpm = if case.speed > 16. { 3400. } else { 2200. };
+    for (i, w) in game.car.wheels.iter_mut().enumerate() {
+        w.omega = case.speed / game.car.model.rolling_radius(i);
+    }
+    if case.drive == EffectDrive::Drift {
+        game.drift = true;
+        game.orbit = 0.78;
+    } else if matches!(
+        case.drive,
+        EffectDrive::Dirt | EffectDrive::WetDirt | EffectDrive::Rain | EffectDrive::Snow
+    ) {
+        game.orbit = 0.53;
+    }
+    if case.drive == EffectDrive::Covered {
+        game.world.garage_open = 1.;
+    }
+}
+fn effect_controls(game: &mut crate::Game, drive: EffectDrive, tick: usize) {
+    let gas = match drive {
+        EffectDrive::Dirt | EffectDrive::WetDirt | EffectDrive::Rain | EffectDrive::Snow => {
+            tick < 112
+        }
+        EffectDrive::Drift => tick < 138,
+        _ => false,
+    };
+    game.key(0, gas);
+    if drive == EffectDrive::Drift {
+        game.key(3, (26..103).contains(&tick));
+        game.key(2, (103..136).contains(&tick));
+        game.key(4, (64..108).contains(&tick));
+    }
+}
+fn render_effect_motion(
+    only: Option<usize>,
+    clip: bool,
+    mut output: impl FnMut(&str, &str, &[u8]) -> LabResult<()>,
+) -> LabResult<Vec<u8>> {
+    use particles::{Kind, System};
+    let ctx = Context::new()?;
+    let mut game = crate::Game::new();
+    let mut map = game.first_map.take().ok_or("missing map")?;
+    let _ = vegetation::shape_canopies(&mut map);
+    let prepared = indexed::prepare(map, false);
+    let surfaces = SurfaceGeometry::new();
+    let geometry = ActorGeometry::new();
+    let parked = crate::meridian::engine2_parked();
+    let mut vk = gpu::MaterialRenderer::with_botanical(&ctx, true)?;
+    vk.enable_surfaces(&game.world, &surfaces)?;
+    vk.enable_actors(&geometry)?;
+    vk.enable_grass()?;
+    vk.enable_particles()?;
+    let grass = GrassScene::new(&prepared.meadow);
+    let common = vk.mesh(&prepared.geometry)?;
+    let mut last = vec![];
+    for (index, case) in effect_scenes().into_iter().enumerate() {
+        if only.is_some_and(|i| i != index)
+            || (clip && only.is_none() && ![1, 3, 5].contains(&index))
+        {
+            continue;
+        }
+        setup_effect_drive(&mut game, case);
+        let mut fx = System::default();
+        let start = game.car.pos;
+        let mut last_snapshot = None::<Vec3>;
+        let mut pixel_peak = 0;
+        let mut peak = 0;
+        let mut visible_peak = 0;
+        let mut motion = 0f32;
+        let mut sim_time = std::time::Duration::ZERO;
+        let mut real_ticks = 0;
+        let mut captured = 0;
+        let end = if clip {
+            case.samples[3] + 50
+        } else {
+            case.samples[3]
+        };
+        for tick in 0..=end {
+            effect_controls(&mut game, case.drive, tick);
+            if clip {
+                game.orbit = match case.drive {
+                    EffectDrive::Drift => 0.90,
+                    EffectDrive::Dirt => 0.64,
+                    EffectDrive::Rain => 0.48,
+                    _ => 0.,
+                };
+            }
+            let before = game.clock;
+            game.advance(crate::physics::DT);
+            if game.clock > before {
+                let time = std::time::Instant::now();
+                fx.tick(&game.world, &game.car, game.climate);
+                sim_time += time.elapsed();
+                real_ticks += 1;
+            }
+            if if clip {
+                tick < 30 || tick % 5 != 0
+            } else {
+                !case.samples.contains(&tick)
+            } {
+                continue;
+            }
+            let (v, s) = snapshot(
+                &game,
+                case.scene.name,
+                case.scene.family,
+                case.scene.weather,
+                &parked,
+            );
+            if let Some(prev) = last_snapshot {
+                motion += prev.distance(v.eye);
+            }
+            last_snapshot = Some(v.eye);
+            let city;
+            let (g, candidates, distances) = if v.family == Family::City {
+                city = crate::meridian::engine2_opaque_geometry_botanical(v.eye, true);
+                (&city.0, city.1, city.2)
+            } else {
+                (
+                    &prepared.geometry,
+                    world_candidates(&prepared, v, false),
+                    vec![],
+                )
+            };
+            let shadows = if v.family == Family::City {
+                candidates.clone()
+            } else {
+                world_candidates(&prepared, v, true)
+            };
+            let city_gpu;
+            let mesh = if v.family == Family::City {
+                city_gpu = vk.mesh(g)?;
+                &city_gpu
+            } else {
+                &common
+            };
+            let plan = FramePlan::for_car(
+                &game.world,
+                &prepared,
+                &surfaces,
+                v,
+                &candidates,
+                &distances,
+                Some(&s.car),
+            );
+            let passes = ActorPasses::new(&plan, &s, &geometry);
+            vk.set_grass(&grass.frame(&plan))?;
+            let frame = fx.frame(&plan);
+            let live = fx.live();
+            peak = peak.max(live.iter().sum::<usize>());
+            visible_peak = visible_peak.max(frame.instances.len());
+            vk.set_particles(&frame)?;
+            let b = vk.render_actor_frame(mesh, &candidates, &shadows, &plan, &passes, true)?;
+            if clip {
+                output(v.name, &format!("{captured:04}"), &b)?;
+                captured += 1;
+                last = b;
+                continue;
+            }
+            // Same frame and same exact particle ordering must repeat.
+            let repeat =
+                vk.render_actor_frame(mesh, &candidates, &shadows, &plan, &passes, true)?;
+            if repeat != b {
+                return Err(format!("{} particle repeat changed at {tick}", v.name));
+            }
+            let mut empty = fx.frame(&plan);
+            empty.instances.clear();
+            vk.set_particles(&empty)?;
+            let no = vk.render_actor_frame(mesh, &candidates, &shadows, &plan, &passes, true)?;
+            let changed = b
+                .chunks_exact(4)
+                .zip(no.chunks_exact(4))
+                .filter(|(a, b)| a[..3] != b[..3])
+                .count();
+            pixel_peak = pixel_peak.max(changed);
+            if frame.instances.is_empty() && changed != 0 {
+                return Err("empty particle draw changes scene".into());
+            }
+            output(v.name, &format!("{captured:02}-effects"), &b)?;
+            output(v.name, &format!("{captured:02}-without"), &no)?;
+            println!("EFFECT {} sample={} tick={tick} speed={:.2} impact={:.3} pos={:.3},{:.3} live={live:?} visible={:?} pixels={changed} upload={}",v.name,captured,s.car.speed()*3.6,s.car.impact,s.car.pos.x,s.car.pos.y,frame.kinds,frame.instances.len()*size_of::<particles::ParticleInstance>());
+            captured += 1;
+            last = b;
+        }
+        if clip {
+            println!("EFFECT_CLIP {} frames={captured} fps=24 physical_ticks={real_ticks} camera_m={motion:.2}",case.scene.name);
+            continue;
+        }
+        let born = fx.counters.born;
+        let expect = match case.drive {
+            EffectDrive::Coast | EffectDrive::Covered => None,
+            EffectDrive::Dirt => Some(Kind::Dust),
+            EffectDrive::Drift => Some(Kind::Smoke),
+            EffectDrive::WetDirt => Some(Kind::Spray),
+            EffectDrive::Rain | EffectDrive::ParkedRain => Some(Kind::Rain),
+            EffectDrive::Snow => Some(Kind::Snow),
+        };
+        if let Some(kind) = expect {
+            if born[kind as usize] == 0 || pixel_peak < 5 {
+                return Err(format!(
+                    "{} missing visible contact/weather {kind:?}: {born:?} pixels={pixel_peak}",
+                    case.scene.name
+                ));
+            }
+        } else if born.iter().sum::<usize>() != 0 || pixel_peak != 0 {
+            return Err(format!(
+                "{} unwanted particles: {born:?} pixels={pixel_peak}",
+                case.scene.name
+            ));
+        }
+        if matches!(
+            case.drive,
+            EffectDrive::WetDirt | EffectDrive::Rain | EffectDrive::ParkedRain
+        ) && born[Kind::Dust as usize] != 0
+        {
+            return Err("wet scene emitted dry dust".into());
+        }
+        if case.drive == EffectDrive::ParkedRain
+            && (born[Kind::Mist as usize] != fx.counters.traffic_mist
+                || born[Kind::Spray as usize] != fx.counters.traffic_spray)
+        {
+            return Err("stationary car emitted tire spray".into());
+        }
+        if captured != 4 {
+            return Err("missing motion samples".into());
+        }
+        println!("EFFECT_SUMMARY {} samples={captured} moving_camera_m={motion:.3} distance_m={:.3} born={born:?} max_live={} visible_peak={visible_peak} max_pixels={pixel_peak} body_hits={} ground_hits={} traffic_mist={} traffic_spray={} dropped={} ticks={real_ticks} sim_us_per_tick={:.2}",case.scene.name,start.distance(game.car.pos),fx.counters.max_live.max(peak),fx.counters.body_hits,fx.counters.ground_hits,fx.counters.traffic_mist,fx.counters.traffic_spray,fx.counters.dropped,sim_time.as_secs_f64()*1e6/(real_ticks.max(1)as f64));
+    }
+    if last.is_empty() {
+        return Err("invalid effects scene".into());
+    }
+    Ok(last)
+}
+pub fn render_offscreen_effect_scene(index: usize) -> LabResult<Vec<u8>> {
+    render_effect_motion(Some(index), false, |_, _, _| Ok(()))
+}
+#[cfg(target_os = "linux")]
+pub fn compare_effect_scenes(output: &std::path::Path, only: Option<usize>) -> LabResult<usize> {
+    std::fs::create_dir_all(output).map_err(err)?;
+    render_effect_motion(only, false, |n, k, pixels| {
+        write_ppm(&output.join(format!("{n}-{k}.ppm")), pixels)
+    })?;
+    Ok(if only.is_some() {
+        1
+    } else {
+        effect_scenes().len()
+    })
+}
+#[cfg(target_os = "linux")]
+pub fn capture_effect_clips(output: &std::path::Path, only: Option<usize>) -> LabResult<()> {
+    std::fs::create_dir_all(output).map_err(err)?;
+    render_effect_motion(only, true, |n, k, pixels| {
+        write_ppm(&output.join(format!("{n}-{k}.ppm")), pixels)
+    })?;
+    Ok(())
+}
+#[cfg(all(target_os = "android", feature = "android-vulkan-material-lab"))]
+#[no_mangle]
+pub extern "C" fn veyra_effect_lab_probe(scene_index: u32) -> i32 {
+    match std::panic::catch_unwind(|| render_offscreen_effect_scene(scene_index as usize)) {
+        Ok(Ok(p)) if p.len() == (WIDTH * HEIGHT * 4) as usize => 0,
+        _ => -1,
+    }
+}

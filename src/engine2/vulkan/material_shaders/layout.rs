@@ -153,6 +153,17 @@ pub(super) const GRASS_FIELDS:&[Field]=&[
 ];
 pub(super) const GRASS_BYTES:usize=192;
 pub(super) const GRASS_SAMPLERS:&[&str]=&["foliage", "shade"];
+pub(super) const PARTICLES_FIELDS:&[Field]=&[
+    Field{name:"vp",kind:FieldKind::Mat4,offset:0,count:1},
+    Field{name:"light",kind:FieldKind::Mat4,offset:64,count:1},
+    Field{name:"eye",kind:FieldKind::Vec4,offset:128,count:1},
+    Field{name:"camRight",kind:FieldKind::Vec4,offset:144,count:1},
+    Field{name:"camUp",kind:FieldKind::Vec4,offset:160,count:1},
+    Field{name:"sun",kind:FieldKind::Vec4,offset:176,count:1},
+    Field{name:"weather",kind:FieldKind::Vec4,offset:192,count:1},
+];
+pub(super) const PARTICLES_BYTES:usize=208;
+pub(super) const PARTICLES_SAMPLERS:&[&str]=&["grain", "shade"];
 pub(super) const GRASS_DEPTH_FIELDS:&[Field]=&[
     Field{name:"vp",kind:FieldKind::Mat4,offset:0,count:1},
     Field{name:"light",kind:FieldKind::Mat4,offset:64,count:1},

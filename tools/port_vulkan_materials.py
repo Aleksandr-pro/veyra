@@ -70,6 +70,7 @@ families=[
  ('SUV',['suv.vert','suv.frag'],['grain','shade','panorama','atlas','pbrMap','winterSky'],['xyz','n','localPos','base','uv','materialId']),
  ('ACTOR_DEPTH',['actor_depth.vert','actor_depth.frag'],[],[]),
  ('GRASS',['botanical_grass.vert','botanical_grass.frag'],['foliage','shade'],['uv','rgb','projected','bladeNormal','level','flowers','geometric']),
+ ('PARTICLES',['effect_particles.vert','effect_particles.frag'],['grain','shade'],['uv','xyz','projected','color','state','floorLevel']),
  ('GRASS_DEPTH',['botanical_grass.vert','actor_depth.frag'],[],['uv','rgb','projected','bladeNormal','level','flowers','geometric']),
  ('TRAFFIC_DEPTH',['meridian.vert','actor_depth.frag'],[],C_VARY),
 ]

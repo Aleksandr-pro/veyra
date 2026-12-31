@@ -1351,8 +1351,11 @@ impl<'a> Pipeline<'a> {
             ];
             let binding = [vk::VertexInputBindingDescription {
                 binding: 0,
-                stride: 20,
-                input_rate: if matches!(family, Family::Grass | Family::GrassDepth) {
+                stride: if family == Family::Particles { 64 } else { 20 },
+                input_rate: if matches!(
+                    family,
+                    Family::Grass | Family::GrassDepth | Family::Particles
+                ) {
                     vk::VertexInputRate::INSTANCE
                 } else {
                     vk::VertexInputRate::VERTEX
@@ -1378,19 +1381,25 @@ impl<'a> Pipeline<'a> {
                     offset: 16,
                 },
             ];
+            let particle_attributes = [0, 1, 2, 3].map(|i| vk::VertexInputAttributeDescription {
+                location: i,
+                binding: 0,
+                format: vk::Format::R32G32B32A32_SFLOAT,
+                offset: i * 16,
+            });
             let fullscreen = matches!(family, Family::Sky | Family::WinterSky);
             let vi = if fullscreen {
                 vk::PipelineVertexInputStateCreateInfo::default()
             } else {
                 vk::PipelineVertexInputStateCreateInfo::default()
                     .vertex_binding_descriptions(&binding)
-                    .vertex_attribute_descriptions(
-                        if matches!(family, Family::SeaSummer | Family::SeaWinter) {
-                            &a[..1]
-                        } else {
-                            &a
-                        },
-                    )
+                    .vertex_attribute_descriptions(if family == Family::Particles {
+                        &particle_attributes[..]
+                    } else if matches!(family, Family::SeaSummer | Family::SeaWinter) {
+                        &a[..1]
+                    } else {
+                        &a
+                    })
             };
             let ia = vk::PipelineInputAssemblyStateCreateInfo::default()
                 .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
@@ -1421,16 +1430,31 @@ impl<'a> Pipeline<'a> {
             let depth = vk::PipelineDepthStencilStateCreateInfo::default()
                 .depth_test_enable(true)
                 .depth_write_enable(
-                    !fullscreen && !matches!(family, Family::Glass | Family::CityContact),
+                    !fullscreen
+                        && !matches!(
+                            family,
+                            Family::Glass | Family::CityContact | Family::Particles
+                        ),
                 )
                 .depth_compare_op(vk::CompareOp::LESS_OR_EQUAL);
             let blend = [vk::PipelineColorBlendAttachmentState::default()
                 .color_write_mask(vk::ColorComponentFlags::RGBA)
-                .blend_enable(matches!(family, Family::Glass | Family::CityContact))
-                .src_color_blend_factor(vk::BlendFactor::SRC_ALPHA)
+                .blend_enable(matches!(
+                    family,
+                    Family::Glass | Family::CityContact | Family::Particles
+                ))
+                .src_color_blend_factor(if family == Family::Particles {
+                    vk::BlendFactor::ONE
+                } else {
+                    vk::BlendFactor::SRC_ALPHA
+                })
                 .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
                 .color_blend_op(vk::BlendOp::ADD)
-                .src_alpha_blend_factor(vk::BlendFactor::SRC_ALPHA)
+                .src_alpha_blend_factor(if family == Family::Particles {
+                    vk::BlendFactor::ONE
+                } else {
+                    vk::BlendFactor::SRC_ALPHA
+                })
                 .dst_alpha_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
                 .alpha_blend_op(vk::BlendOp::ADD)];
             let cb = vk::PipelineColorBlendStateCreateInfo::default().attachments(
@@ -1496,6 +1520,7 @@ pub(super) struct MaterialRenderer<'a> {
     surface: Option<SurfaceGpu<'a>>,
     actors: Option<ActorGpu<'a>>,
     grass: Option<GrassGpu<'a>>,
+    particles: Option<ParticleGpu<'a>>,
     bank: Bank<'a>,
     pipelines: Vec<Pipeline<'a>>,
     readback: Buffer<'a>,
@@ -1565,6 +1590,7 @@ impl<'a> MaterialRenderer<'a> {
             surface: None,
             actors: None,
             grass: None,
+            particles: None,
             bank,
             pipelines,
             readback,
@@ -1603,6 +1629,16 @@ impl<'a> MaterialRenderer<'a> {
             geometry,
         )?);
         Ok(())
+    }
+    pub(super) fn enable_particles(&mut self) -> LabResult<()> {
+        self.particles = Some(ParticleGpu::new(self.ctx, &self.bank, &self.target)?);
+        Ok(())
+    }
+    pub(super) fn set_particles(&mut self, frame: &particles::ParticleFrame) -> LabResult<()> {
+        self.particles
+            .as_mut()
+            .ok_or("particles not enabled")?
+            .prepare(frame)
     }
     pub(super) fn enable_grass(&mut self) -> LabResult<()> {
         let actor = self.actors.as_ref().ok_or("enable actors before grass")?;
@@ -1726,6 +1762,9 @@ impl<'a> MaterialRenderer<'a> {
             self.bank.desc("shade")
         };
         pipeline.image(view.family, "shade", shade);
+        if let Some(fx) = &self.particles {
+            fx.pipeline.image(Family::Particles, "shade", shade);
+        }
         if let Some(grass) = &self.grass {
             grass.pipeline.image(Family::Grass, "shade", shade);
         }
@@ -2010,6 +2049,9 @@ impl<'a> MaterialRenderer<'a> {
                         .unwrap()
                         .record_surfaces(self.ctx, cmd, plan, reflection, surfaces);
                 }
+                if let Some(fx) = &self.particles {
+                    fx.record(cmd);
+                }
                 d.cmd_end_render_pass(cmd);
                 let regions = [vk::BufferImageCopy::default()
                     .image_subresource(target.color.levels(0))
@@ -2183,5 +2225,63 @@ impl<'a> GrassGpu<'a> {
         if self.near > 0 {
             d.cmd_draw(cmd, 216, self.near, 12, 0);
         }
+    }
+}
+
+// One depth-tested, sorted, premultiplied instanced pass. A fixed
+// host-visible buffer is reused only after the previous diagnostic fence.
+struct ParticleGpu<'a> {
+    pipeline: Pipeline<'a>,
+    uniform: Buffer<'a>,
+    instances: Buffer<'a>,
+    count: u32,
+}
+impl<'a> ParticleGpu<'a> {
+    fn new(ctx: &'a Context, bank: &Bank<'a>, target: &Target<'a>) -> LabResult<Self> {
+        let uniform = Buffer::new(
+            ctx,
+            layout::PARTICLES_BYTES as u64,
+            vk::BufferUsageFlags::UNIFORM_BUFFER,
+        )?;
+        let pipeline = Pipeline::new(
+            ctx,
+            Family::Particles,
+            target.pass,
+            target.w,
+            target.h,
+            bank,
+            &uniform,
+        )?;
+        let instances = Buffer::new(
+            ctx,
+            (1188 * size_of::<particles::ParticleInstance>()) as u64,
+            vk::BufferUsageFlags::VERTEX_BUFFER,
+        )?;
+        Ok(Self {
+            pipeline,
+            uniform,
+            instances,
+            count: 0,
+        })
+    }
+    fn prepare(&mut self, frame: &particles::ParticleFrame) -> LabResult<()> {
+        self.count = frame.instances.len().try_into().map_err(err)?;
+        if self.count == 0 {
+            return Ok(());
+        }
+        let size = std::mem::size_of_val(frame.instances.as_slice());
+        let bytes =
+            unsafe { std::slice::from_raw_parts(frame.instances.as_ptr().cast::<u8>(), size) };
+        self.instances.write_bytes(bytes)?;
+        self.uniform.write_bytes(&frame.params.bytes)
+    }
+    unsafe fn record(&self, cmd: vk::CommandBuffer) {
+        if self.count == 0 {
+            return;
+        }
+        let d = self.pipeline.d;
+        self.pipeline.bind(cmd);
+        d.cmd_bind_vertex_buffers(cmd, 0, &[self.instances.handle], &[0]);
+        d.cmd_draw(cmd, 6, self.count, 0, 0);
     }
 }
