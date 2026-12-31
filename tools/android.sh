@@ -26,12 +26,18 @@ if (( $# == 0 )); then
     esac
     llvm="$ndk/toolchains/llvm/prebuilt/$host/bin"
     # Compile immutable world sectors on the host before applying Android
-    # linker flags. The archive is optional until target-device validation.
-    if [[ "${VEYRA_COMPILED_CITY:-0}" == 1 ]]; then
+    # linker flags. The stable 0.9.7 release was explicitly approved despite
+    # the outstanding physical device gate. Keep exact compiled geometry by default.
+    if [[ "${VEYRA_COMPILED_CITY:-1}" == 1 ]]; then
         cache="$target/city-cache.bin"
         env -u VEYRA_CITY_CACHE cargo run --manifest-path "$root/Cargo.toml" --target-dir "$target" \
             --locked --release --features asset-baker --example bake_city -- "$cache"
         export VEYRA_CITY_CACHE="$cache"
+        # Verify every baked entry against the generator on the release host
+        # before cross-linking. No silent fallback in a stable build.
+        cargo test --manifest-path "$root/Cargo.toml" --target-dir "$target" \
+            --locked --release --lib meridian::stream_mesh::cache::tests::every_baked_entry_matches_original_when_archive_is_enabled -- --nocapture
+        sha256sum "$cache"
     fi
     export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$llvm/aarch64-linux-android26-clang"
     export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
