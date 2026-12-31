@@ -232,3 +232,57 @@ fn warehouse_relief_preserves_three_nonconstant_height_scans(){
         assert!(hi-lo>40,"warehouse height channel {c} is not useful");
     }
 }
+
+// Shared source decoder for the Vulkan material migration. The regular GLES
+// upload functions above retain their exact old code and sampler parameters.
+// Each returned image has the same source dimensions and original layer order.
+#[cfg(feature="vulkan-lab")]
+pub(crate) struct LabTexture {
+    pub width:u32,pub height:u32,pub layers:u32,pub channels:u32,
+    pub array:bool,pub repeat_x:bool,pub repeat_y:bool,pub bytes:Vec<u8>,
+}
+#[cfg(feature="vulkan-lab")]
+pub(crate) fn lab_texture(name:&str)->Option<LabTexture>{
+    fn one(m:&Map,repeat_y:bool)->LabTexture{LabTexture{width:m.w as u32,height:m.h as u32,layers:1,channels:3,array:false,
+        repeat_x:true,repeat_y,bytes:rgb(m)}}
+    fn array(maps:&[Map],indices:impl Iterator<Item=usize>)->LabTexture{
+        let mut bytes=Vec::new();let mut layers=0;
+        for i in indices {bytes.extend(rgb(&maps[i]));layers+=1}
+        LabTexture{width:maps[0].w as u32,height:maps[0].h as u32,layers,channels:3,array:true,repeat_x:true,repeat_y:true,bytes}
+    }
+    fn decoded(bytes:&[u8])->Vec<u8>{jpeg_decoder::Decoder::new(bytes).decode().expect("bundled material JPEG")}
+    fn masked(color:&[u8],alpha:&[u8])->Vec<u8>{
+        let c=decoded(color);let a=decoded(alpha);
+        assert_eq!(c.len(),a.len());
+        c.chunks_exact(3).zip(a.chunks_exact(3)).flat_map(|(c,a)|[c[0],c[1],c[2],a[0]]).collect()
+    }
+    Some(match name {
+        "pavement"=>one(&MAPS[0],true),"variation"=>one(&MAPS[1],true),
+        "ground"|"groundMap"=>one(&MAPS[2],true),"panorama"=>one(&MAPS[3],false),
+        "masonry"=>one(&MAPS[4],true),"biome"=>one(&MAPS[5],true),
+        "winterPanorama"=>one(&WINTER_ENV,false),
+        "earthColor"=>array(&EARTH,(0..EARTH.len()).step_by(2)),
+        "earthNrm"=>array(&EARTH,(1..EARTH.len()).step_by(2)),
+        "earthRelief"=>array(&SOIL_RELIEF,0..SOIL_RELIEF.len()),
+        "ruralColor"|"scans"=>array(&RURAL,(0..RURAL.len()).step_by(2)),
+        "ruralNrm"|"normalMap"=>array(&RURAL,(1..RURAL.len()).step_by(2)),
+        "foliage"=>LabTexture{width:1024,height:512,layers:1,channels:3,array:false,repeat_x:false,repeat_y:false,bytes:crate::foliage::generate()},
+        "grain"|"mirror"=>{
+            let mut rng=crate::mesh::Rng(39397);
+            LabTexture{width:256,height:256,layers:1,channels:1,array:false,repeat_x:true,repeat_y:true,
+                bytes:(0..65536).map(|_|(rng.next_f()*256.)as u8).collect()}
+        }
+        "streetSigns"=>LabTexture{width:1024,height:512,layers:1,channels:3,array:false,repeat_x:false,repeat_y:false,
+            bytes:decoded(include_bytes!("../assets/meridian/street_signs.jpg"))},
+        "canopyAtlas"=>LabTexture{width:1024,height:1024,layers:1,channels:4,array:false,repeat_x:false,repeat_y:false,
+            bytes:masked(include_bytes!("../assets/meridian/canopy_color.jpg"),include_bytes!("../assets/meridian/canopy_alpha.jpg"))},
+        "warehouseRelief"=>LabTexture{width:640,height:640,layers:1,channels:3,array:false,repeat_x:true,repeat_y:true,
+            bytes:decoded(include_bytes!("../assets/meridian/warehouse_relief.jpg"))},
+        "trafficAtlas"=>{
+            let mut bytes=masked(include_bytes!("../assets/meridian/traffic/exo90_color.jpg"),include_bytes!("../assets/meridian/traffic/exo90_paint.jpg"));
+            bytes.extend(masked(include_bytes!("../assets/meridian/traffic/generic_suv_color.jpg"),include_bytes!("../assets/meridian/traffic/generic_suv_paint.jpg")));
+            LabTexture{width:1024,height:1024,layers:2,channels:4,array:true,repeat_x:false,repeat_y:false,bytes}
+        }
+        _=>return None
+    })
+}

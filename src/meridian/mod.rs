@@ -408,3 +408,24 @@ pub(crate) fn engine2_city_candidates()->Vec<crate::engine2::culling::Candidate>
     }
     result
 }
+
+/// The original city sector meshes with the existing initial Ultra ring
+/// selection and the existing opaque/glass split. No fabricated geometry.
+#[cfg(feature="vulkan-lab")]
+pub(crate) fn engine2_opaque_geometry(eye:Vec3)->(crate::indexed::Geometry,Vec<crate::engine2::culling::Candidate>){
+    use crate::{indexed::Geometry,engine2::culling::Candidate};
+    let mut order=(0..SECTORS).map(|id|(id,center(id).distance(eye.xz()))).collect::<Vec<_>>();
+    order.sort_unstable_by(|a,b|a.1.total_cmp(&b.1));
+    let mut geometry=Geometry::default();let mut commands=Vec::new();
+    for (id,d) in order{
+        let tier=render::engine2_initial_tier(d,2);
+        if tier<0{continue}
+        let p=stream_mesh::prepare(id,tier as u8);
+        let base_i=geometry.indices.len() as u32;
+        let base_v=geometry.vertices.len() as u32;
+        commands.extend(p.ranges.iter().map(|r|Candidate::new(r.bounds.lo,r.bounds.hi,r.count as u32,base_i+r.first as u32)));
+        geometry.vertices.extend(p.opaque.vertices);
+        geometry.indices.extend(p.opaque.indices.into_iter().map(|i|base_v.checked_add(i).expect("city combined indices")));
+    }
+    (geometry,commands)
+}

@@ -125,7 +125,7 @@ impl Tile {
         }
     }
 }
-fn generate() -> Vec<u8> {
+pub(crate) fn generate() -> Vec<u8> {
     let mut atlas = Tile {
         data: vec![0; 8 * SIZE * SIZE * 3],
         index: 0,

@@ -876,3 +876,8 @@ mod visibility_tests{
 #[cfg(all(test,target_os="linux",feature="engine-probe"))]
 #[path="../../tools/residency_probe.rs"]
 mod residency_probe;
+
+#[cfg(feature="vulkan-lab")]
+pub(crate) fn engine2_initial_tier(distance:f32,quality:usize)->i8{
+    Rings::new(quality,1.).tier(distance,-1)
+}

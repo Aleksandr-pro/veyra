@@ -16,6 +16,8 @@ opaque-early-z = []
 vulkan-lab = ["dep:ash"]
 # Explicit internal build flag only: run a small WSI calibration before GLES.
 android-vulkan-presenter-lab = ["vulkan-lab"]
+# Separate optional native offscreen material diagnostic, not run on startup.
+android-vulkan-material-lab = ["vulkan-lab"]
 
 [dependencies]
 glam = "=0.30.5"

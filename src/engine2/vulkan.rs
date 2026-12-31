@@ -2,6 +2,7 @@
 //! compute dispatch and creates correctly ordered indirect-draw records.
 //! WSI calibration remains opt-in; no gameplay GLES replacement is enabled.
 pub mod wsi;
+pub mod material;
 use super::{
     culling::{Candidate, DrawCommand, PlaneSet},
     graph::{Access, Graph, Pass},
