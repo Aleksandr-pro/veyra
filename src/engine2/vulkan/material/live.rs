@@ -163,6 +163,7 @@ pub(crate) struct LiveRenderer<'a> {
     last_stats: bool,
     last_gpu_ms: Option<f32>,
     last_pass_ms: Option<[f32;6]>,
+    last_cpu_ms: Option<[f32;7]>,
 }
 impl<'a> LiveRenderer<'a> {
     pub(crate) fn new(ctx: &'a Context, game: &mut crate::Game, w: u32, h: u32) -> LabResult<Self> {
@@ -228,6 +229,7 @@ impl<'a> LiveRenderer<'a> {
             last_stats: game.stats,
             last_gpu_ms: None,
             last_pass_ms: None,
+            last_cpu_ms:None,
         })
     }
     pub(crate) fn dimensions(&self) -> (u32, u32) {
@@ -246,6 +248,7 @@ impl<'a> LiveRenderer<'a> {
             self.presenter.reset_display_window();
             self.last_gpu_ms = None;
             self.last_pass_ms = None;
+            self.last_cpu_ms = None;
             self.last_paused = game.paused;
         }
         if game.paused {
@@ -253,10 +256,12 @@ impl<'a> LiveRenderer<'a> {
         } else {
             self.pending_dt = (self.pending_dt + dt.clamp(0., 0.1)).min(0.1);
         }
+        let start=std::time::Instant::now();
         if !self.presenter.wait_renderer_ready()? {
             return Ok(FrameOutcome::Deferred);
         }
         self.collect_profile();
+        let ready=std::time::Instant::now();
         let dt = std::mem::take(&mut self.pending_dt);
         // Fast travel/restart must not carry a cloud from the old location.
         if self.last_pos.distance_squared(game.car.pos) > 120. * 120.
@@ -281,6 +286,7 @@ impl<'a> LiveRenderer<'a> {
             Family::Summer
         };
         let (view, s) = actors::live_snapshot(game, family, w, h, &self.parked);
+        let simulation=std::time::Instant::now();
         // Original GLES streams Meridian even when the player is on the
         // coast; visibility culling, not a region toggle, decides what draws.
         let city_frame = if crate::meridian::engine2_city_specs(view.eye).is_empty() {
@@ -294,6 +300,7 @@ impl<'a> LiveRenderer<'a> {
             }
             Some(frame)
         };
+        let streamed=std::time::Instant::now();
         let city_mesh = self.city.as_ref().map(|a| a.mesh()).transpose()?;
         let city_ranges = city_frame.as_ref().map_or(&[][..], |f| f.ranges.as_slice());
         let city_visible = city_frame.as_ref().map_or_else(Vec::new,|f|f.visible_opaque(view));
@@ -404,7 +411,9 @@ impl<'a> LiveRenderer<'a> {
             .as_ref()
             .filter(|p| p.view.family == Family::City)
             .unwrap_or(&plan);
+        let planned=std::time::Instant::now();
         let actors = ActorPasses::new(actor_plan, &s, &self.geometry);
+        let actors_ready=std::time::Instant::now();
         self.vk.set_city_glass(if family == Family::City {
             city_glass.to_vec()
         } else {
@@ -422,6 +431,7 @@ impl<'a> LiveRenderer<'a> {
             true,
             true,
         ))?;
+        let prepared=std::time::Instant::now();
         let outcome = self.vk.present_actor_frame_mixed(
             mesh,
             if family == Family::City { &city_visible } else { ranges },
@@ -433,6 +443,9 @@ impl<'a> LiveRenderer<'a> {
             self.extent,
             mixed.as_ref(),
         )?;
+        let submitted=std::time::Instant::now();
+        let stamps=[start,ready,simulation,streamed,planned,actors_ready,prepared,submitted];
+        self.last_cpu_ms=Some(std::array::from_fn(|i|stamps[i+1].duration_since(stamps[i]).as_secs_f32()*1000.));
         if !game.paused && matches!(outcome, FrameOutcome::Presented { .. }) {
             self.rate.observe();
         }
@@ -444,6 +457,7 @@ impl<'a> LiveRenderer<'a> {
             display_p95_ms: actual.map(|x| x.p95_ms),
             gpu_ms: self.last_gpu_ms,
             pass_ms: self.last_pass_ms,
+            cpu_ms:self.last_cpu_ms,
             route_seconds: self.presenter.display_route_seconds(),
             route_result: self.presenter.display_route(),
             scene: self.scene_extent,
@@ -1265,5 +1279,44 @@ pub fn verify_split_quality(output: &std::path::Path) -> LabResult<()> {
         "PASS split original quality resolve native screen, {} WSI presents",
         live.stats().presented
     );
+    Ok(())
+}
+
+
+#[cfg(target_os="linux")]
+pub fn verify_village_runtime()->LabResult<()> {
+    let ctx=Context::headless_present()?;
+    let mut game=crate::Game::new();
+    game.quality=1;
+    let mut live=LiveRenderer::new(&ctx,&mut game,1755,810)?;
+    let mut total=0;
+    for (name,p,yaw) in [
+        ("bridge-west",glam::vec2(360.,175.),std::f32::consts::FRAC_PI_2),
+        ("bridge-center",glam::vec2(447.,175.),std::f32::consts::FRAC_PI_2),
+        ("village-entry",glam::vec2(535.,175.),std::f32::consts::FRAC_PI_2),
+        ("berezovka",crate::road::VILLAGE_PIN,std::f32::consts::FRAC_PI_2),
+        ("village-east",glam::vec2(700.,175.),std::f32::consts::FRAC_PI_2),
+        ("return",glam::vec2(447.,175.),-std::f32::consts::FRAC_PI_2)
+    ] {
+        game.place_car(p,yaw,crate::physics::Vehicle::Panther);
+        game.key(0,true);
+        let mut presented=0;
+        for _ in 0..4 {
+            for attempt in 0..240 {
+                if matches!(live.step(&mut game,if attempt==0{1./30.}else{0.})?,FrameOutcome::Presented{..}){
+                    presented+=1;
+                    break;
+                }
+            }
+        }
+        live.suspend()?;
+        let cpu=live.last_cpu_ms.ok_or("missing CPU frame timing")?;
+        println!("VILLAGE_ROUTE {name} pos={:?} presents={presented} CPU_MS wait={:.3} simulation={:.3} city={:.3} plan={:.3} actors={:.3} upload={:.3} submit={:.3} GPU_MS={:?} draws={:?}", game.car.pos,cpu[0],cpu[1],cpu[2],cpu[3],cpu[4],cpu[5],cpu[6],live.last_gpu_ms,live.vk.draw_summary);
+        if presented!=4||cpu[4]>100.{return Err(format!("village actor stage unexpectedly slow: {name} {cpu:?}"))}
+        total+=presented;
+        live.resume();
+        game.key(0,false);
+    }
+    println!("PASS Berezovka and bridge native runtime {total} presents");
     Ok(())
 }

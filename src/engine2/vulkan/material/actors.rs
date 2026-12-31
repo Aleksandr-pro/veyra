@@ -303,6 +303,57 @@ fn shadow_draw(part: Part, light: Mat4) -> ActorDraw {
         instances: 1,
     }
 }
+fn parked_render_car(model:crate::physics::Vehicle,pos:Vec2)->Car {
+    Car::new_model(pos,std::f32::consts::FRAC_PI_2,model)
+}
+/// The only parked actor fields consumed by rendering are explicitly tested:
+/// body/hub transforms are sourced independently; color, wheel rotation,
+/// coating, steering, position, yaw and brake remain byte-identical.
+#[cfg(test)]
+#[test]
+fn parked_actor_needs_no_world_and_preserves_every_draw_parameter() {
+    use crate::physics::Vehicle;
+    let start=std::time::Instant::now();
+    let flat=crate::road::World::flat_test_track(false);
+    let old_world_ms=start.elapsed().as_secs_f64()*1000.;
+    let start=std::time::Instant::now();
+    for i in 0..10000 {
+        let model=if i%2==0{Vehicle::Panther}else{Vehicle::X6};
+        std::hint::black_box(parked_render_car(model,crate::garage::vehicle_slot(model)));
+    }
+    let cheap_us=start.elapsed().as_secs_f64()*100.;
+    println!("PARKED_CPU old_world_ms={old_world_ms:.3} new_actor_mean_us={cheap_us:.3}");
+    for model in [Vehicle::Panther,Vehicle::X6]{
+        let pos=crate::garage::vehicle_slot(model);
+        let old=Car::on_surface_model(&flat,pos,std::f32::consts::FRAC_PI_2,model);
+        let new=parked_render_car(model,pos);
+        let (body,hubs)=crate::render::engine2_parked_pose(model,pos);
+        for cold in [0.,1.]{
+            for inside in [false,true]{
+                let a=player_parts(&old,body,hubs,inside,cold);
+                let b=player_parts(&new,body,hubs,inside,cold);
+                assert_eq!(a.len(),b.len());
+                for (a,b)in a.iter().zip(&b){
+                    assert_eq!(a.mesh,b.mesh);
+                    assert_eq!(a.model.to_cols_array(),b.model.to_cols_array());
+                    assert_eq!(a.grime.to_array(),b.grime.to_array());
+                    assert_eq!(a.cockpit,b.cockpit);
+                }
+            }
+        }
+        assert_eq!(old.model,new.model);
+        assert_eq!(old.pos,new.pos);
+        assert_eq!(old.yaw.to_bits(),new.yaw.to_bits());
+        assert_eq!(old.brake.to_bits(),new.brake.to_bits());
+        assert_eq!(old.steer.to_bits(),new.steer.to_bits());
+        assert_eq!(old.grime,new.grime);
+        assert_eq!(old.snow_coating,new.snow_coating);
+        for (a,b) in old.wheels.iter().zip(&new.wheels){
+            assert_eq!(a.angle.to_bits(),b.angle.to_bits());
+            assert_eq!(a.coating.to_bits(),b.coating.to_bits());
+        }
+    }
+}
 impl ActorPasses {
     pub fn new(plan: &FramePlan, s: &ActorSnapshot, g: &ActorGeometry) -> Self {
         let mut r = Self {
@@ -320,12 +371,11 @@ impl ActorPasses {
         let parked_car = if s.park_near {
             let other = crate::garage::other_vehicle(s.car.model);
             let pos = crate::garage::vehicle_slot(other);
-            let car = Car::on_surface_model(
-                &crate::road::World::flat_test_track(false),
-                pos,
-                std::f32::consts::FRAC_PI_2,
-                other,
-            );
+            // The garage car is an authored fixed-pose display actor. Its
+            // chassis/hub matrices come from engine2_parked_pose, not the
+            // simulation suspension. Never construct the entire flat test
+            // world (including every island heightfield) on the render path.
+            let car = parked_render_car(other, pos);
             let (body, hubs) = crate::render::engine2_parked_pose(other, pos);
             Some((car, body, hubs))
         } else {

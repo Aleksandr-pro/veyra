@@ -84,6 +84,7 @@ pub(crate) struct VulkanHudStats{
     pub(crate) display_p95_ms:Option<f32>,
     pub(crate) gpu_ms:Option<f32>,
     pub(crate) pass_ms:Option<[f32;6]>,
+    pub(crate) cpu_ms:Option<[f32;7]>,
     pub(crate) route_seconds:Option<f32>,
     pub(crate) route_result:Option<crate::engine2::vulkan::wsi::DisplayRoute>,
     pub(crate) scene:(u32,u32),
