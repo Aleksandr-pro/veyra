@@ -186,6 +186,12 @@ pub(super) fn build(site: &Site, lod: u8, m: &mut Mesh) {
                 );
                 for i in [-1., 0., 1.] {
                     let foot = p + t * i * 6.;
+                    if restaurants::index(site).is_some(){
+                        // The dining waterfront has real 3D landscaped trees,
+                        // not the formerly flat rectangular palm cards.
+                        greenery::tree(m,foot+Y*0.92,5.9+side*i,((idx as f32*0.77+i*1.31+side*0.49)%TAU+TAU)%TAU,false,true);
+                        continue;
+                    }
                     let palm = foot + Y * (5.9 + side * i);
                     m.pipe(foot, palm, 0.18, 0.086, (36 << 24) | 0x664935, 4);
                     for v in [n, t, n + t, n - t] {

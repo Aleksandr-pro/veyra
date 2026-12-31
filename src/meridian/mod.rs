@@ -16,6 +16,7 @@ mod interchange;
 pub(crate) mod render;
 pub mod sky;
 mod street;
+mod restaurants;
 pub(crate) mod traffic;
 mod traffic_models;
 use crate::{mesh::*, road::*};
@@ -35,6 +36,18 @@ pub fn parked_preview(index:usize)->(Vec2,f32){
 pub fn warehouse_preview(index:usize,close:bool)->(Vec2,f32){
     let (i,j)=[(-6,-1),(-5,-3),(-7,-4),(-4,-5)][index%4];
     architecture::warehouse_view(&site(i,j),close)
+}
+pub fn restaurant_preview(index:usize,terrace:bool)->(Vec2,f32){
+    let s=restaurants::address_for(index);
+    let (at,look)=if terrace{
+        if index%4==3{(s.center+vec2(-38.,44.),s.center+vec2(2.,36.))}
+        else if index%4==2{(s.center+vec2(-38.,24.),s.center+vec2(1.,44.))}
+        else{(s.center+vec2(38.,34.),s.center+vec2(1.,44.))}
+    }else{(s.center+vec2(-17.,1.),s.center+vec2(1.,31.))};
+    (at,heading((look-at).normalize()))
+}
+pub fn restaurant_parking_preview(index:usize)->(Vec2,f32){
+    let s=restaurants::address_for(index);(s.center+vec2(1.56,-14.),std::f32::consts::PI)
 }
 const ORIGIN: Vec2 = Vec2::new(100., -2304.);
 const BLOCK: Vec2 = Vec2::new(144., 128.);
@@ -73,7 +86,7 @@ fn site(i: i32, j: i32) -> Site {
     seed ^= seed >> 16;
     let district = match (i, j) {
         (_, -2) => District::Interchange,
-        (-2, 3) | (1, 2) | (3, 0) | (-4, 4) | (5, -5) | (-6, -4) | (0, -4) | (4, 4) | (-3, -1) => {
+        (2, 6) | (6, 3) | (-2, 3) | (1, 2) | (3, 0) | (-4, 4) | (5, -5) | (-6, -4) | (0, -4) | (4, 4) | (-3, -1) => {
             District::Parking
         }
         (-7..=-4, -7..=0) => District::Port,
@@ -182,6 +195,7 @@ pub(crate) fn populate(w: &mut World) {
         let s = address(id);
         street::solids(&s, w);
         architecture::solids(&s, w);
+        restaurants::solids(&s,w);
     }
     bridge::solids(w);
     coast::solids(w);
@@ -276,6 +290,7 @@ fn sector(id: usize, lod: u8) -> Mesh {
     } else {
         architecture::buildings(&s, lod, &mut m);
         street::dress(&s, lod, &mut m);
+        restaurants::build(&s,lod,&mut m);
     }
     if i == -7 || i == 6 || j == -7 || j == 6 {
         coast::build(&s, lod, &mut m);

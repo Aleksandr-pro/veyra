@@ -214,6 +214,7 @@ impl Street<'_> {
                 if self.close {
                     if let Some(m) = &mut self.mesh {
                         for i in -15..=15 {
+                            if restaurants::blocked_bay(s,i as f32*3.12,row){continue;}
                             panel(
                                 m,
                                 base + X * (i as f32 * 3.12) + Y * 0.015,
@@ -222,19 +223,23 @@ impl Street<'_> {
                                 LINE,
                             );
                         }
-                        panel(
-                            m,
-                            base - Z * (dir * 2.8) + Y * 0.014,
-                            X * 46.83,
-                            Z * 0.053,
-                            LINE,
-                        );
+                        if restaurants::index(s).is_some(){
+                            for i in -15..15 {
+                                let x=(i as f32+0.5)*3.12;
+                                if restaurants::blocked_bay(s,x,row){continue;}
+                                panel(m,base+X*x-Z*(dir*2.8)+Y*0.014,X*1.56,Z*0.053,LINE);
+                                // wheel-stop stripe, parking numbering and
+                                // the same clear central aisle as 0.9.3.
+                            }
+                        }else{
+                            panel(m,base-Z*(dir*2.8)+Y*0.014,X*46.83,Z*0.053,LINE);
+                        }
                     }
                 }
                 for i in -15..15 {
                     let chance = rng.next_f();
                     let id = (rng.next_f() * 256.) as usize;
-                    if chance < 0.133 && parked < 16 {
+                    if chance < 0.133 && parked < 16 && !restaurants::blocked_bay(s,(i as f32+0.5)*3.12,row) && !restaurants::guest_bay(s,(i as f32+0.5)*3.12,row) {
                         let p = base + X * ((i as f32 + 0.5) * 3.12);
                         let dir = if id % 4 == 1 { -dir } else { dir };
                         self.walls(p, X * 0.9, Z * 2.23);

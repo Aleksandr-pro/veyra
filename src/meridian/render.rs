@@ -31,6 +31,7 @@ pub(crate) struct Metro {
     parked:Vec<street::Parked>,
     dock_lamps:Vec<(Vec3,Vec3)>,
     crane_lamps:Vec<Vec3>,
+    restaurant_lamps:Vec<Vec3>,
     contact:Buffer,
     pub shadow_sun: Vec3,
     pub bytes: usize,
@@ -124,9 +125,10 @@ impl Metro {
         let mut dock_lamps=Vec::new();for i in 0..196{architecture::freight_lamps(&address(i),&mut dock_lamps);}
 
         let crane_lamps=coast::crane_lamps();
+        let mut restaurant_lamps=Vec::new();for k in 0..4{restaurants::fixtures(&restaurants::address_for(k),&mut restaurant_lamps);}
         let car_bytes=vehicles.iter().flatten().map(IndexedBuffer::bytes).sum::<usize>()+contact.count as usize*20;
         Self {
-            vehicles,parked,contact,sign_atlas,canopy_atlas,traffic_atlas,warehouse_relief,dock_lamps,crane_lamps,
+            vehicles,parked,contact,sign_atlas,canopy_atlas,traffic_atlas,warehouse_relief,dock_lamps,crane_lamps,restaurant_lamps,
             cells: (0..SECTORS)
                 .map(|_| Cell {
                     mesh: None,
@@ -361,6 +363,17 @@ impl Metro {
             }
         }
         glUniform4fv(p.loc(c"craneLamps[0]"),4,cranes.as_ptr().cast());
+        let mut restaurant=[Vec4::ZERO;6];let mut rdist=[100.*100.;6];
+        if weather.x<0.99||weather.y>0.01||weather.z>0.01{
+            for &pos in &self.restaurant_lamps{
+                let d=pos.xz().distance_squared(eye.xz());
+                let i=rdist.partition_point(|&v|v<d);
+                if i<6{for j in (i+1..6).rev(){rdist[j]=rdist[j-1];restaurant[j]=restaurant[j-1];}
+                    rdist[i]=d;restaurant[i]=pos.extend(1.-((d.sqrt()-74.)/26.).clamp(0.,1.));}
+            }
+        }
+        glUniform4fv(p.loc(c"restaurantLamps[0]"),6,restaurant.as_ptr().cast());
+
 
 
         let (mut calls, mut tris) = self.draw(vp, eye, pass, (pass==1).then_some(plane));

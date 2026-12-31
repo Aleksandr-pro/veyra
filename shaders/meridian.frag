@@ -12,7 +12,7 @@ flat in highp float facadeSeed;
 uniform vec4 carPaint;
 out vec4 pixel;
 uniform vec4 eye,sun,car,clipPlane,lamps[4],dyn,weather;
-uniform vec4 dockLamps[8],craneLamps[4];
+uniform vec4 dockLamps[8],craneLamps[4],restaurantLamps[6];
 uniform mat4 light,mirroredVP;
 uniform sampler2D grain,mirror,pavement,variation,groundMap,panorama,masonry,foliage,streetSigns,canopyAtlas,warehouseRelief;
 uniform sampler2DArray scans,normalMap,trafficAtlas;
@@ -846,6 +846,45 @@ void main(){
  }else if(m==134){
     albedo*=.84+.19*texture(grain,wall*3.6).r;
     rough=.79;metal=.015;
+ }else if(m>=209&&m<=215){
+    // Restaurant material families: real scanned limestone/cast finish,
+    // timber, woven cloth microstructure, brushed metal and honed paving.
+    float layer=m==209?13.:(m==210?9.:(m==212?8.:(m==215?10.:13.)));
+    vec2 coord=wall*(m==209?.74:(m==210?1.3:(m==212?1.8:.82)));
+    vec3 scan=texture(scans,vec3(coord,layer)).rgb;
+    vec3 pbr=texture(normalMap,vec3(coord,layer)).rgb;
+    float luminance=dot(scan,vec3(.22,.69,.09));
+    float macro=texture(variation,uv*.035+xyz.y*.027).r;
+    float relief=.35;
+    if(m==209){
+        float seam=1.-smoothstep(.005,.024+fp,min(abs(fract(wall.x/.95)-.5),abs(fract(wall.y/.55)-.5)));
+        albedo=base*(.77+.39*luminance)*(.92+.14*macro)*(1.-.24*seam);
+        rough=clamp(pbr.b,.53,.85);ao=.88+.12*macro;
+    }else if(m==210){
+        vec2 oak=vec2(coord.x*.42,coord.y*2.6);
+        vec3 timber=texture(scans,vec3(oak,9.)).rgb;
+        albedo=mix(base,base*(.57+1.14*dot(timber,vec3(.25,.65,.1))),.84);
+        float join=1.-smoothstep(.006,.018+fp,abs(fract(wall.x/.17)-.5));
+        albedo*=1.-join*.22;rough=.64;relief=.26;
+    }else if(m==211){
+        float weave=sin(wall.x*410.)*sin(wall.y*410.)*.5+.5;
+        weave=mix(weave,.5,smoothstep(.008,.035,fp));
+        albedo=base*(.9+.15*weave)*(.92+.13*macro);rough=.91;relief=.11;
+    }else if(m==212){
+        albedo=base*(.8+.27*luminance);metal=.64;rough=.32+.18*pbr.b;relief=.19;
+    }else if(m==213){
+        albedo=base*.16;rough=.58;
+        emission=base*(.59+1.95*dusk);relief=0.;
+    }else if(m==214){
+        albedo=base*(.66+.35*luminance);rough=.79;ao=.82;
+        emission=albedo*(.055+.61*dusk)*vec3(1.,.76,.49);relief=.14;
+    }else{
+        vec2 v=wall/vec2(.80,.62);float seam=1.-smoothstep(.009,.023+fp,min(abs(fract(v.x)-.5),abs(fract(v.y)-.5)));
+        albedo=base*(.72+.50*luminance)*(.91+.15*macro)*(1.-.31*seam);
+        film=wet*.29;rough=mix(clamp(pbr.b,.42,.88),.19,film);relief=.46;
+    }
+    vec2 nrm=(pbr.xy*2.-1.)*relief;
+    N=normalize(N+(up?vec3(nrm.x,0.,nrm.y):vec3(-N.z*nrm.x,nrm.y,N.x*nrm.x)));
  }else if(m==135){
     vec3 wood=texture(scans,vec3(wall*.51,9.)).rgb;
     vec3 bump=texture(normalMap,vec3(wall*.51,9.)).rgb;
@@ -1005,6 +1044,17 @@ void main(){
         float cone=smoothstep(.22,.71,q.y/r);
         float fall=(1.-smoothstep(12.,23.,r))*min(1.,35./(r2+2.));
         c+=vec3(1.,.87,.66)*albedo*(craneLamps[i].w*dusk*fall*cone*max(0.,dot(N,q)/r)*3.9);
+    }
+ }
+ // Local warm restaurant lights, selected from the actual fixtures.
+ // Only the nearby destination and surrounding asphalt see this loop.
+ if(restaurantLamps[0].w>0.&&dusk>.01&&dist<108.&&(m==1||m==128||(m>=209&&m<=215))){
+    for(int i=0;i<6;i++){
+      if(restaurantLamps[i].w<=0.)continue;
+      vec3 q=restaurantLamps[i].xyz-xyz;float r=length(q);
+      float cone=smoothstep(-.09,.7,q.y/max(r,.01));
+      float e=restaurantLamps[i].w*dusk*cone*(1.-smoothstep(6.,17.,r))*min(1.,22./(r*r+1.));
+      c+=vec3(1.,.78,.51)*e*(albedo+.10)*max(.10,dot(N,q)/max(r,.01))*2.1;
     }
  }
  if(film>.002&&dyn.w<.5){
