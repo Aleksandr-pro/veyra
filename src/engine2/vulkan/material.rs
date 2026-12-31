@@ -19,6 +19,11 @@ mod gpu;
 mod water;
 mod vegetation;
 mod particles;
+mod final_render;
+pub use actors::render_offscreen_final_scene;
+#[cfg(target_os="linux")]
+pub use actors::{compare_final_scenes,verify_composited_present};
+use final_render::*;
 pub use actors::render_offscreen_effect_scene;
 #[cfg(target_os="linux")]
 pub use actors::{compare_effect_scenes,capture_effect_clips};
@@ -67,6 +72,14 @@ enum Family {
     Grass,
     GrassDepth,
     Particles,
+    FinalAo,
+    FinalSummer,
+    FinalWinter,
+    FinalCopy,
+    Display,
+    Hud,
+    DecalSummer,
+    DecalWinter,
 }
 impl Family {
     fn fields(self) -> &'static [Field] {
@@ -78,6 +91,12 @@ impl Family {
             Self::Grass => layout::GRASS_FIELDS,
             Self::GrassDepth => layout::GRASS_DEPTH_FIELDS,
             Self::Particles => layout::PARTICLES_FIELDS,
+            Self::FinalAo => layout::FINAL_AO_FIELDS,
+            Self::FinalSummer => layout::FINAL_SUMMER_FIELDS,
+            Self::FinalWinter => layout::FINAL_WINTER_FIELDS,
+            Self::FinalCopy => layout::FINAL_COPY_FIELDS,
+            Self::Display => layout::DISPLAY_FIELDS,
+            Self::Hud => layout::HUD_FIELDS,
             Self::Depth => layout::DEPTH_FIELDS,
             Self::Sky => layout::SKY_FIELDS,
             Self::WinterSky => layout::WINTER_SKY_FIELDS,
@@ -96,6 +115,12 @@ impl Family {
             Self::Grass => layout::GRASS_BYTES,
             Self::GrassDepth => layout::GRASS_DEPTH_BYTES,
             Self::Particles => layout::PARTICLES_BYTES,
+            Self::FinalAo => layout::FINAL_AO_BYTES,
+            Self::FinalSummer => layout::FINAL_SUMMER_BYTES,
+            Self::FinalWinter => layout::FINAL_WINTER_BYTES,
+            Self::FinalCopy => layout::FINAL_COPY_BYTES,
+            Self::Display => layout::DISPLAY_BYTES,
+            Self::Hud => layout::HUD_BYTES,
             Self::Depth => layout::DEPTH_BYTES,
             Self::Sky => layout::SKY_BYTES,
             Self::WinterSky => layout::WINTER_SKY_BYTES,
@@ -114,6 +139,12 @@ impl Family {
             Self::Grass => layout::GRASS_SAMPLERS,
             Self::GrassDepth => layout::GRASS_DEPTH_SAMPLERS,
             Self::Particles => layout::PARTICLES_SAMPLERS,
+            Self::FinalAo => layout::FINAL_AO_SAMPLERS,
+            Self::FinalSummer => layout::FINAL_SUMMER_SAMPLERS,
+            Self::FinalWinter => layout::FINAL_WINTER_SAMPLERS,
+            Self::FinalCopy => layout::FINAL_COPY_SAMPLERS,
+            Self::Display => layout::DISPLAY_SAMPLERS,
+            Self::Hud => layout::HUD_SAMPLERS,
             Self::Depth => layout::DEPTH_SAMPLERS,
             Self::Sky => layout::SKY_SAMPLERS,
             Self::WinterSky => layout::WINTER_SKY_SAMPLERS,
@@ -126,11 +157,11 @@ impl Family {
     fn spirv(self) -> (&'static [u8], &'static [u8]) {
         let w = include_bytes!("material_shaders/world.vert.spv.zlib");
         match self {
-            Self::Summer => (
+            Self::Summer | Self::DecalSummer => (
                 w,
                 include_bytes!("material_shaders/world_summer.frag.spv.zlib"),
             ),
-            Self::Winter => (w, include_bytes!("material_shaders/world.frag.spv.zlib")),
+            Self::Winter | Self::DecalWinter => (w, include_bytes!("material_shaders/world.frag.spv.zlib")),
             Self::City | Self::CityContact => (
                 include_bytes!("material_shaders/meridian.vert.spv.zlib"),
                 include_bytes!("material_shaders/meridian.frag.spv.zlib"),
@@ -167,6 +198,12 @@ impl Family {
                 include_bytes!("material_shaders/actor_depth.vert.spv.zlib"),
                 include_bytes!("material_shaders/actor_depth.frag.spv.zlib"),
             ),
+            Self::FinalAo => (include_bytes!("material_shaders/final_ao_triangle.vert.spv.zlib"),include_bytes!("material_shaders/winter_ao.frag.spv.zlib")),
+            Self::FinalSummer => (include_bytes!("material_shaders/final_summer_triangle.vert.spv.zlib"),include_bytes!("material_shaders/present.frag.spv.zlib")),
+            Self::FinalWinter => (include_bytes!("material_shaders/final_winter_triangle.vert.spv.zlib"),include_bytes!("material_shaders/present_winter.frag.spv.zlib")),
+            Self::FinalCopy => (include_bytes!("material_shaders/final_copy_triangle.vert.spv.zlib"),include_bytes!("material_shaders/final_copy.frag.spv.zlib")),
+            Self::Display => (include_bytes!("material_shaders/display_triangle.vert.spv.zlib"),include_bytes!("material_shaders/display_present.frag.spv.zlib")),
+            Self::Hud => (include_bytes!("material_shaders/hud.vert.spv.zlib"),include_bytes!("material_shaders/hud.frag.spv.zlib")),
             Self::Particles => (include_bytes!("material_shaders/effect_particles.vert.spv.zlib"),include_bytes!("material_shaders/effect_particles.frag.spv.zlib")),
             Self::GrassDepth => (include_bytes!("material_shaders/grass_depth_botanical_grass.vert.spv.zlib"),include_bytes!("material_shaders/grass_depth_actor_depth.frag.spv.zlib")),
             Self::Grass => (include_bytes!("material_shaders/botanical_grass.vert.spv.zlib"),include_bytes!("material_shaders/botanical_grass.frag.spv.zlib")),
@@ -180,8 +217,8 @@ impl Family {
     fn gles(self) -> (&'static str, &'static str) {
         let w = include_str!("../../../shaders/world.vert");
         match self {
-            Self::Summer => (w, include_str!("../../../shaders/world_summer.frag")),
-            Self::Winter => (w, include_str!("../../../shaders/world.frag")),
+            Self::Summer | Self::DecalSummer => (w, include_str!("../../../shaders/world_summer.frag")),
+            Self::Winter | Self::DecalWinter => (w, include_str!("../../../shaders/world.frag")),
             Self::City | Self::CityContact => (
                 include_str!("../../../shaders/meridian.vert"),
                 include_str!("../../../shaders/meridian.frag"),
@@ -218,6 +255,12 @@ impl Family {
                 include_str!("../../../shaders/actor_depth.vert"),
                 include_str!("../../../shaders/actor_depth.frag"),
             ),
+            Self::FinalAo => (include_str!("../../../shaders/triangle.vert"),include_str!("../../../shaders/winter_ao.frag")),
+            Self::FinalSummer => (include_str!("../../../shaders/triangle.vert"),include_str!("../../../shaders/present.frag")),
+            Self::FinalWinter => (include_str!("../../../shaders/triangle.vert"),include_str!("../../../shaders/present_winter.frag")),
+            Self::FinalCopy => (include_str!("../../../shaders/triangle.vert"),include_str!("../../../shaders/final_copy.frag")),
+            Self::Display => (include_str!("../../../shaders/triangle.vert"),include_str!("../../../shaders/display_present.frag")),
+            Self::Hud => (include_str!("../../../shaders/hud.vert"),include_str!("../../../shaders/hud.frag")),
             Self::Particles => (include_str!("../../../shaders/effect_particles.vert"),include_str!("../../../shaders/effect_particles.frag")),
             Self::GrassDepth => (include_str!("../../../shaders/botanical_grass.vert"),include_str!("../../../shaders/actor_depth.frag")),
             Self::Grass => (include_str!("../../../shaders/botanical_grass.vert"),include_str!("../../../shaders/botanical_grass.frag")),

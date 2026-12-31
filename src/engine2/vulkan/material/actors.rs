@@ -1818,3 +1818,451 @@ pub extern "C" fn veyra_effect_lab_probe(scene_index: u32) -> i32 {
         _ => -1,
     }
 }
+
+fn render_final_batch(
+    only: Option<usize>,
+    mut output: impl FnMut(&str, &str, &[u8]) -> LabResult<()>,
+) -> LabResult<Vec<u8>> {
+    use particles::System;
+    let ctx = Context::new()?;
+    let mut game = crate::Game::new();
+    let mut map = game.first_map.take().ok_or("missing map")?;
+    let _ = vegetation::shape_canopies(&mut map);
+    let prepared = indexed::prepare(map, false);
+    let surfaces = SurfaceGeometry::new();
+    let geometry = ActorGeometry::new();
+    let parked = crate::meridian::engine2_parked();
+    let mut vk = gpu::MaterialRenderer::with_final(&ctx)?;
+    vk.enable_surfaces(&game.world, &surfaces)?;
+    vk.enable_actors(&geometry)?;
+    vk.enable_grass()?;
+    vk.enable_particles()?;
+    vk.enable_decals()?;
+    let grass = GrassScene::new(&prepared.meadow);
+    let common = vk.mesh(&prepared.geometry)?;
+    #[cfg(target_os = "linux")]
+    let mut reference = if only.is_none() || std::env::var_os("VEYRA_FINAL_REFERENCE").is_some() {
+        Some(gles::FinalReference::new()?)
+    } else {
+        None
+    };
+    let mut last = vec![];
+    for (index, case) in effect_scenes().into_iter().enumerate() {
+        if only.is_some_and(|i| i != index) {
+            continue;
+        }
+        setup_effect_drive(&mut game, case);
+        game.quality = if index == 4 || index == 6 {
+            0
+        } else if index == 2 {
+            1
+        } else {
+            2
+        };
+        // Exact Android layout normalization, source HUD and touch targets.
+        game.unit = (HEIGHT as f32 / 720.).min(WIDTH as f32 / 1040.);
+        game.layout = glam::vec2(WIDTH as f32, HEIGHT as f32) / game.unit;
+        game.stats = false;
+        let mut fx = System::default();
+        for tick in 0..=case.samples[3] {
+            effect_controls(&mut game, case.drive, tick);
+            let before = game.clock;
+            game.advance(crate::physics::DT);
+            if game.clock > before {
+                fx.tick(&game.world, &game.car, game.climate);
+            }
+        }
+        let (v, s) = snapshot(
+            &game,
+            case.scene.name,
+            case.scene.family,
+            case.scene.weather,
+            &parked,
+        );
+        let city;
+        let (g, candidates, distances) = if v.family == Family::City {
+            city = crate::meridian::engine2_opaque_geometry_botanical(v.eye, true);
+            (&city.0, city.1, city.2)
+        } else {
+            (
+                &prepared.geometry,
+                world_candidates(&prepared, v, false),
+                vec![],
+            )
+        };
+        let shadows = if v.family == Family::City {
+            candidates.clone()
+        } else {
+            world_candidates(&prepared, v, true)
+        };
+        let city_gpu;
+        let mesh = if v.family == Family::City {
+            city_gpu = vk.mesh(g)?;
+            &city_gpu
+        } else {
+            &common
+        };
+        let plan = FramePlan::for_car(
+            &game.world,
+            &prepared,
+            &surfaces,
+            v,
+            &candidates,
+            &distances,
+            Some(&s.car),
+        );
+        let passes = ActorPasses::new(&plan, &s, &geometry);
+        vk.set_grass(&grass.frame(&plan))?;
+        vk.set_particles(&fx.frame(&plan))?;
+        let decals = DecalFrame::from_game(&game, &plan);
+        let mut no_decals = DecalFrame::from_game(&game, &plan);
+        no_decals.vertices.clear();
+        vk.set_decals(&no_decals)?;
+        vk.set_final(&FinalFrame::from_game(
+            &game, &plan, WIDTH, HEIGHT, false, false,
+        ))?;
+        let raw_without =
+            vk.render_actor_frame(mesh, &candidates, &shadows, &plan, &passes, true)?;
+        output(v.name, "raw-no-decals", &raw_without)?;
+        vk.set_decals(&decals)?;
+        let raw = vk.render_actor_frame(mesh, &candidates, &shadows, &plan, &passes, true)?;
+        output(v.name, "raw", &raw)?;
+        let decal_changed = raw
+            .chunks_exact(4)
+            .zip(raw_without.chunks_exact(4))
+            .filter(|(a, b)| a[..3] != b[..3])
+            .count();
+        #[cfg(target_os = "linux")]
+        let depth = if reference.is_some() {
+            vk.read_final_depth()?
+        } else {
+            vec![]
+        };
+        #[cfg(target_os = "linux")]
+        if !depth.is_empty() {
+            println!(
+                "FINAL_DEPTH {} min={} max={} far={}",
+                v.name,
+                depth.iter().copied().fold(1., f32::min),
+                depth.iter().copied().fold(0., f32::max),
+                depth.iter().filter(|&&x| x > 0.99999).count()
+            );
+        }
+        let mut post = FinalFrame::from_game(&game, &plan, WIDTH, HEIGHT, true, false);
+        vk.set_final(&post)?;
+        let graded = vk.render_actor_frame(mesh, &candidates, &shadows, &plan, &passes, true)?;
+        output(v.name, "post", &graded)?;
+        #[cfg(target_os = "linux")]
+        if let Some(gl) = reference.as_mut() {
+            let a = gl.compose(&raw, &depth, &post)?;
+            output(v.name, "post-reference", &a)?;
+            final_compare(v.name, "post", &a, &graded)?;
+        }
+        let ui = FinalFrame::from_game(&game, &plan, WIDTH, HEIGHT, true, true);
+        vk.set_final(&ui)?;
+        let final_pixels =
+            vk.render_actor_frame(mesh, &candidates, &shadows, &plan, &passes, true)?;
+        let repeated = vk.render_actor_frame(mesh, &candidates, &shadows, &plan, &passes, true)?;
+        if final_pixels != repeated {
+            return Err(format!("{} non-deterministic final frame", v.name));
+        }
+        output(v.name, "gameplay", &final_pixels)?;
+        let hud_changed = final_pixels
+            .chunks_exact(4)
+            .zip(graded.chunks_exact(4))
+            .filter(|(a, b)| a[..3] != b[..3])
+            .count();
+        let post_changed = graded
+            .chunks_exact(4)
+            .zip(raw.chunks_exact(4))
+            .filter(|(a, b)| a[..3] != b[..3])
+            .count();
+        println!("FINAL {} quality={} ao={} hud_vertices={} hud_changed={} post_changed={} decal_vertices={} decal_changed={}",v.name,game.quality,ui.use_ao,ui.vertices.len(),hud_changed,post_changed,decals.vertices.len(),decal_changed);
+        if hud_changed < 1000 || post_changed < 1000 || ui.vertices.is_empty() {
+            return Err("missing final effects or HUD".into());
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(gl) = reference.as_mut() {
+            let a = gl.compose(&raw, &depth, &ui)?;
+            final_compare(v.name, "gameplay", &a, &final_pixels)?;
+            output(v.name, "gameplay-reference", &a)?;
+        }
+        // All original player-facing screens that share the HUD draws, with
+        // no new layout or interaction implementation.
+        let pages: &[&str] = match index {
+            0 => &["pause", "controls", "map", "arrows"],
+            8 => &["garage"],
+            _ => &[],
+        };
+        for &page in pages {
+            game.paused =
+                page == "pause" || page == "controls" || page == "map" || page == "garage";
+            game.map_open = page == "map";
+            game.controls_open = page == "controls";
+            game.garage_menu = page == "garage";
+            game.wheel_controls = page != "arrows";
+            post = FinalFrame::from_game(&game, &plan, WIDTH, HEIGHT, true, true);
+            vk.set_final(&post)?;
+            let pixels =
+                vk.render_actor_frame(mesh, &candidates, &shadows, &plan, &passes, true)?;
+            output(v.name, page, &pixels)?;
+            #[cfg(target_os = "linux")]
+            if let Some(gl) = reference.as_mut() {
+                let a = gl.compose(&raw, &depth, &post)?;
+                final_compare(v.name, page, &a, &pixels)?;
+                output(v.name, &format!("{page}-reference"), &a)?;
+            }
+            println!("FINAL_UI {page} vertices={}", post.vertices.len());
+        }
+        game.paused = false;
+        game.map_open = false;
+        game.controls_open = false;
+        game.garage_menu = false;
+        game.wheel_controls = true;
+        last = final_pixels;
+    }
+    if last.is_empty() {
+        return Err("invalid final scene".into());
+    }
+    Ok(last)
+}
+#[cfg(target_os = "linux")]
+fn final_compare(scene: &str, pass: &str, a: &[u8], b: &[u8]) -> LabResult<()> {
+    let mut sum = 0u64;
+    let (mut good8, mut good32) = (0usize, 0usize);
+    for (x, y) in a.chunks_exact(4).zip(b.chunks_exact(4)) {
+        let d = [
+            x[0].abs_diff(y[0]),
+            x[1].abs_diff(y[1]),
+            x[2].abs_diff(y[2]),
+        ];
+        sum += d.iter().map(|&v| v as u64).sum::<u64>();
+        good8 += usize::from(d.iter().all(|&v| v <= 8));
+        good32 += usize::from(d.iter().all(|&v| v <= 32));
+    }
+    let n = (WIDTH * HEIGHT) as f64;
+    let mean = sum as f64 / (n * 3.);
+    let p8 = 100. * good8 as f64 / n;
+    let p32 = 100. * good32 as f64 / n;
+    println!("FINAL_PARITY {scene} {pass} mean={mean:.6} within8={p8:.6} within32={p32:.6}");
+    if mean > 1.25 || p8 < 97. || p32 < 99.5 {
+        return Err(format!("{scene} {pass} final parity outside tolerance"));
+    }
+    Ok(())
+}
+pub fn render_offscreen_final_scene(index: usize) -> LabResult<Vec<u8>> {
+    render_final_batch(Some(index), |_, _, _| Ok(()))
+}
+#[cfg(target_os = "linux")]
+pub fn compare_final_scenes(output: &std::path::Path, only: Option<usize>) -> LabResult<usize> {
+    std::fs::create_dir_all(output).map_err(err)?;
+    render_final_batch(only, |name, kind, pixels| {
+        write_ppm(&output.join(format!("{name}-{kind}.ppm")), pixels)
+    })?;
+    Ok(if only.is_some() {
+        1
+    } else {
+        effect_scenes().len()
+    })
+}
+#[cfg(all(target_os = "android", feature = "android-vulkan-material-lab"))]
+#[no_mangle]
+pub extern "C" fn veyra_final_lab_probe(scene_index: u32) -> i32 {
+    match std::panic::catch_unwind(|| render_offscreen_final_scene(scene_index as usize)) {
+        Ok(Ok(p)) if p.len() == (WIDTH * HEIGHT * 4) as usize => 0,
+        _ => -1,
+    }
+}
+
+/// Actual acquired swapchain presentation from the same game state, with the
+/// world, reflections, shadows, vehicles, botanical, particles, marks,
+/// postprocess and source HUD in one graphics submission. No CPU readback.
+fn run_composited_present(
+    ctx: &Context,
+    requested: vk::Extent2D,
+    scenes_to_visit: &[usize],
+    frames_per_scene: usize,
+) -> LabResult<super::super::wsi::PresentStats> {
+    use super::super::wsi::{FrameOutcome, Presenter};
+    let mut game = crate::Game::new();
+    let mut map = game.first_map.take().ok_or("missing map")?;
+    vegetation::shape_canopies(&mut map);
+    let prepared = indexed::prepare(map, false);
+    let surfaces = SurfaceGeometry::new();
+    let geometry = ActorGeometry::new();
+    let parked = crate::meridian::engine2_parked();
+    let mut vk = gpu::MaterialRenderer::with_final(ctx)?;
+    vk.enable_surfaces(&game.world, &surfaces)?;
+    vk.enable_actors(&geometry)?;
+    vk.enable_grass()?;
+    vk.enable_particles()?;
+    vk.enable_decals()?;
+    let grass = GrassScene::new(&prepared.meadow);
+    let common = vk.mesh(&prepared.geometry)?;
+    let mut retained_city = Vec::new();
+    let mut display = vk.display()?;
+    let mut presenter = Presenter::for_renderer(ctx)?;
+    let settle = |p: &mut Presenter<'_>| -> LabResult<()> {
+        for _ in 0..300 {
+            if p.wait_renderer_ready()? {
+                return Ok(());
+            }
+        }
+        Err("renderer fence did not complete".into())
+    };
+    let result = (|| -> LabResult<super::super::wsi::PresentStats> {
+        for (i, &index) in scenes_to_visit.iter().enumerate() {
+            settle(&mut presenter)?;
+            let case = *effect_scenes().get(index).ok_or("invalid live scene")?;
+            setup_effect_drive(&mut game, case);
+            game.quality = 2;
+            game.unit = (HEIGHT as f32 / 720.).min(WIDTH as f32 / 1040.);
+            game.layout = glam::vec2(WIDTH as f32, HEIGHT as f32) / game.unit;
+            let mut effects = particles::System::default();
+            for tick in 0..60 {
+                effect_controls(&mut game, case.drive, tick);
+                game.advance(crate::physics::DT);
+                effects.tick(&game.world, &game.car, game.climate);
+            }
+            let (v, _) = snapshot(
+                &game,
+                case.scene.name,
+                case.scene.family,
+                case.scene.weather,
+                &parked,
+            );
+            let city;
+            let (mesh, city_ranges, distances) = if v.family == Family::City {
+                city = crate::meridian::engine2_opaque_geometry_botanical(v.eye, true);
+                retained_city.push(vk.mesh(&city.0)?);
+                (retained_city.last().unwrap(), city.1, city.2)
+            } else {
+                (&common, vec![], vec![])
+            };
+            let prior = presenter.stats.presented;
+            for frame in 0..frames_per_scene {
+                settle(&mut presenter)?;
+                for t in 0..4 {
+                    let tick = 60 + frame * 4 + t;
+                    effect_controls(&mut game, case.drive, tick);
+                    game.advance(crate::physics::DT);
+                    effects.tick(&game.world, &game.car, game.climate);
+                }
+                let (v, s) = snapshot(
+                    &game,
+                    case.scene.name,
+                    case.scene.family,
+                    case.scene.weather,
+                    &parked,
+                );
+                let candidates = if v.family == Family::City {
+                    city_ranges.clone()
+                } else {
+                    world_candidates(&prepared, v, false)
+                };
+                let shadows = if v.family == Family::City {
+                    candidates.clone()
+                } else {
+                    world_candidates(&prepared, v, true)
+                };
+                let plan = FramePlan::for_car(
+                    &game.world,
+                    &prepared,
+                    &surfaces,
+                    v,
+                    &candidates,
+                    &distances,
+                    Some(&s.car),
+                );
+                let actors = ActorPasses::new(&plan, &s, &geometry);
+                vk.set_grass(&grass.frame(&plan))?;
+                vk.set_particles(&effects.frame(&plan))?;
+                vk.set_decals(&DecalFrame::from_game(&game, &plan))?;
+                // Source menu appears and disappears in the same live
+                // presentation path, preserving all world/render state.
+                game.paused = frame == frames_per_scene.saturating_sub(2);
+                vk.set_final(&FinalFrame::from_game(
+                    &game, &plan, WIDTH, HEIGHT, true, true,
+                ))?;
+                game.paused = false;
+                let mut submitted = false;
+                for _ in 0..5 {
+                    let outcome = vk.present_actor_frame(
+                        mesh,
+                        &candidates,
+                        &shadows,
+                        &plan,
+                        &actors,
+                        &mut presenter,
+                        &mut display,
+                        requested,
+                    )?;
+                    match outcome {
+                        FrameOutcome::Presented { .. } => {
+                            submitted = true;
+                            break;
+                        }
+                        FrameOutcome::Rebuild | FrameOutcome::Deferred => {
+                            settle(&mut presenter)?;
+                        }
+                    }
+                }
+                if !submitted {
+                    return Err("could not present composed world frame".into());
+                }
+            }
+            settle(&mut presenter)?;
+            // Recreation and suspend/resume are actual WSI operations
+            // rather than a mock to assert resource lifetime separation.
+            if i + 1 < scenes_to_visit.len() {
+                presenter.suspend()?;
+                presenter.resume();
+            }
+            println!(
+                "FINAL_WSI {} presents={} total={}",
+                case.scene.name,
+                presenter.stats.presented - prior,
+                presenter.stats.presented
+            );
+        }
+        Ok(presenter.stats)
+    })();
+    drop(presenter); // retire all in-flight GPU work before borrowed assets
+    result
+}
+#[cfg(target_os = "linux")]
+pub fn verify_composited_present() -> LabResult<super::super::wsi::PresentStats> {
+    let ctx = Context::headless_present()?;
+    run_composited_present(
+        &ctx,
+        vk::Extent2D {
+            width: 960,
+            height: 540,
+        },
+        &[0, 3, 5, 7],
+        4,
+    )
+}
+#[cfg(all(target_os = "android", feature = "android-vulkan-material-lab"))]
+#[no_mangle]
+pub unsafe extern "C" fn veyra_composited_wsi_lab_probe(
+    window: *mut std::ffi::c_void,
+    w: u32,
+    h: u32,
+) -> i32 {
+    match std::panic::catch_unwind(|| {
+        let ctx = Context::android_present(window)?;
+        run_composited_present(
+            &ctx,
+            vk::Extent2D {
+                width: w,
+                height: h,
+            },
+            &[0, 3, 5, 7],
+            4,
+        )
+    }) {
+        Ok(Ok(stats)) if stats.presented == 16 => 0,
+        _ => -1,
+    }
+}

@@ -265,3 +265,23 @@ mod tests {
         fx.mesh(Vec3::Z);assert!(fx.mesh.0.iter().all(|p|p.p.iter().all(|x|x.is_finite())));
     }
 }
+
+// Exact original mark material/geometry stream, excluding legacy puff/flake
+// geometry because Engine 2 has its own physical particle system. Existing
+// gameplay continues to use mesh_quality as before.
+#[cfg(feature="vulkan-lab")]
+impl Effects{
+    pub(crate) fn engine2_marks(&self)->Mesh{
+        let mut mesh=Mesh::default();
+        for mark in &self.marks{
+            let fade=smooth(mark.life/(mark.total*0.19));
+            let alpha=(mark.amount*if mark.snow{176.}else if mark.soil{102.}else{143.}*fade).clamp(0.,255.)as u32;
+            let color=if mark.snow{(105<<24)|(alpha<<16)|((mark.mud.clamp(0.,1.)*255.)as u32)<<8}
+                else if mark.soil{(44<<24)|(alpha<<16)|((mark.mud.clamp(0.,1.)*255.)as u32)<<8}
+                else{TIREMARK|(alpha<<16)};
+            if mark.snow{mesh.smooth(mark.corners,[-Vec3::X-Vec3::Y,Vec3::X-Vec3::Y,Vec3::X+Vec3::Y,-Vec3::X+Vec3::Y],color);}
+            else{mesh.smooth(mark.corners,[Vec3::Y;4],color);}
+        }
+        mesh
+    }
+}

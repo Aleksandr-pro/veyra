@@ -1,8 +1,11 @@
 use super::super::Buffer;
 use super::*;
 mod actors_gpu;
+mod final_gpu;
 mod surfaces;
+use super::super::wsi::{FrameOutcome, Presenter};
 use actors_gpu::ActorGpu;
+use final_gpu::{DisplayGpu, FinalGpu};
 use surfaces::SurfaceGpu;
 
 struct Immediate<'a> {
@@ -766,6 +769,23 @@ impl<'a> Bank<'a> {
         }
         Ok(())
     }
+    fn add_final_sources(&mut self, ctx: &'a Context, upload: &mut Upload<'a>) -> LabResult<()> {
+        let source = LabTexture {
+            width: 1024,
+            height: 384,
+            layers: 1,
+            channels: 1,
+            array: false,
+            repeat_x: false,
+            repeat_y: false,
+            bytes: include_bytes!("../../../../assets/inter.r8").to_vec(),
+        };
+        let t = Image::texture(ctx, &mut upload.0, &source)?;
+        self.decoded_bytes += source.bytes.len();
+        self.resident_bytes += t.allocation_bytes;
+        self.images.insert("uiAtlas", t);
+        Ok(())
+    }
     fn add_actor_sources(&mut self, ctx: &'a Context, upload: &mut Upload<'a>) -> LabResult<()> {
         let src = crate::materials::lab_texture("pbrMap").ok_or("missing authored X6 maps")?;
         let t = Image::texture(ctx, &mut upload.0, &src)?;
@@ -844,6 +864,15 @@ impl<'a> Target<'a> {
         Self::with_sampling(ctx, w, h, false)
     }
     fn with_sampling(ctx: &'a Context, w: u32, h: u32, sampled: bool) -> LabResult<Self> {
+        Self::with_flags(ctx, w, h, sampled, false)
+    }
+    fn with_flags(
+        ctx: &'a Context,
+        w: u32,
+        h: u32,
+        sampled: bool,
+        depth_sampled: bool,
+    ) -> LabResult<Self> {
         let mut color = Image::new(
             ctx,
             w,
@@ -882,10 +911,17 @@ impl<'a> Target<'a> {
                     .instance
                     .get_physical_device_format_properties(ctx.physical, f)
                     .optimal_tiling_features
-                    .contains(vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT)
+                    .contains(
+                        vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT
+                            | if depth_sampled {
+                                vk::FormatFeatureFlags::SAMPLED_IMAGE
+                            } else {
+                                vk::FormatFeatureFlags::empty()
+                            },
+                    )
             })
             .ok_or("no compatible depth attachment")?;
-        let depth = Image::new(
+        let mut depth = Image::new(
             ctx,
             w,
             h,
@@ -894,8 +930,27 @@ impl<'a> Target<'a> {
             false,
             depth_format,
             vk::ImageAspectFlags::DEPTH,
-            vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
+            vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT
+                | if depth_sampled {
+                    vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_SRC
+                } else {
+                    vk::ImageUsageFlags::empty()
+                },
         )?;
+        if depth_sampled {
+            depth.sampler = unsafe {
+                ctx.device
+                    .create_sampler(
+                        &vk::SamplerCreateInfo::default()
+                            .mag_filter(vk::Filter::NEAREST)
+                            .min_filter(vk::Filter::NEAREST)
+                            .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+                            .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE),
+                        None,
+                    )
+                    .map_err(err)?
+            };
+        }
         let d = &ctx.device;
         let mut t = Self {
             d,
@@ -923,9 +978,17 @@ impl<'a> Target<'a> {
                     .format(t.depth.format)
                     .samples(vk::SampleCountFlags::TYPE_1)
                     .load_op(vk::AttachmentLoadOp::CLEAR)
-                    .store_op(vk::AttachmentStoreOp::DONT_CARE)
+                    .store_op(if depth_sampled {
+                        vk::AttachmentStoreOp::STORE
+                    } else {
+                        vk::AttachmentStoreOp::DONT_CARE
+                    })
                     .initial_layout(vk::ImageLayout::UNDEFINED)
-                    .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL),
+                    .final_layout(if depth_sampled {
+                        vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                    } else {
+                        vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+                    }),
             ];
             let color = [vk::AttachmentReference {
                 attachment: 0,
@@ -955,6 +1018,17 @@ impl<'a> Target<'a> {
                 } else {
                     A::TRANSFER_READ
                 })];
+            if depth_sampled {
+                deps.push(
+                    vk::SubpassDependency::default()
+                        .src_subpass(0)
+                        .dst_subpass(vk::SUBPASS_EXTERNAL)
+                        .src_stage_mask(S::EARLY_FRAGMENT_TESTS | S::LATE_FRAGMENT_TESTS)
+                        .dst_stage_mask(S::FRAGMENT_SHADER)
+                        .src_access_mask(A::DEPTH_STENCIL_ATTACHMENT_WRITE)
+                        .dst_access_mask(A::SHADER_READ),
+                );
+            }
             if sampled {
                 deps.push(
                     vk::SubpassDependency::default()
@@ -1288,7 +1362,18 @@ impl<'a> Pipeline<'a> {
             let imgs = family
                 .samplers()
                 .iter()
-                .map(|n| bank.desc(n))
+                .map(|n| {
+                    if family == Family::Hud && *n == "atlas" {
+                        bank.desc("uiAtlas")
+                    } else if matches!(
+                        *n,
+                        "scene" | "ambientOcclusion" | "sceneDepth" | "scenePreview"
+                    ) {
+                        bank.desc("grain")
+                    } else {
+                        bank.desc(n)
+                    }
+                })
                 .collect::<Vec<_>>();
             let mut writes = vec![vk::WriteDescriptorSet::default()
                 .dst_set(p.set)
@@ -1387,13 +1472,37 @@ impl<'a> Pipeline<'a> {
                 format: vk::Format::R32G32B32A32_SFLOAT,
                 offset: i * 16,
             });
-            let fullscreen = matches!(family, Family::Sky | Family::WinterSky);
+            let hud_attributes = [
+                vk::VertexInputAttributeDescription {
+                    location: 0,
+                    binding: 0,
+                    format: vk::Format::R32G32B32A32_SFLOAT,
+                    offset: 0,
+                },
+                vk::VertexInputAttributeDescription {
+                    location: 1,
+                    binding: 0,
+                    format: vk::Format::R8G8B8A8_UNORM,
+                    offset: 16,
+                },
+            ];
+            let post = matches!(
+                family,
+                Family::FinalAo
+                    | Family::FinalSummer
+                    | Family::FinalWinter
+                    | Family::FinalCopy
+                    | Family::Display
+            );
+            let fullscreen = post || matches!(family, Family::Sky | Family::WinterSky);
             let vi = if fullscreen {
                 vk::PipelineVertexInputStateCreateInfo::default()
             } else {
                 vk::PipelineVertexInputStateCreateInfo::default()
                     .vertex_binding_descriptions(&binding)
-                    .vertex_attribute_descriptions(if family == Family::Particles {
+                    .vertex_attribute_descriptions(if family == Family::Hud {
+                        &hud_attributes[..]
+                    } else if family == Family::Particles {
                         &particle_attributes[..]
                     } else if matches!(family, Family::SeaSummer | Family::SeaWinter) {
                         &a[..1]
@@ -1428,12 +1537,17 @@ impl<'a> Pipeline<'a> {
             let samples = vk::PipelineMultisampleStateCreateInfo::default()
                 .rasterization_samples(vk::SampleCountFlags::TYPE_1);
             let depth = vk::PipelineDepthStencilStateCreateInfo::default()
-                .depth_test_enable(true)
+                .depth_test_enable(!post && family != Family::Hud)
                 .depth_write_enable(
                     !fullscreen
+                        && family != Family::Hud
                         && !matches!(
                             family,
-                            Family::Glass | Family::CityContact | Family::Particles
+                            Family::Glass
+                                | Family::CityContact
+                                | Family::Particles
+                                | Family::DecalSummer
+                                | Family::DecalWinter
                         ),
                 )
                 .depth_compare_op(vk::CompareOp::LESS_OR_EQUAL);
@@ -1441,7 +1555,12 @@ impl<'a> Pipeline<'a> {
                 .color_write_mask(vk::ColorComponentFlags::RGBA)
                 .blend_enable(matches!(
                     family,
-                    Family::Glass | Family::CityContact | Family::Particles
+                    Family::Glass
+                        | Family::CityContact
+                        | Family::Particles
+                        | Family::Hud
+                        | Family::DecalSummer
+                        | Family::DecalWinter
                 ))
                 .src_color_blend_factor(if family == Family::Particles {
                     vk::BlendFactor::ONE
@@ -1504,6 +1623,12 @@ struct ShadowKey {
     light: [f32; 16],
     candidates: Vec<Candidate>,
 }
+struct LivePresent<'b, 'a> {
+    presenter: &'b mut Presenter<'a>,
+    display: &'b mut DisplayGpu<'a>,
+    extent: vk::Extent2D,
+    outcome: &'b mut Option<FrameOutcome>,
+}
 pub(super) struct MaterialRenderer<'a> {
     ctx: &'a Context,
     target: Target<'a>,
@@ -1521,6 +1646,8 @@ pub(super) struct MaterialRenderer<'a> {
     actors: Option<ActorGpu<'a>>,
     grass: Option<GrassGpu<'a>>,
     particles: Option<ParticleGpu<'a>>,
+    final_gpu: Option<FinalGpu<'a>>,
+    decals: Option<DecalGpu<'a>>,
     bank: Bank<'a>,
     pipelines: Vec<Pipeline<'a>>,
     readback: Buffer<'a>,
@@ -1532,14 +1659,30 @@ impl<'a> MaterialRenderer<'a> {
         Self::with_botanical(ctx, false)
     }
     pub(super) fn with_botanical(ctx: &'a Context, botanical: bool) -> LabResult<Self> {
+        Self::with_options(ctx, botanical, false)
+    }
+    pub(super) fn with_final(ctx: &'a Context) -> LabResult<Self> {
+        Self::with_options(ctx, true, true)
+    }
+    fn with_options(ctx: &'a Context, botanical: bool, final_render: bool) -> LabResult<Self> {
         let mut upload = Upload::new(ctx)?;
-        let target = Target::new(ctx, WIDTH, HEIGHT)?;
+        let target = if final_render {
+            Target::with_flags(ctx, WIDTH, HEIGHT, true, true)?
+        } else {
+            Target::new(ctx, WIDTH, HEIGHT)?
+        };
         let uniform = Buffer::new(
             ctx,
             layout::CITY_BYTES.max(layout::WORLD_BYTES) as u64,
             vk::BufferUsageFlags::UNIFORM_BUFFER,
         )?;
-        let bank = Bank::new(ctx, &mut upload, botanical)?;
+        let mut bank = Bank::new(ctx, &mut upload, botanical)?;
+        let final_gpu = if final_render {
+            bank.add_final_sources(ctx, &mut upload)?;
+            Some(FinalGpu::new(ctx, &bank, &target)?)
+        } else {
+            None
+        };
         println!("Device-local source textures: {} decoded original bytes, {} unique images, {} allocated bytes",bank.decoded_bytes,bank.images.len(),bank.resident_bytes);
         let pipelines = [Family::Summer, Family::Winter, Family::City]
             .into_iter()
@@ -1591,6 +1734,8 @@ impl<'a> MaterialRenderer<'a> {
             actors: None,
             grass: None,
             particles: None,
+            final_gpu,
+            decals: None,
             bank,
             pipelines,
             readback,
@@ -1629,6 +1774,109 @@ impl<'a> MaterialRenderer<'a> {
             geometry,
         )?);
         Ok(())
+    }
+    // Linux reference diagnostic only. Runtime composition samples the real
+    // depth image directly and never invokes this readback.
+    #[cfg(target_os = "linux")]
+    pub(super) fn read_final_depth(&mut self) -> LabResult<Vec<f32>> {
+        if self.final_gpu.is_none() {
+            return Err("sampled scene depth not initialized".into());
+        }
+        let depth = &self.target.depth;
+        let d = &self.ctx.device;
+        use vk::{AccessFlags as A, ImageLayout as L, PipelineStageFlags as S};
+        self.upload.0.run(|cmd| unsafe {
+            depth.barrier(
+                cmd,
+                0,
+                1,
+                L::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                L::TRANSFER_SRC_OPTIMAL,
+                S::FRAGMENT_SHADER | S::EARLY_FRAGMENT_TESTS | S::LATE_FRAGMENT_TESTS,
+                S::TRANSFER,
+                A::SHADER_READ | A::DEPTH_STENCIL_ATTACHMENT_WRITE,
+                A::TRANSFER_READ,
+            );
+            let r = [vk::BufferImageCopy::default()
+                .image_subresource(depth.levels(0))
+                .image_extent(vk::Extent3D {
+                    width: WIDTH,
+                    height: HEIGHT,
+                    depth: 1,
+                })];
+            d.cmd_copy_image_to_buffer(
+                cmd,
+                depth.image,
+                L::TRANSFER_SRC_OPTIMAL,
+                self.readback.handle,
+                &r,
+            );
+            depth.barrier(
+                cmd,
+                0,
+                1,
+                L::TRANSFER_SRC_OPTIMAL,
+                L::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                S::TRANSFER,
+                S::FRAGMENT_SHADER,
+                A::TRANSFER_READ,
+                A::SHADER_READ,
+            );
+            d.cmd_pipeline_barrier(
+                cmd,
+                S::TRANSFER,
+                S::HOST,
+                vk::DependencyFlags::empty(),
+                &[vk::MemoryBarrier::default()
+                    .src_access_mask(A::TRANSFER_WRITE)
+                    .dst_access_mask(A::HOST_READ)],
+                &[],
+                &[],
+            );
+            Ok(())
+        })?;
+        unsafe {
+            let ptr = d
+                .map_memory(
+                    self.readback.memory,
+                    0,
+                    self.readback.size,
+                    vk::MemoryMapFlags::empty(),
+                )
+                .map_err(err)?;
+            let words = std::slice::from_raw_parts(ptr.cast::<u32>(), (WIDTH * HEIGHT) as usize);
+            let values = words
+                .iter()
+                .map(|&x| {
+                    if depth.format == vk::Format::D32_SFLOAT {
+                        f32::from_bits(x)
+                    } else {
+                        (x & 0xffffff) as f32 / 16777215.
+                    }
+                })
+                .collect::<Vec<_>>();
+            d.unmap_memory(self.readback.memory);
+            if !values.iter().all(|x| x.is_finite() && *x >= 0. && *x <= 1.) {
+                return Err("invalid scene depth".into());
+            }
+            Ok(values)
+        }
+    }
+    pub(super) fn enable_decals(&mut self) -> LabResult<()> {
+        self.decals = Some(DecalGpu::new(self.ctx, &self.bank, &self.target)?);
+        Ok(())
+    }
+    pub(super) fn set_decals(&mut self, frame: &DecalFrame) -> LabResult<()> {
+        self.decals
+            .as_mut()
+            .ok_or("decals not enabled")?
+            .prepare(frame)
+    }
+    pub(super) fn set_final(&mut self, frame: &FinalFrame) -> LabResult<()> {
+        self.final_gpu
+            .as_mut()
+            .ok_or("final renderer not enabled")?
+            .prepare(self.ctx, frame)
     }
     pub(super) fn enable_particles(&mut self) -> LabResult<()> {
         self.particles = Some(ParticleGpu::new(self.ctx, &self.bank, &self.target)?);
@@ -1693,6 +1941,7 @@ impl<'a> MaterialRenderer<'a> {
             include_sky,
             None,
             None,
+            None,
         )
     }
     pub(super) fn render_surface_frame(
@@ -1711,6 +1960,7 @@ impl<'a> MaterialRenderer<'a> {
             plan.view,
             true,
             Some((plan, reflection, surfaces)),
+            None,
             None,
         )
     }
@@ -1731,7 +1981,40 @@ impl<'a> MaterialRenderer<'a> {
             true,
             Some((plan, true, true)),
             Some((passes, dynamic)),
+            None,
         )
+    }
+    pub(super) fn display(&self) -> LabResult<DisplayGpu<'a>> {
+        DisplayGpu::new(self.ctx)
+    }
+    pub(super) fn present_actor_frame(
+        &mut self,
+        mesh: &GpuMesh<'a>,
+        candidates: &[Candidate],
+        shadows: &[Candidate],
+        plan: &FramePlan,
+        passes: &ActorPasses,
+        presenter: &mut Presenter<'a>,
+        display: &mut DisplayGpu<'a>,
+        extent: vk::Extent2D,
+    ) -> LabResult<FrameOutcome> {
+        let mut outcome = None;
+        self.render_inner(
+            mesh,
+            candidates,
+            shadows,
+            plan.view,
+            true,
+            Some((plan, true, true)),
+            Some((passes, true)),
+            Some(LivePresent {
+                presenter,
+                display,
+                extent,
+                outcome: &mut outcome,
+            }),
+        )?;
+        outcome.ok_or("missing live present outcome".into())
     }
     fn render_inner(
         &mut self,
@@ -1742,7 +2025,9 @@ impl<'a> MaterialRenderer<'a> {
         include_sky: bool,
         extra: Option<(&FramePlan, bool, bool)>,
         actor_frame: Option<(&ActorPasses, bool)>,
+        present: Option<LivePresent<'_, 'a>>,
     ) -> LabResult<Vec<u8>> {
+        let readback = present.is_none();
         let _ = &self.bank; // Keep textures alive until pipelines/descriptors are retired.
         let candidates = mesh.commands(candidates);
         let d = &self.ctx.device;
@@ -1762,6 +2047,10 @@ impl<'a> MaterialRenderer<'a> {
             self.bank.desc("shade")
         };
         pipeline.image(view.family, "shade", shade);
+        if let Some(decals) = &self.decals {
+            decals.pipelines[0].image(Family::DecalSummer, "shade", shade);
+            decals.pipelines[1].image(Family::DecalWinter, "shade", shade);
+        }
         if let Some(fx) = &self.particles {
             fx.pipeline.image(Family::Particles, "shade", shade);
         }
@@ -1856,7 +2145,7 @@ impl<'a> MaterialRenderer<'a> {
         let culler = self.culler.as_ref().unwrap();
         culler.input.write_candidates(&candidates)?;
         let planes = PlaneSet::from_matrix(view.vp, ClipDepth::GlMinusOneToOne);
-        self.upload.0.run(|cmd| {
+        let record_main = |cmd: vk::CommandBuffer| -> LabResult<()> {
             unsafe {
                 culler.record_compute_on(
                     cmd,
@@ -2049,12 +2338,35 @@ impl<'a> MaterialRenderer<'a> {
                         .unwrap()
                         .record_surfaces(self.ctx, cmd, plan, reflection, surfaces);
                 }
+                if let Some(decals) = &self.decals {
+                    decals.record(cmd);
+                }
                 if let Some(fx) = &self.particles {
                     fx.record(cmd);
                 }
                 d.cmd_end_render_pass(cmd);
+                let result = if let Some(final_gpu) = &self.final_gpu {
+                    final_gpu.record(cmd)?;
+                    &final_gpu.output.color
+                } else {
+                    &target.color
+                };
+                if !readback {
+                    result.barrier(
+                        cmd,
+                        0,
+                        1,
+                        vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                        vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+                        vk::PipelineStageFlags::FRAGMENT_SHADER,
+                        vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
+                        vk::AccessFlags::SHADER_READ,
+                    );
+                    return Ok(());
+                }
                 let regions = [vk::BufferImageCopy::default()
-                    .image_subresource(target.color.levels(0))
+                    .image_subresource(result.levels(0))
                     .image_extent(vk::Extent3D {
                         width: WIDTH,
                         height: HEIGHT,
@@ -2062,7 +2374,7 @@ impl<'a> MaterialRenderer<'a> {
                     })];
                 d.cmd_copy_image_to_buffer(
                     cmd,
-                    target.color.image,
+                    result.image,
                     vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
                     self.readback.handle,
                     &regions,
@@ -2081,7 +2393,31 @@ impl<'a> MaterialRenderer<'a> {
                 );
             }
             Ok(())
-        })?;
+        };
+
+        if let Some(live) = present {
+            let output = &self
+                .final_gpu
+                .as_ref()
+                .ok_or("live presentation requires final composition")?
+                .output;
+            let mut did_record = false;
+            let result = unsafe {
+                live.presenter.record_frame(live.extent, |_, frame| {
+                    record_main(frame.command)?;
+                    live.display.record(self.ctx, &self.bank, output, frame)?;
+                    did_record = true;
+                    Ok(())
+                })
+            }?;
+            if did_record {
+                self.shadow_key = Some(key);
+                self.last_cache_hit = cached;
+            }
+            *live.outcome = Some(result);
+            return Ok(vec![]);
+        }
+        self.upload.0.run(record_main)?;
         self.shadow_key = Some(key);
         self.last_cache_hit = cached;
         let mut bytes = vec![0u8; (WIDTH * HEIGHT * 4) as usize];
@@ -2283,5 +2619,60 @@ impl<'a> ParticleGpu<'a> {
         self.pipeline.bind(cmd);
         d.cmd_bind_vertex_buffers(cmd, 0, &[self.instances.handle], &[0]);
         d.cmd_draw(cmd, 6, self.count, 0, 0);
+    }
+}
+
+struct DecalGpu<'a> {
+    pipelines: [Pipeline<'a>; 2],
+    uniform: Buffer<'a>,
+    vertices: Buffer<'a>,
+    count: u32,
+    winter: bool,
+}
+impl<'a> DecalGpu<'a> {
+    fn new(ctx: &'a Context, bank: &Bank<'a>, target: &Target<'a>) -> LabResult<Self> {
+        let uniform = Buffer::new(
+            ctx,
+            layout::WORLD_BYTES as u64,
+            vk::BufferUsageFlags::UNIFORM_BUFFER,
+        )?;
+        let pipelines = [Family::DecalSummer, Family::DecalWinter]
+            .map(|f| Pipeline::new(ctx, f, target.pass, target.w, target.h, bank, &uniform));
+        let [a, b] = pipelines;
+        let vertices = Buffer::new(
+            ctx,
+            (620 * 6 * size_of::<Vertex>()) as u64,
+            vk::BufferUsageFlags::VERTEX_BUFFER,
+        )?;
+        Ok(Self {
+            pipelines: [a?, b?],
+            uniform,
+            vertices,
+            count: 0,
+            winter: false,
+        })
+    }
+    fn prepare(&mut self, frame: &DecalFrame) -> LabResult<()> {
+        self.count = frame.vertices.len() as u32;
+        self.winter = frame.params.family == Family::DecalWinter;
+        if self.count == 0 {
+            return Ok(());
+        }
+        let size = std::mem::size_of_val(frame.vertices.as_slice());
+        let bytes =
+            unsafe { std::slice::from_raw_parts(frame.vertices.as_ptr().cast::<u8>(), size) };
+        self.vertices.write_bytes(bytes)?;
+        self.uniform.write_bytes(&frame.params.bytes)
+    }
+    unsafe fn record(&self, cmd: vk::CommandBuffer) {
+        if self.count == 0 {
+            return;
+        }
+        let pipeline = &self.pipelines[self.winter as usize];
+        pipeline.bind(cmd);
+        pipeline
+            .d
+            .cmd_bind_vertex_buffers(cmd, 0, &[self.vertices.handle], &[0]);
+        pipeline.d.cmd_draw(cmd, self.count, 1, 0, 0);
     }
 }

@@ -676,6 +676,18 @@ impl<'a> Presenter<'a> {
             stats: PresentStats::default(),
         })
     }
+    /// Serial material laboratory reuses the uniform/geometry arenas and
+    /// final image. Wait only the renderer submission fences before reuse;
+    /// never wait for presentation itself or call device_wait_idle per frame.
+    pub fn wait_renderer_ready(&mut self)->LabResult<bool>{
+        if self.poisoned{return Err("Vulkan presenter is poisoned".into());}
+        let fences=self.frames.iter().map(|f|f.fence).collect::<Vec<_>>();
+        match unsafe{self.ctx.device.wait_for_fences(&fences,true,FENCE_NS)}{
+            Ok(())=>Ok(true),
+            Err(vk::Result::TIMEOUT)=>{self.stats.deferred+=1;Ok(false)}
+            Err(e)=>{self.poisoned=true;Err(err(e))}
+        }
+    }
     pub fn extent(&self) -> Option<vk::Extent2D> {
         self.swap.as_ref().map(|s| s.plan.extent)
     }

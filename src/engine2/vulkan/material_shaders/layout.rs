@@ -153,6 +153,43 @@ pub(super) const GRASS_FIELDS:&[Field]=&[
 ];
 pub(super) const GRASS_BYTES:usize=192;
 pub(super) const GRASS_SAMPLERS:&[&str]=&["foliage", "shade"];
+pub(super) const FINAL_AO_FIELDS:&[Field]=&[
+    Field{name:"params",kind:FieldKind::Vec4,offset:0,count:1},
+    Field{name:"pixelSize",kind:FieldKind::Vec4,offset:16,count:1},
+];
+pub(super) const FINAL_AO_BYTES:usize=32;
+pub(super) const FINAL_AO_SAMPLERS:&[&str]=&["sceneDepth"];
+pub(super) const FINAL_SUMMER_FIELDS:&[Field]=&[
+    Field{name:"viewport",kind:FieldKind::Vec4,offset:0,count:1},
+    Field{name:"glow",kind:FieldKind::Vec4,offset:16,count:1},
+    Field{name:"speedFX",kind:FieldKind::Vec4,offset:32,count:1},
+];
+pub(super) const FINAL_SUMMER_BYTES:usize=48;
+pub(super) const FINAL_SUMMER_SAMPLERS:&[&str]=&["scene"];
+pub(super) const FINAL_WINTER_FIELDS:&[Field]=&[
+    Field{name:"aoParams",kind:FieldKind::Vec4,offset:0,count:1},
+    Field{name:"rainFX",kind:FieldKind::Vec4,offset:16,count:1},
+    Field{name:"viewport",kind:FieldKind::Vec4,offset:32,count:1},
+    Field{name:"glow",kind:FieldKind::Vec4,offset:48,count:1},
+    Field{name:"speedFX",kind:FieldKind::Vec4,offset:64,count:1},
+];
+pub(super) const FINAL_WINTER_BYTES:usize=80;
+pub(super) const FINAL_WINTER_SAMPLERS:&[&str]=&["scene", "ambientOcclusion", "sceneDepth"];
+pub(super) const FINAL_COPY_FIELDS:&[Field]=&[
+    Field{name:"viewport",kind:FieldKind::Vec4,offset:0,count:1},
+];
+pub(super) const FINAL_COPY_BYTES:usize=16;
+pub(super) const FINAL_COPY_SAMPLERS:&[&str]=&["scene"];
+pub(super) const DISPLAY_FIELDS:&[Field]=&[
+    Field{name:"displayInfo",kind:FieldKind::Vec4,offset:0,count:1},
+];
+pub(super) const DISPLAY_BYTES:usize=16;
+pub(super) const DISPLAY_SAMPLERS:&[&str]=&["scene"];
+pub(super) const HUD_FIELDS:&[Field]=&[
+    Field{name:"screen",kind:FieldKind::Vec4,offset:0,count:1},
+];
+pub(super) const HUD_BYTES:usize=16;
+pub(super) const HUD_SAMPLERS:&[&str]=&["atlas", "scenePreview"];
 pub(super) const PARTICLES_FIELDS:&[Field]=&[
     Field{name:"vp",kind:FieldKind::Mat4,offset:0,count:1},
     Field{name:"light",kind:FieldKind::Mat4,offset:64,count:1},

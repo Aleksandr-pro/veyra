@@ -1,0 +1,256 @@
+{
+  "stage": 9,
+  "scope": "diagnostic Vulkan final composition: not native Android gameplay release",
+  "test_count": 214,
+  "parity": [
+    {
+      "scene": "clean-coast",
+      "variant": "post",
+      "mean": 0.033212,
+      "within8": 99.999614,
+      "within32": 100.0
+    },
+    {
+      "scene": "clean-coast",
+      "variant": "gameplay",
+      "mean": 0.032053,
+      "within8": 99.999614,
+      "within32": 100.0
+    },
+    {
+      "scene": "clean-coast",
+      "variant": "pause",
+      "mean": 0.017967,
+      "within8": 99.983796,
+      "within32": 99.995756
+    },
+    {
+      "scene": "clean-coast",
+      "variant": "controls",
+      "mean": 0.013805,
+      "within8": 100.0,
+      "within32": 100.0
+    },
+    {
+      "scene": "clean-coast",
+      "variant": "map",
+      "mean": 5e-06,
+      "within8": 100.0,
+      "within32": 100.0
+    },
+    {
+      "scene": "clean-coast",
+      "variant": "arrows",
+      "mean": 0.032326,
+      "within8": 99.999614,
+      "within32": 100.0
+    },
+    {
+      "scene": "forest-dust",
+      "variant": "post",
+      "mean": 0.026649,
+      "within8": 99.999807,
+      "within32": 100.0
+    },
+    {
+      "scene": "forest-dust",
+      "variant": "gameplay",
+      "mean": 0.025008,
+      "within8": 99.999807,
+      "within32": 100.0
+    },
+    {
+      "scene": "quarry-dust",
+      "variant": "post",
+      "mean": 0.03077,
+      "within8": 100.0,
+      "within32": 100.0
+    },
+    {
+      "scene": "quarry-dust",
+      "variant": "gameplay",
+      "mean": 0.02875,
+      "within8": 100.0,
+      "within32": 100.0
+    },
+    {
+      "scene": "plaza-drift",
+      "variant": "post",
+      "mean": 0.024176,
+      "within8": 99.999807,
+      "within32": 100.0
+    },
+    {
+      "scene": "plaza-drift",
+      "variant": "gameplay",
+      "mean": 0.023207,
+      "within8": 99.999807,
+      "within32": 100.0
+    },
+    {
+      "scene": "wet-forest",
+      "variant": "post",
+      "mean": 0.01684,
+      "within8": 100.0,
+      "within32": 100.0
+    },
+    {
+      "scene": "wet-forest",
+      "variant": "gameplay",
+      "mean": 0.016658,
+      "within8": 100.0,
+      "within32": 100.0
+    },
+    {
+      "scene": "city-rain",
+      "variant": "post",
+      "mean": 0.156028,
+      "within8": 99.972994,
+      "within32": 100.0
+    },
+    {
+      "scene": "city-rain",
+      "variant": "gameplay",
+      "mean": 0.114216,
+      "within8": 99.97338,
+      "within32": 100.0
+    },
+    {
+      "scene": "parked-rain",
+      "variant": "post",
+      "mean": 0.025477,
+      "within8": 100.0,
+      "within32": 100.0
+    },
+    {
+      "scene": "parked-rain",
+      "variant": "gameplay",
+      "mean": 0.024343,
+      "within8": 100.0,
+      "within32": 100.0
+    },
+    {
+      "scene": "winter-powder",
+      "variant": "post",
+      "mean": 0.631483,
+      "within8": 98.426505,
+      "within32": 100.0
+    },
+    {
+      "scene": "winter-powder",
+      "variant": "gameplay",
+      "mean": 0.38715,
+      "within8": 99.309606,
+      "within32": 100.0
+    },
+    {
+      "scene": "covered-garage",
+      "variant": "post",
+      "mean": 0.027946,
+      "within8": 99.999614,
+      "within32": 100.0
+    },
+    {
+      "scene": "covered-garage",
+      "variant": "gameplay",
+      "mean": 0.025449,
+      "within8": 99.999614,
+      "within32": 100.0
+    },
+    {
+      "scene": "covered-garage",
+      "variant": "garage",
+      "mean": 0.004594,
+      "within8": 100.0,
+      "within32": 100.0
+    }
+  ],
+  "stage8_regression_frames_equal": 72,
+  "stage8_regression_hashes": {
+    "city-rain-02-effects.ppm": "dd6641f2a0a7917fbb619ae80d7802d029a747ed5cb5804a5b88cf2648e5721e",
+    "forest-dust-02-without.ppm": "bfa9120d1feaf73e7b9326d804d622737b064510f33f02fe1778a224743746df",
+    "plaza-drift-00-without.ppm": "8dd862503d8a08791b0bb9521f14bc0791a075d31eaf597a12b93eebbc196d5c",
+    "city-rain-00-without.ppm": "ec97538f3d6e94d2422cb8ad3a7e7fda8804570a74c57fd28502ce908acaa162",
+    "quarry-dust-00-effects.ppm": "bb22b2a495651297d36fba5f4b79fb1c60776c0bd9cac802efcc599053641d6e",
+    "forest-dust-01-effects.ppm": "243d4de1dbc9cff3189823636e89a29042bfdfccf3591f4ec9db04132f5c2422",
+    "wet-forest-02-effects.ppm": "608be4d46aa99c065d30d8cdad1de37d3a1629d9ae49b7eb7a16abfb672730da",
+    "city-rain-01-effects.ppm": "69cd4e6b058cb13b83b55ce9b02e91724af9e83d442d1d396cd6e67f12ea22e6",
+    "covered-garage-02-without.ppm": "e860f69b8f5bb165e400c021e8108f753ca24b0ec525f9962671e4a02d3d5c61",
+    "parked-rain-03-effects.ppm": "b15def2acfb7158e77d0bf75c1c398c90a1d172cdb69fd386c301ecf251c356d",
+    "wet-forest-03-effects.ppm": "57a9355d91ce4a3122aa4134d0d6a6dcf7708a63667b538fc163bdb5acc1c256",
+    "city-rain-03-effects.ppm": "50ea5f6b51ef3856055e58291c628661ad8b3747037cb896127e7e85e731d270",
+    "plaza-drift-01-without.ppm": "575313958f48fb8beb7cfdab3a5b0c608e3e02a4ca3e2efd56bb63fcbdb601fd",
+    "clean-coast-01-effects.ppm": "0785d7b01bef139eed5e3174cde1e1887cfbb4270d2f57c350d8e50a1f910e0c",
+    "city-rain-02-without.ppm": "7d7cf595633a55b83f44d5707abfb2a17a824047da719b90c1549f093d2824f1",
+    "parked-rain-02-without.ppm": "c9faec8571034cbb3329ad13d3d99916b0da6211488478fcfedbc38d1ca8464d",
+    "parked-rain-03-without.ppm": "7c6d442772204f43d629c64e9e8ea9232be588c688cb976c78591fe53afced3c",
+    "winter-powder-03-without.ppm": "6b4211876355fd32fd78d9e59d7ab201dadd3f76d175fe36608d93d2a029e330",
+    "clean-coast-02-without.ppm": "9314a37b863ecbb6e1548568c3d1719f7b9ad62569c31fb882d516ec9576146d",
+    "plaza-drift-03-without.ppm": "b035d73e1bb05d3f9815bbe1e05b04c2403e8bcc114c328b17d6a3a77356cb77",
+    "winter-powder-00-without.ppm": "bf793aa91426205f37dbce92eca2a48f402ee6eccd699e8017d7efd6ffc77145",
+    "winter-powder-03-effects.ppm": "f8c49e73370f25d81ff1ea0821c5597474bdff9dd83a80de33585c779830833f",
+    "covered-garage-03-without.ppm": "5b19866bfc4b7ebc707cca624c7e199cba3f8bd1bce69e1dfa24049ae8b9550f",
+    "winter-powder-02-effects.ppm": "6cbf18f31937fc0d9bf35abe9a072b6fbb23c12fc5925db0ccdd227abdc0770f",
+    "quarry-dust-03-without.ppm": "b3bfa29db49baf1466420fc1bb8fa31ce29c0e6800883c2a2cd2ea740c648f39",
+    "wet-forest-02-without.ppm": "f531ceda7168dda9009aacaed7a8728d6122ba2fa87ad839cd40fe5a12d15cc6",
+    "clean-coast-03-without.ppm": "54116fca1021bcdfe9318c1f1e00dc9632ebabde8aa23e80c7d95dc0c1361b79",
+    "covered-garage-01-without.ppm": "4247c9c5a1f649ef7eaaca5c9146eb98533bdf71511a1f42c37b611e3fb5f108",
+    "plaza-drift-03-effects.ppm": "d2c39eb87eb81e998a0b1c9a2296af74a765ac65b6ac152e33790bc7ffe7c93b",
+    "plaza-drift-01-effects.ppm": "51398109027e8ace10ca15deac9d01c5d1259b15ee54dce5eee8ff5d1e9a732c",
+    "wet-forest-01-without.ppm": "a834a18860c695a75ac43cf53321373ce5625325004593c402a667b700a3612d",
+    "wet-forest-01-effects.ppm": "a15a31932f1d91dd0df8fe717542fb02e143ca2ed3c434415c8f5904aecabad9",
+    "city-rain-00-effects.ppm": "e3db4dcbb3c94776b1b15c8bfef3a38c65197830af299d38ff31a6377234f388",
+    "winter-powder-00-effects.ppm": "13146710bdfe04e93d9152cd04823c26acbd764a65137d2b5bb231790e362b4b",
+    "plaza-drift-00-effects.ppm": "24c81f5ebb7bb9b66a8b1dee88c167f5df135b6a490ae5fcd59ceb7c02e0cbf8",
+    "winter-powder-01-effects.ppm": "9df444d5349e31cca18bb15724760df2009894441270514a0ec4557de9fd1ee5",
+    "forest-dust-03-without.ppm": "98aa0381bc10d7d7dea232615cccf98eac7719909908ba2d573f99fc90bb0a6a",
+    "winter-powder-02-without.ppm": "ad8b8ba86f7316d33c3c525d557ea42641afbab72d799056a0f576a02b10b72a",
+    "parked-rain-00-effects.ppm": "f6cffe9dd076147f1a4451ea99daf0296169ce523cc411adfbf2a0e856da58bd",
+    "plaza-drift-02-without.ppm": "0603301732a3c8f40687ddb8b5cb7059d8b196d27040cc179f8a6697bf3d33eb",
+    "wet-forest-03-without.ppm": "755f3a04e10b3d34ecfd5d7e1c535431cb271dff02ea3cb008419bc46db0a0a3",
+    "city-rain-01-without.ppm": "1d7eb71589be9ae7eaae257b9156487932441b6a67da1465210d50f8e49c0320",
+    "quarry-dust-01-without.ppm": "cc5b3c6cb6f56a592560d3d309f1a00b5cc32404439987848a07831b24b83eda",
+    "forest-dust-02-effects.ppm": "1236456721e9fe6d18891139514e10f56c5742c69ce5f7cb245ba00679d1a326",
+    "clean-coast-00-effects.ppm": "1388975e370c1c9fcf2edbb2225dff278565ce415c2fefb0aa03973304d55b31",
+    "winter-powder-01-without.ppm": "17f63a8fa26f65c8f5f4788e840555ea2ac4f49da6be5a92426dbffdd2b7c3e2",
+    "forest-dust-03-effects.ppm": "2828bf40071944bbc3cf065a1f272f67803cacfad3481eea08002d304112bf82",
+    "quarry-dust-03-effects.ppm": "0372751276824d70a2a3352d1d52a31f14fb8ccae74fd83c6c9e61671fc39523",
+    "forest-dust-00-without.ppm": "ea689ceba825f144c2147aba857b5239c32fe24c2470e0020fe6cde36bd71d70",
+    "covered-garage-00-without.ppm": "aa013165106e13c1f73989b687fc2f7446d2d0905a8452de4640492d7bf8d079",
+    "parked-rain-01-effects.ppm": "adc9ae1b9e8ff2e1ac168c421eebbadb6145886e19a4a48b06618123bb5270e8",
+    "forest-dust-00-effects.ppm": "92753a8ad2462d36d0c67f19238254abd2e3ef3f8c7e5a4e0cf395c28bbeb32c",
+    "clean-coast-02-effects.ppm": "9314a37b863ecbb6e1548568c3d1719f7b9ad62569c31fb882d516ec9576146d",
+    "covered-garage-03-effects.ppm": "5b19866bfc4b7ebc707cca624c7e199cba3f8bd1bce69e1dfa24049ae8b9550f",
+    "parked-rain-01-without.ppm": "21a0f7b32f3efd9820e5a7f4e8332f3eb0b6422b947c49117acfc0e94c4b71aa",
+    "quarry-dust-02-without.ppm": "b9d89ed12dd8258a4e2bfabe6adf47ad839dd91b5966b574e926fc57c1974e49",
+    "covered-garage-01-effects.ppm": "4247c9c5a1f649ef7eaaca5c9146eb98533bdf71511a1f42c37b611e3fb5f108",
+    "clean-coast-01-without.ppm": "0785d7b01bef139eed5e3174cde1e1887cfbb4270d2f57c350d8e50a1f910e0c",
+    "covered-garage-00-effects.ppm": "aa013165106e13c1f73989b687fc2f7446d2d0905a8452de4640492d7bf8d079",
+    "covered-garage-02-effects.ppm": "e860f69b8f5bb165e400c021e8108f753ca24b0ec525f9962671e4a02d3d5c61",
+    "city-rain-03-without.ppm": "f9dd204d8b888cf7321fd7fad6b8673fb2515932d91c8d1ad9319076d2f63708",
+    "parked-rain-02-effects.ppm": "c889a2e59f1489eaaf2b8bef13cdf640dd166fdd5bcef0d37e7397a25e92e96c",
+    "quarry-dust-00-without.ppm": "f79968545a61ab7baf7f3ffa6a0345fc311adcb9a22ab02e5cfb9419c4165fb6",
+    "quarry-dust-02-effects.ppm": "45dcb0097b5d1ccdcac459448c0de675d4eb471db400ca8c1b6770548c3edb30",
+    "wet-forest-00-without.ppm": "3d150190672fb1828dcbdb286d7643d496a058f8c55f472c1f105b13b48686c4",
+    "quarry-dust-01-effects.ppm": "8799625142ac2abd5580538262434e060ddf059f90835cd61576e2539ddbc240",
+    "clean-coast-03-effects.ppm": "54116fca1021bcdfe9318c1f1e00dc9632ebabde8aa23e80c7d95dc0c1361b79",
+    "clean-coast-00-without.ppm": "1388975e370c1c9fcf2edbb2225dff278565ce415c2fefb0aa03973304d55b31",
+    "plaza-drift-02-effects.ppm": "047d5b94938818588ecb18464e224dd8a0db1f7e9632e1aa51b45f358584e903",
+    "forest-dust-01-without.ppm": "058112545e656a891fa60b9dc951b8c214dd3b3dc9b817436f0df08e6a6070c1",
+    "wet-forest-00-effects.ppm": "78ac189133c7e2a990367537486325dd0fd91070af269b71b90440b1e2d7338f",
+    "parked-rain-00-without.ppm": "4ed3068a05a9ab1e2cd573a0019a7ade08b450e262a3547f807c632a5e143f6b"
+  },
+  "wsi": {
+    "presented": 16,
+    "rebuilds": 4,
+    "backend": "headless Mesa Vulkan",
+    "validation_errors": 0
+  },
+  "arm64": {
+    "default_sha256": "92390870a7eabff974f54af2f526447668b1873f1bba03915d643a862f2c7363",
+    "lab_sha256": "7d65ebaf25145a1a6a5f3b9fc86a0a70900fd335af76e9c039c82a6f929716f1",
+    "load_alignment": 16384
+  },
+  "reference": "original GLES post and HUD source on identical Vulkan input, highp reference depth sampler",
+  "physical_phone_fps": null
+}

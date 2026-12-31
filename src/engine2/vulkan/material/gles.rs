@@ -736,3 +736,170 @@ impl Reference {
         }
     }
 }
+
+// Isolated original post/ambient/HUD reference fed exactly the raw Vulkan
+// scene RGB(A) and sampled depth. Only the diagnostic reads the scene back.
+pub(super) struct FinalReference {
+    _egl: Egl,
+    scene: u32,
+    depth: u32,
+    atlas: u32,
+    ao: Target,
+    out: Target,
+    programs: Vec<(Family, Program)>,
+    empty: u32,
+    hud: crate::gl::Buffer,
+}
+impl FinalReference {
+    pub(super) fn new() -> LabResult<Self> {
+        let egl = Egl::new()?;
+        unsafe {
+            let scene = crate::gl::texture();
+            let depth = crate::gl::texture();
+            glTexParameteri(TEX, 0x2800, 0x2600);
+            glTexParameteri(TEX, 0x2801, 0x2600);
+            let atlas = crate::gl::mono(
+                1024,
+                384,
+                include_bytes!("../../../../assets/inter.r8"),
+                false,
+            );
+            let mut ao = Target::new(false);
+            ao.resize((WIDTH / 2) as i32, (HEIGHT / 2) as i32);
+            let mut out = Target::new(false);
+            out.resize(WIDTH as i32, HEIGHT as i32);
+            let programs=[Family::FinalAo,Family::FinalSummer,Family::FinalWinter,Family::FinalCopy,Family::Hud]
+                .into_iter().map(|f|{let(v,p)=f.gles();
+                    let p=p.replace("uniform sampler2D sceneDepth;","uniform highp sampler2D sceneDepth;").replace("uniform sampler2D scene,ambientOcclusion,sceneDepth;","uniform sampler2D scene,ambientOcclusion;\nuniform highp sampler2D sceneDepth;");
+                    (f,Program::new(v,&p))}).collect();
+            let mut empty = 0;
+            glGenVertexArrays(1, &mut empty);
+            let hud = crate::gl::Buffer::new(true);
+            Ok(Self {
+                _egl: egl,
+                scene,
+                depth,
+                atlas,
+                ao,
+                out,
+                programs,
+                empty,
+                hud,
+            })
+        }
+    }
+    unsafe fn bind_final(&self, p: &Params) {
+        let program = &self
+            .programs
+            .iter()
+            .find(|(f, _)| *f == p.family)
+            .expect("final family")
+            .1;
+        program.bind();
+        for (i, &name) in p.family.samplers().iter().enumerate() {
+            let tex = match name {
+                "scene" | "scenePreview" => self.scene,
+                "sceneDepth" => self.depth,
+                "ambientOcclusion" => self.ao.color,
+                "atlas" => self.atlas,
+                _ => unreachable!(),
+            };
+            bind(i as u32, tex);
+            let n = CString::new(name).unwrap();
+            glUniform1i(glGetUniformLocation(program.0, n.as_ptr()), i as i32);
+        }
+        for f in p.family.fields() {
+            let n = CString::new(f.name).unwrap();
+            let loc = glGetUniformLocation(program.0, n.as_ptr());
+            if loc >= 0 {
+                let a = std::array::from_fn(|i| {
+                    f32::from_ne_bytes(
+                        p.bytes[f.offset + i * 4..f.offset + i * 4 + 4]
+                            .try_into()
+                            .unwrap(),
+                    )
+                });
+                vec(loc, Vec4::from_array(a));
+            }
+        }
+    }
+    pub(super) fn compose(
+        &mut self,
+        raw: &[u8],
+        depth: &[f32],
+        frame: &FinalFrame,
+    ) -> LabResult<Vec<u8>> {
+        if raw.len() != (WIDTH * HEIGHT * 4) as usize || depth.len() != (WIDTH * HEIGHT) as usize {
+            return Err("bad final reference inputs".into());
+        }
+        unsafe {
+            reset_reference_cache();
+            bind(0, self.scene);
+            glTexImage2D(
+                TEX,
+                0,
+                0x8058,
+                WIDTH as i32,
+                HEIGHT as i32,
+                0,
+                0x1908,
+                0x1401,
+                raw.as_ptr().cast(),
+            );
+            bind(0, self.depth);
+            glTexImage2D(
+                TEX,
+                0,
+                0x822e,
+                WIDTH as i32,
+                HEIGHT as i32,
+                0,
+                0x1903,
+                0x1406,
+                depth.as_ptr().cast(),
+            );
+            glDisable(DEPTH);
+            glDisable(BLEND);
+            glDepthMask(0);
+            if frame.use_ao {
+                self.ao.resize(
+                    (WIDTH / frame.ao_div) as i32,
+                    (HEIGHT / frame.ao_div) as i32,
+                );
+                self.ao.begin();
+                self.bind_final(&frame.ao);
+                glBindVertexArray(self.empty);
+                glDrawArrays(4, 0, 3);
+            }
+            self.out.begin();
+            self.bind_final(&frame.resolve);
+            glBindVertexArray(self.empty);
+            glDrawArrays(4, 0, 3);
+            if frame.draw_hud && !frame.vertices.is_empty() {
+                self.bind_final(&frame.hud);
+                glEnable(BLEND);
+                glBlendFunc(0x0302, 0x0303);
+                self.hud.set(&frame.vertices, true);
+                self.hud.all();
+                glDisable(BLEND);
+            }
+            glDepthMask(1);
+            glFinish();
+            let mut bytes = vec![0u8; raw.len()];
+            glReadPixels(
+                0,
+                0,
+                WIDTH as i32,
+                HEIGHT as i32,
+                0x1908,
+                0x1401,
+                bytes.as_mut_ptr(),
+            );
+            let err = glGetError();
+            if err != 0 {
+                return Err(format!("GLES final reference {err:#x}"));
+            }
+            Ok(bytes)
+        }
+    }
+}
