@@ -15,7 +15,7 @@ fn main() -> Result<(), String> {
     let results =
         veyra::engine2::vulkan::material::compare_material_passes(std::path::Path::new(&output))?;
     println!(
-        "PASS {} real geometry/material comparison views; isolated opaque pass, not gameplay FPS",
+        "PASS {} real world material + static shadows + sky comparison views; isolated passes, not gameplay FPS",
         results.len()
     );
     Ok(())

@@ -217,9 +217,12 @@ impl Mesh {
 pub(super) struct Reference {
     _egl: Egl,
     bank: BTreeMap<&'static str, GlesTexture>,
-    _shadow: Target,
+    shadow: Target,
     target: Target,
     programs: Vec<Program>,
+    depth: Program,
+    sky: Vec<Program>,
+    empty: u32,
 }
 impl Reference {
     pub(super) fn new() -> LabResult<Self> {
@@ -230,6 +233,7 @@ impl Reference {
                 .samplers()
                 .iter()
                 .chain(Family::City.samplers())
+                .chain(Family::WinterSky.samplers())
             {
                 let name = alias(entry);
                 if bank.contains_key(name) || name == "shade" {
@@ -244,7 +248,7 @@ impl Reference {
                 }
             }
             let mut shadow = Target::new(true);
-            shadow.resize(1, 1);
+            shadow.resize(SHADOW_SIZE as i32, SHADOW_SIZE as i32);
             shadow.begin();
             glClearDepthf(1.);
             glDepthMask(1);
@@ -265,29 +269,109 @@ impl Reference {
                 })
                 .into_iter()
                 .collect();
+            let (v, p) = Family::Depth.gles();
+            let depth = Program::new(v, p);
+            let sky = [Family::Sky, Family::WinterSky]
+                .into_iter()
+                .map(|f| {
+                    let (v, p) = f.gles();
+                    Program::new(v, p)
+                })
+                .collect();
+            let mut empty = 0;
+            glGenVertexArrays(1, &mut empty);
             Ok(Self {
                 _egl: egl,
                 bank,
-                _shadow: shadow,
+                shadow,
                 target,
                 programs,
+                depth,
+                sky,
+                empty,
             })
+        }
+    }
+    unsafe fn bind_params(&self, program: &Program, params: &Params) {
+        program.bind();
+        for (i, &name) in params.family.samplers().iter().enumerate() {
+            let t = &self.bank[alias(name)];
+            if t.array {
+                bind_array(i as u32, t.handle)
+            } else {
+                bind(i as u32, t.handle)
+            }
+            let s = CString::new(name).unwrap();
+            glUniform1i(glGetUniformLocation(program.0, s.as_ptr()), i as i32);
+        }
+        for field in params.family.fields() {
+            let mut name = field.name.to_owned();
+            if field.count > 1 {
+                name.push_str("[0]")
+            }
+            let name = CString::new(name).unwrap();
+            let loc = glGetUniformLocation(program.0, name.as_ptr());
+            if loc < 0 {
+                continue;
+            }
+            let data = &params.bytes[field.offset..];
+            match field.kind {
+                FieldKind::Mat4 => {
+                    let a = std::array::from_fn(|i| {
+                        f32::from_ne_bytes(data[i * 4..i * 4 + 4].try_into().unwrap())
+                    });
+                    mat(loc, Mat4::from_cols_array(&a));
+                }
+                FieldKind::Vec4 => {
+                    let a = data[..4 * 4 * field.count]
+                        .chunks_exact(4)
+                        .map(|b| f32::from_ne_bytes(b.try_into().unwrap()))
+                        .collect::<Vec<_>>();
+                    glUniform4fv(loc, field.count as i32, a.as_ptr());
+                }
+                FieldKind::Int => {
+                    glUniform1i(loc, i32::from_ne_bytes(data[..4].try_into().unwrap()))
+                }
+            }
         }
     }
     pub(super) fn render(
         &mut self,
         mesh: &Mesh,
         candidates: &[Candidate],
+        shadow_candidates: &[Candidate],
         view: View,
     ) -> LabResult<Vec<u8>> {
         unsafe {
             let family = view.family;
-            let params = view.params();
+            let lighting = view.lighting();
+            let params = view.params(lighting);
             let program = &self.programs[match family {
                 Family::Summer => 0,
                 Family::Winter => 1,
                 Family::City => 2,
+                _ => unreachable!(),
             }];
+            self.shadow.begin();
+            glEnable(DEPTH);
+            glDepthFunc(0x0203);
+            glDepthMask(1);
+            glDisable(BLEND);
+            glClearDepthf(1.);
+            glClear(0x0100);
+            self.bind_params(&self.depth, &lighting.depth_params());
+            glBindVertexArray(mesh.vao);
+            let light_planes = PlaneSet::from_matrix(lighting.light, ClipDepth::GlMinusOneToOne);
+            for c in shadow_candidates {
+                if light_planes.visible(c) {
+                    glDrawElements(
+                        4,
+                        c.index_count as i32,
+                        0x1405,
+                        (c.first_index as usize * 4) as *const c_void,
+                    );
+                }
+            }
             self.target.begin();
             glEnable(DEPTH);
             glDepthFunc(0x0203);
@@ -296,47 +380,7 @@ impl Reference {
             glClearColor(0.12, 0.18, 0.24, 1.);
             glClearDepthf(1.);
             glClear(0x4100);
-            program.bind();
-            for (i, &name) in family.samplers().iter().enumerate() {
-                let t = &self.bank[alias(name)];
-                if t.array {
-                    bind_array(i as u32, t.handle)
-                } else {
-                    bind(i as u32, t.handle)
-                }
-                let s = CString::new(name).unwrap();
-                glUniform1i(glGetUniformLocation(program.0, s.as_ptr()), i as i32);
-            }
-            for field in family.fields() {
-                let mut name = field.name.to_owned();
-                if field.count > 1 {
-                    name.push_str("[0]")
-                }
-                let name = CString::new(name).unwrap();
-                let loc = glGetUniformLocation(program.0, name.as_ptr());
-                if loc < 0 {
-                    continue;
-                }
-                let data = &params.bytes[field.offset..];
-                match field.kind {
-                    FieldKind::Mat4 => {
-                        let a = std::array::from_fn(|i| {
-                            f32::from_ne_bytes(data[i * 4..i * 4 + 4].try_into().unwrap())
-                        });
-                        mat(loc, Mat4::from_cols_array(&a));
-                    }
-                    FieldKind::Vec4 => {
-                        let a = data[..4 * 4 * field.count]
-                            .chunks_exact(4)
-                            .map(|b| f32::from_ne_bytes(b.try_into().unwrap()))
-                            .collect::<Vec<_>>();
-                        glUniform4fv(loc, field.count as i32, a.as_ptr());
-                    }
-                    FieldKind::Int => {
-                        glUniform1i(loc, i32::from_ne_bytes(data[..4].try_into().unwrap()))
-                    }
-                }
-            }
+            self.bind_params(program, &params);
             glBindVertexArray(mesh.vao);
             let planes = PlaneSet::from_matrix(view.vp, ClipDepth::GlMinusOneToOne);
             for c in candidates {
@@ -349,6 +393,14 @@ impl Reference {
                     );
                 }
             }
+            self.bind_params(
+                &self.sky[usize::from(view.family == Family::Winter)],
+                &lighting.sky_params(view),
+            );
+            glBindVertexArray(self.empty);
+            glDepthMask(0);
+            glDrawArrays(4, 0, 3);
+            glDepthMask(1);
             glFinish();
             let mut b = vec![0u8; (WIDTH * HEIGHT * 4) as usize];
             glReadPixels(

@@ -1,0 +1,22 @@
+# VEYRA Engine 2.0 — stage 4: shared light, shadow and sky passes
+
+Parent: `d6e183d1f9518a895d49477c1e30320652a0eba6` (stage 3).
+Stable reference: `veyra-v0.9.7`. Separate development branch; no APK or release.
+
+## Design
+
+- One coherent lighting snapshot per view supplies the light direction and identical GL-space light matrix to the static depth, map material and sky pipelines. Retains the original sun, seasonal blending, city daylight/gold/cloud/rain presets, winter panorama, and Ultra quality. Continuous blending at existing climate boundaries is tested. Separate seasonal sky shader math uses the same common snapshot; not a different renderer for each island. The existing camera/world light equations are retained, not replaced with arbitrary art changes or a new global clock.
+- Real 1536×1536 sampled shadow depth attachment, original Ultra light bounds, depth comparison sampler with linear filtering and the original PCF shader math. D24 when supported, D32 fallback; no shadow-resolution reduction. Original foliage and canopy cutout shader, same texture atlas and threshold. Explicit depth write-to-fragment-read render pass dependencies. Independent light frustum and camera frustum, independent GPU indirect buffers: an object outside the camera view can still cast a visible shadow. No CPU readback between culling, shadow raster and opaque/sky raster.
+- Exact static shadow-map cache. Reuse only if the immutable GPU mesh generation, full caster list and all 16 light-matrix components match. No hash-collision shortcut, stale map after a caster change, quality reduction, or camera-only visibility decisions. Cache invalidated before failed or changed submission; camera motion that changes the matrix rebuilds the map. This intentionally conservative static cache is not yet the gameplay dynamic-caster cache. Dynamic gates, vehicles, moving foliage and more ambitious cascaded shadow coverage require subsequent integration.
+- Real original panorama-based sky shader rendered as a fullscreen triangle at far depth, after opaque shading with depth testing; no overdraw of nearer geometry. Original summer/winter panorama source JPEGs, image dimensions and mip chains preserved. City dawn/day/sunset/night/rain/overcast all use the common light snapshot. Original shaders and assets are untouched; deterministic ABI-only Vulkan conversion and SPIR-V validation.
+- Shared material bank retains the same maps and actual compact 16-bit index pages. Added winter sky texture and sampled depth image; diagnostic all-resident set is not the proposed mobile memory budget. Real reflections, sea, transparency, animated grass, dynamic/vehicle shadows, local-light/post/HUD passes, full-world runtime streaming and gameplay swapchain presentation remain to be migrated. The diagnostic does not claim complete game visuals or phone FPS.
+
+## Verification
+
+15 paired 960×540 images, independent original GLES vs Vulkan passes on actual geometry: coast (dry/wet), bridge, village, garage, forest, quarry, winter, Meridian (day/night/rain/morning/sunset/overcast) and port. Shadow and sky disabled separately for diagnostic raster comparisons; not a visual mockup. Check that every view has real opaque geometry and sky pixels and off-camera shadow casters; night is allowed zero *visible* change from sun shadows because the original city night shader suppresses sunlight. Exact repeated cached frames; caster list removal must invalidate the map. Same strict parity gate as stage 3: mean RGB absolute error ≤1.5/255, ≥95% pixels within 8 levels on all channels, ≥99.5% within 32. Full-frame GLES regression against stable tag performed separately, with original assets and rendering path unchanged.
+
+Evidence: [engine2-shadow-sky-evidence.json](engine2-shadow-sky-evidence.json).
+
+## Repeat / integration
+
+`tools/verify_vulkan_materials.sh` regenerates all shaders including depth/sky with glslang 15.1.0, runs existing tests and captures the paired diagnostic; Khronos validation and synchronization validation recommended. Existing explicit `android-vulkan-material-lab` links the updated offscreen sample, not called from NativeActivity. Test actual Android device before making performance claims or publishing. Next steps: reflection planes and water/glass, moving geometry and vehicle shadows, unified runtime lighting clock with visual regression, advanced shadow coverage, production WSI and device-qualified world residency. Preserve stable renderer and APK.

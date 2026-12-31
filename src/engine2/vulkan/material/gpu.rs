@@ -177,6 +177,7 @@ impl<'a> LocalBuffer<'a> {
     }
 }
 pub(super) struct GpuMesh<'a> {
+    generation: u64,
     vertex: LocalBuffer<'a>,
     index: LocalBuffer<'a>,
     pages: Option<Vec<indexed::IndexPage>>,
@@ -266,6 +267,7 @@ impl<'a> GpuMesh<'a> {
             )
         };
         Ok(Self {
+            generation: 0,
             vertex,
             index,
             pages,
@@ -629,63 +631,34 @@ impl<'a> Image<'a> {
         };
         Ok(t)
     }
-    fn neutral_shadow(ctx: &'a Context, upload: &mut Immediate<'a>) -> LabResult<Self> {
+    fn shadow(ctx: &'a Context) -> LabResult<Self> {
+        use vk::FormatFeatureFlags as F;
+        let format = [vk::Format::X8_D24_UNORM_PACK32, vk::Format::D32_SFLOAT]
+            .into_iter()
+            .find(|&f| unsafe {
+                ctx.owner
+                    .instance
+                    .get_physical_device_format_properties(ctx.physical, f)
+                    .optimal_tiling_features
+                    .contains(F::DEPTH_STENCIL_ATTACHMENT | F::SAMPLED_IMAGE)
+            })
+            .ok_or("no sampled depth attachment")?;
         let mut t = Self::new(
             ctx,
-            1,
-            1,
+            SHADOW_SIZE,
+            SHADOW_SIZE,
             1,
             1,
             false,
-            vk::Format::D32_SFLOAT,
+            format,
             vk::ImageAspectFlags::DEPTH,
-            vk::ImageUsageFlags::SAMPLED
-                | vk::ImageUsageFlags::TRANSFER_DST
-                | vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
+            vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
         )?;
-        use vk::{AccessFlags as A, ImageLayout as L, PipelineStageFlags as S};
-        upload.run(|cmd| {
-            unsafe {
-                t.barrier(
-                    cmd,
-                    0,
-                    1,
-                    L::UNDEFINED,
-                    L::TRANSFER_DST_OPTIMAL,
-                    S::TOP_OF_PIPE,
-                    S::TRANSFER,
-                    A::empty(),
-                    A::TRANSFER_WRITE,
-                );
-                t.d.cmd_clear_depth_stencil_image(
-                    cmd,
-                    t.image,
-                    L::TRANSFER_DST_OPTIMAL,
-                    &vk::ClearDepthStencilValue {
-                        depth: 1.,
-                        stencil: 0,
-                    },
-                    &[t.range(0, 1)],
-                );
-                t.barrier(
-                    cmd,
-                    0,
-                    1,
-                    L::TRANSFER_DST_OPTIMAL,
-                    L::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
-                    S::TRANSFER,
-                    S::FRAGMENT_SHADER,
-                    A::TRANSFER_WRITE,
-                    A::SHADER_READ,
-                );
-            }
-            Ok(())
-        })?;
         t.sampler = unsafe {
             t.d.create_sampler(
                 &vk::SamplerCreateInfo::default()
-                    .mag_filter(vk::Filter::NEAREST)
-                    .min_filter(vk::Filter::NEAREST)
+                    .mag_filter(vk::Filter::LINEAR)
+                    .min_filter(vk::Filter::LINEAR)
                     .compare_enable(true)
                     .compare_op(vk::CompareOp::LESS_OR_EQUAL)
                     .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
@@ -723,13 +696,14 @@ impl<'a> Bank<'a> {
             .samplers()
             .iter()
             .chain(Family::City.samplers())
+            .chain(Family::WinterSky.samplers())
         {
             let name = alias(entry);
             if bank.images.contains_key(name) {
                 continue;
             }
             if name == "shade" {
-                let image = Image::neutral_shadow(ctx, &mut upload.0)?;
+                let image = Image::shadow(ctx)?;
                 bank.resident_bytes += image.allocation_bytes;
                 bank.images.insert(name, image);
                 continue;
@@ -876,6 +850,85 @@ impl<'a> Target<'a> {
         Ok(t)
     }
 }
+struct ShadowTarget<'a> {
+    d: &'a Device,
+    pass: vk::RenderPass,
+    fb: vk::Framebuffer,
+}
+impl Drop for ShadowTarget<'_> {
+    fn drop(&mut self) {
+        unsafe {
+            self.d.destroy_framebuffer(self.fb, None);
+            self.d.destroy_render_pass(self.pass, None);
+        }
+    }
+}
+impl<'a> ShadowTarget<'a> {
+    fn new(ctx: &'a Context, bank: &Bank<'a>) -> LabResult<Self> {
+        let d = &ctx.device;
+        let image = &bank.images["shade"];
+        let mut t = Self {
+            d,
+            pass: vk::RenderPass::null(),
+            fb: vk::Framebuffer::null(),
+        };
+        use vk::{AccessFlags as A, ImageLayout as L, PipelineStageFlags as S};
+        unsafe {
+            let attachments = [vk::AttachmentDescription::default()
+                .format(image.format)
+                .samples(vk::SampleCountFlags::TYPE_1)
+                .load_op(vk::AttachmentLoadOp::CLEAR)
+                .store_op(vk::AttachmentStoreOp::STORE)
+                .initial_layout(L::UNDEFINED)
+                .final_layout(L::DEPTH_STENCIL_READ_ONLY_OPTIMAL)];
+            let depth = vk::AttachmentReference {
+                attachment: 0,
+                layout: L::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+            };
+            let sub = [vk::SubpassDescription::default()
+                .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
+                .depth_stencil_attachment(&depth)];
+            let deps = [
+                vk::SubpassDependency::default()
+                    .src_subpass(vk::SUBPASS_EXTERNAL)
+                    .dst_subpass(0)
+                    .src_stage_mask(S::FRAGMENT_SHADER)
+                    .dst_stage_mask(S::EARLY_FRAGMENT_TESTS | S::LATE_FRAGMENT_TESTS)
+                    .src_access_mask(A::SHADER_READ)
+                    .dst_access_mask(A::DEPTH_STENCIL_ATTACHMENT_WRITE),
+                vk::SubpassDependency::default()
+                    .src_subpass(0)
+                    .dst_subpass(vk::SUBPASS_EXTERNAL)
+                    .src_stage_mask(S::EARLY_FRAGMENT_TESTS | S::LATE_FRAGMENT_TESTS)
+                    .dst_stage_mask(S::FRAGMENT_SHADER)
+                    .src_access_mask(A::DEPTH_STENCIL_ATTACHMENT_WRITE)
+                    .dst_access_mask(A::SHADER_READ),
+            ];
+            t.pass = d
+                .create_render_pass(
+                    &vk::RenderPassCreateInfo::default()
+                        .attachments(&attachments)
+                        .subpasses(&sub)
+                        .dependencies(&deps),
+                    None,
+                )
+                .map_err(err)?;
+            t.fb = d
+                .create_framebuffer(
+                    &vk::FramebufferCreateInfo::default()
+                        .render_pass(t.pass)
+                        .attachments(&[image.view])
+                        .width(SHADOW_SIZE)
+                        .height(SHADOW_SIZE)
+                        .layers(1),
+                    None,
+                )
+                .map_err(err)?;
+        }
+        Ok(t)
+    }
+}
+
 struct Pipeline<'a> {
     d: &'a Device,
     descriptor_layout: vk::DescriptorSetLayout,
@@ -908,7 +961,9 @@ impl<'a> Pipeline<'a> {
     fn new(
         ctx: &'a Context,
         family: Family,
-        target: &Target<'a>,
+        pass: vk::RenderPass,
+        width: u32,
+        height: u32,
         bank: &Bank<'a>,
         uniform: &Buffer<'a>,
     ) -> LabResult<Self> {
@@ -1056,9 +1111,14 @@ impl<'a> Pipeline<'a> {
                     offset: 16,
                 },
             ];
-            let vi = vk::PipelineVertexInputStateCreateInfo::default()
-                .vertex_binding_descriptions(&binding)
-                .vertex_attribute_descriptions(&a);
+            let fullscreen = matches!(family, Family::Sky | Family::WinterSky);
+            let vi = if fullscreen {
+                vk::PipelineVertexInputStateCreateInfo::default()
+            } else {
+                vk::PipelineVertexInputStateCreateInfo::default()
+                    .vertex_binding_descriptions(&binding)
+                    .vertex_attribute_descriptions(&a)
+            };
             let ia = vk::PipelineInputAssemblyStateCreateInfo::default()
                 .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
             // Positive viewport preserves raw GL framebuffer row ordering.
@@ -1066,17 +1126,14 @@ impl<'a> Pipeline<'a> {
             let vp = [vk::Viewport {
                 x: 0.,
                 y: 0.,
-                width: target.w as f32,
-                height: target.h as f32,
+                width: width as f32,
+                height: height as f32,
                 min_depth: 0.,
                 max_depth: 1.,
             }];
             let rect = [vk::Rect2D {
                 offset: vk::Offset2D { x: 0, y: 0 },
-                extent: vk::Extent2D {
-                    width: target.w,
-                    height: target.h,
-                },
+                extent: vk::Extent2D { width, height },
             }];
             let view = vk::PipelineViewportStateCreateInfo::default()
                 .viewports(&vp)
@@ -1090,11 +1147,12 @@ impl<'a> Pipeline<'a> {
                 .rasterization_samples(vk::SampleCountFlags::TYPE_1);
             let depth = vk::PipelineDepthStencilStateCreateInfo::default()
                 .depth_test_enable(true)
-                .depth_write_enable(true)
+                .depth_write_enable(!fullscreen)
                 .depth_compare_op(vk::CompareOp::LESS_OR_EQUAL);
             let blend = [vk::PipelineColorBlendAttachmentState::default()
                 .color_write_mask(vk::ColorComponentFlags::RGBA)];
-            let cb = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend);
+            let cb = vk::PipelineColorBlendStateCreateInfo::default()
+                .attachments(if family == Family::Depth { &[] } else { &blend });
             match d.create_graphics_pipelines(
                 vk::PipelineCache::null(),
                 &[vk::GraphicsPipelineCreateInfo::default()
@@ -1107,7 +1165,7 @@ impl<'a> Pipeline<'a> {
                     .depth_stencil_state(&depth)
                     .color_blend_state(&cb)
                     .layout(p.layout)
-                    .render_pass(target.pass)
+                    .render_pass(pass)
                     .subpass(0)],
                 None,
             ) {
@@ -1123,9 +1181,27 @@ impl<'a> Pipeline<'a> {
         Ok(p)
     }
 }
+// A deliberately exact cache: immutable arena generation, full original
+// candidate list, and exact light matrix. It cannot accidentally reuse stale
+// shadows after changing mesh, camera/light, range or cutout geometry.
+#[derive(PartialEq)]
+struct ShadowKey {
+    generation: u64,
+    light: [f32; 16],
+    candidates: Vec<Candidate>,
+}
 pub(super) struct MaterialRenderer<'a> {
     ctx: &'a Context,
     target: Target<'a>,
+    shadow: ShadowTarget<'a>,
+    depth_uniform: Buffer<'a>,
+    sky_uniform: Buffer<'a>,
+    shadow_pipeline: Pipeline<'a>,
+    sky_pipelines: Vec<Pipeline<'a>>,
+    shadow_culler: Option<ComputeCuller<'a>>,
+    shadow_key: Option<ShadowKey>,
+    mesh_generation: u64,
+    last_cache_hit: bool,
     uniform: Buffer<'a>,
     bank: Bank<'a>,
     pipelines: Vec<Pipeline<'a>>,
@@ -1146,7 +1222,31 @@ impl<'a> MaterialRenderer<'a> {
         println!("Device-local source textures: {} decoded original bytes, {} unique images, {} allocated bytes",bank.decoded_bytes,bank.images.len(),bank.resident_bytes);
         let pipelines = [Family::Summer, Family::Winter, Family::City]
             .into_iter()
-            .map(|f| Pipeline::new(ctx, f, &target, &bank, &uniform))
+            .map(|f| Pipeline::new(ctx, f, target.pass, target.w, target.h, &bank, &uniform))
+            .collect::<LabResult<Vec<_>>>()?;
+        let shadow = ShadowTarget::new(ctx, &bank)?;
+        let depth_uniform = Buffer::new(
+            ctx,
+            layout::DEPTH_BYTES as u64,
+            vk::BufferUsageFlags::UNIFORM_BUFFER,
+        )?;
+        let sky_uniform = Buffer::new(
+            ctx,
+            layout::SKY_BYTES.max(layout::WINTER_SKY_BYTES) as u64,
+            vk::BufferUsageFlags::UNIFORM_BUFFER,
+        )?;
+        let shadow_pipeline = Pipeline::new(
+            ctx,
+            Family::Depth,
+            shadow.pass,
+            SHADOW_SIZE,
+            SHADOW_SIZE,
+            &bank,
+            &depth_uniform,
+        )?;
+        let sky_pipelines = [Family::Sky, Family::WinterSky]
+            .into_iter()
+            .map(|f| Pipeline::new(ctx, f, target.pass, target.w, target.h, &bank, &sky_uniform))
             .collect::<LabResult<Vec<_>>>()?;
         let readback = Buffer::new(
             ctx,
@@ -1156,6 +1256,15 @@ impl<'a> MaterialRenderer<'a> {
         Ok(Self {
             ctx,
             target,
+            shadow,
+            depth_uniform,
+            sky_uniform,
+            shadow_pipeline,
+            sky_pipelines,
+            shadow_culler: None,
+            shadow_key: None,
+            mesh_generation: 0,
+            last_cache_hit: false,
             uniform,
             bank,
             pipelines,
@@ -1165,13 +1274,33 @@ impl<'a> MaterialRenderer<'a> {
         })
     }
     pub(super) fn mesh(&mut self, g: &Geometry) -> LabResult<GpuMesh<'a>> {
-        GpuMesh::upload(self.ctx, &mut self.upload, g)
+        let mut mesh = GpuMesh::upload(self.ctx, &mut self.upload, g)?;
+        self.mesh_generation = self
+            .mesh_generation
+            .checked_add(1)
+            .ok_or("mesh generation exhausted")?;
+        mesh.generation = self.mesh_generation;
+        Ok(mesh)
+    }
+    pub(super) fn last_shadow_cache_hit(&self) -> bool {
+        self.last_cache_hit
     }
     pub(super) fn render(
         &mut self,
         mesh: &GpuMesh<'a>,
         candidates: &[Candidate],
+        shadow_candidates: &[Candidate],
         view: View,
+    ) -> LabResult<Vec<u8>> {
+        self.render_options(mesh, candidates, shadow_candidates, view, true)
+    }
+    pub(super) fn render_options(
+        &mut self,
+        mesh: &GpuMesh<'a>,
+        candidates: &[Candidate],
+        shadow_candidates: &[Candidate],
+        view: View,
+        include_sky: bool,
     ) -> LabResult<Vec<u8>> {
         let _ = &self.bank; // Keep textures alive until pipelines/descriptors are retired.
         let candidates = mesh.commands(candidates);
@@ -1181,9 +1310,47 @@ impl<'a> MaterialRenderer<'a> {
             Family::Summer => 0,
             Family::Winter => 1,
             Family::City => 2,
+            _ => unreachable!(),
         }];
-        let params = view.params();
+        let lighting = view.lighting();
+        let params = view.params(lighting);
         self.uniform.write_bytes(&params.bytes)?;
+        self.depth_uniform
+            .write_bytes(&lighting.depth_params().bytes)?;
+        self.sky_uniform
+            .write_bytes(&lighting.sky_params(view).bytes)?;
+        let key = ShadowKey {
+            generation: mesh.generation,
+            light: lighting.light.to_cols_array(),
+            candidates: shadow_candidates.to_vec(),
+        };
+        let cached = self.shadow_key.as_ref() == Some(&key);
+        self.last_cache_hit = false;
+        if !cached {
+            self.shadow_key = None;
+        }
+        let shadow_commands = if cached {
+            vec![]
+        } else {
+            mesh.commands(shadow_candidates)
+        };
+        if !shadow_commands.is_empty() {
+            if self
+                .shadow_culler
+                .as_ref()
+                .map_or(true, |c| c.capacity < shadow_commands.len())
+            {
+                self.shadow_culler = Some(ComputeCuller::new(
+                    self.ctx,
+                    shadow_commands.len().next_power_of_two(),
+                )?);
+            }
+            self.shadow_culler
+                .as_ref()
+                .unwrap()
+                .input
+                .write_candidates(&shadow_commands)?;
+        }
         // Retain candidate/indirect buffer and pipeline across captures.
         // A prior capture fence has completed before any overwrite.
         if self
@@ -1219,6 +1386,73 @@ impl<'a> MaterialRenderer<'a> {
                     &[],
                     &[],
                 );
+                // Never reuse the camera's visibility list for shadows. Two
+                // independent indirect buffers, evaluated against light and camera.
+                if !cached {
+                    let shadow_culler = self
+                        .shadow_culler
+                        .as_ref()
+                        .filter(|_| !shadow_commands.is_empty());
+                    if let Some(c) = shadow_culler {
+                        let p = PlaneSet::from_matrix(lighting.light, ClipDepth::GlMinusOneToOne);
+                        c.record_compute_on(
+                            cmd,
+                            &p,
+                            shadow_commands.len() as u32,
+                            crate::engine2::graph::Access::IndirectRead,
+                        )?;
+                    }
+                    let max = if self.ctx.caps.multi_draw_indirect {
+                        self.ctx.caps.max_indirect_count.max(1) as usize
+                    } else {
+                        1
+                    };
+                    let shadow_clear = [vk::ClearValue {
+                        depth_stencil: vk::ClearDepthStencilValue {
+                            depth: 1.,
+                            stencil: 0,
+                        },
+                    }];
+                    d.cmd_begin_render_pass(
+                        cmd,
+                        &vk::RenderPassBeginInfo::default()
+                            .render_pass(self.shadow.pass)
+                            .framebuffer(self.shadow.fb)
+                            .render_area(vk::Rect2D {
+                                offset: vk::Offset2D { x: 0, y: 0 },
+                                extent: vk::Extent2D {
+                                    width: SHADOW_SIZE,
+                                    height: SHADOW_SIZE,
+                                },
+                            })
+                            .clear_values(&shadow_clear),
+                        vk::SubpassContents::INLINE,
+                    );
+                    if let Some(c) = shadow_culler {
+                        let p = &self.shadow_pipeline;
+                        d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, p.pipeline);
+                        d.cmd_bind_descriptor_sets(
+                            cmd,
+                            vk::PipelineBindPoint::GRAPHICS,
+                            p.layout,
+                            0,
+                            &[p.set],
+                            &[],
+                        );
+                        d.cmd_bind_vertex_buffers(cmd, 0, &[mesh.vertex.handle], &[0]);
+                        d.cmd_bind_index_buffer(cmd, mesh.index.handle, 0, mesh.index_type());
+                        for start in (0..shadow_commands.len()).step_by(max) {
+                            d.cmd_draw_indexed_indirect(
+                                cmd,
+                                c.output.handle,
+                                (start * size_of::<DrawCommand>()) as u64,
+                                (shadow_commands.len() - start).min(max) as u32,
+                                size_of::<DrawCommand>() as u32,
+                            );
+                        }
+                    }
+                    d.cmd_end_render_pass(cmd);
+                }
                 let clears = [
                     vk::ClearValue {
                         color: vk::ClearColorValue {
@@ -1272,6 +1506,21 @@ impl<'a> MaterialRenderer<'a> {
                         size_of::<DrawCommand>() as u32,
                     );
                 }
+                // Sky uses the original fullscreen triangle at far depth,
+                // sharing the exact view and sun with the opaque material pass.
+                if include_sky {
+                    let sky = &self.sky_pipelines[usize::from(view.family == Family::Winter)];
+                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, sky.pipeline);
+                    d.cmd_bind_descriptor_sets(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        sky.layout,
+                        0,
+                        &[sky.set],
+                        &[],
+                    );
+                    d.cmd_draw(cmd, 3, 1, 0, 0);
+                }
                 d.cmd_end_render_pass(cmd);
                 let regions = [vk::BufferImageCopy::default()
                     .image_subresource(target.color.levels(0))
@@ -1302,6 +1551,8 @@ impl<'a> MaterialRenderer<'a> {
             }
             Ok(())
         })?;
+        self.shadow_key = Some(key);
+        self.last_cache_hit = cached;
         let mut bytes = vec![0u8; (WIDTH * HEIGHT * 4) as usize];
         unsafe {
             let ptr = d

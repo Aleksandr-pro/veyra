@@ -1,7 +1,8 @@
-//! Real VEYRA opaque-map material migration. This is a standalone parity pass
-//! (not the complete gameplay renderer): original vertices, authored maps,
-//! shader calculations, explicit uniform ABI, device-local assets and GPU
-//! draw commands. Shadow/mirror/sky/post/traffic are separate future passes.
+//! Real VEYRA map material, static shadow and sky migration. Standalone parity
+//! passes (not the complete gameplay renderer): original vertices, authored
+//! maps, shader calculations, explicit uniform ABI, device-local assets and
+//! GPU draw commands. Sky and shadows share one lighting snapshot; real
+//! reflections, postprocessing and moving traffic remain future passes.
 use super::{err, ComputeCuller, Context, LabResult};
 use crate::engine2::culling::{Candidate, ClipDepth, DrawCommand, PlaneSet};
 use crate::{
@@ -34,27 +35,36 @@ enum Family {
     Summer,
     Winter,
     City,
+    Depth,
+    Sky,
+    WinterSky,
 }
 impl Family {
     fn fields(self) -> &'static [Field] {
-        if self == Self::City {
-            layout::CITY_FIELDS
-        } else {
-            layout::WORLD_FIELDS
+        match self {
+            Self::City => layout::CITY_FIELDS,
+            Self::Depth => layout::DEPTH_FIELDS,
+            Self::Sky => layout::SKY_FIELDS,
+            Self::WinterSky => layout::WINTER_SKY_FIELDS,
+            _ => layout::WORLD_FIELDS,
         }
     }
     fn uniform_size(self) -> usize {
-        if self == Self::City {
-            layout::CITY_BYTES
-        } else {
-            layout::WORLD_BYTES
+        match self {
+            Self::City => layout::CITY_BYTES,
+            Self::Depth => layout::DEPTH_BYTES,
+            Self::Sky => layout::SKY_BYTES,
+            Self::WinterSky => layout::WINTER_SKY_BYTES,
+            _ => layout::WORLD_BYTES,
         }
     }
     fn samplers(self) -> &'static [&'static str] {
-        if self == Self::City {
-            layout::CITY_SAMPLERS
-        } else {
-            layout::WORLD_SAMPLERS
+        match self {
+            Self::City => layout::CITY_SAMPLERS,
+            Self::Depth => layout::DEPTH_SAMPLERS,
+            Self::Sky => layout::SKY_SAMPLERS,
+            Self::WinterSky => layout::WINTER_SKY_SAMPLERS,
+            _ => layout::WORLD_SAMPLERS,
         }
     }
     fn spirv(self) -> (&'static [u8], &'static [u8]) {
@@ -69,6 +79,18 @@ impl Family {
                 include_bytes!("material_shaders/meridian.vert.spv.zlib"),
                 include_bytes!("material_shaders/meridian.frag.spv.zlib"),
             ),
+            Self::Depth => (
+                include_bytes!("material_shaders/depth.vert.spv.zlib"),
+                include_bytes!("material_shaders/depth.frag.spv.zlib"),
+            ),
+            Self::Sky => (
+                include_bytes!("material_shaders/sky_triangle.vert.spv.zlib"),
+                include_bytes!("material_shaders/sky_summer.frag.spv.zlib"),
+            ),
+            Self::WinterSky => (
+                include_bytes!("material_shaders/winter_sky_triangle.vert.spv.zlib"),
+                include_bytes!("material_shaders/sky.frag.spv.zlib"),
+            ),
         }
     }
     #[cfg(target_os = "linux")]
@@ -80,6 +102,18 @@ impl Family {
             Self::City => (
                 include_str!("../../../shaders/meridian.vert"),
                 include_str!("../../../shaders/meridian.frag"),
+            ),
+            Self::Depth => (
+                include_str!("../../../shaders/depth.vert"),
+                include_str!("../../../shaders/depth.frag"),
+            ),
+            Self::Sky => (
+                include_str!("../../../shaders/triangle.vert"),
+                include_str!("../../../shaders/sky_summer.frag"),
+            ),
+            Self::WinterSky => (
+                include_str!("../../../shaders/triangle.vert"),
+                include_str!("../../../shaders/sky.frag"),
             ),
         }
     }
@@ -170,30 +204,50 @@ impl View {
         self.wet = true;
         self
     }
-    fn params(&self) -> Params {
+    fn lighting(self) -> Lighting {
+        let mut climate = crate::meridian::sky::Climate::default();
+        climate.preset(self.climate as usize);
+        let cold = crate::winter::climate(self.eye.xz());
+        let urban = ((-self.eye.z - 325.) / 365.).clamp(0., 1.);
+        let urban = urban * urban * (3. - 2. * urban);
+        let sun = Vec3::new(0.367, 0.125, -0.922)
+            .normalize()
+            .lerp(Vec3::new(-0.54, 0.64, -0.55).normalize(), cold)
+            .normalize()
+            .lerp(climate.sun(), urban)
+            .normalize();
+        let city_light = Vec4::new(1., 0.20, 0., 0.).lerp(climate.light(), urban);
+        Lighting {
+            sun,
+            city_light,
+            urban,
+            winter: Vec4::new(cold, 0.1 * cold, 0., 0.),
+            light: Mat4::orthographic_rh_gl(-63., 63., -63., 63., 0.5, 282.)
+                * Mat4::look_at_rh(self.eye + sun * 139., self.eye, Vec3::Y),
+            film: if self.family == Family::City {
+                climate.film
+            } else {
+                self.wet as u8 as f32
+            },
+        }
+    }
+    fn params(&self, lighting: Lighting) -> Params {
         let mut p = Params::new(self.family);
         p.mat("vp", self.vp);
-        // Deliberately neutral one-texel comparison depth for the isolated
-        // material pass. Real shadow/mirror rendering is not yet ported.
-        p.mat("light", Mat4::IDENTITY);
+        p.mat("light", lighting.light);
         p.mat("mirroredVP", self.vp);
         p.vec("eye", self.eye.extend(4.0));
-        p.vec(
-            "sun",
-            Vec3::new(0.367, 0.125, -0.922).normalize().extend(2.),
-        );
+        p.vec("sun", lighting.sun.extend(2.));
         p.vec("car", Vec4::new(-9999., -9999., 0., 1.));
         if self.family == Family::City {
-            let mut climate = crate::meridian::sky::Climate::default();
-            climate.preset(self.climate as usize);
-            p.vec("weather", climate.light());
-            p.vec("sun", climate.sun().extend(2.));
-            p.vec("dyn", Vec4::new(0., climate.film, 0., 0.));
+            p.vec("weather", lighting.city_light);
+            p.vec("dyn", Vec4::new(0., lighting.film, 0., 0.));
             p.vec("carPaint", Vec4::ONE);
         } else {
             p.mat("model", Mat4::IDENTITY);
             p.int("terrainQuality", 2);
-            p.vec("dynamics", Vec4::new(0., self.wet as u8 as f32, 0., 0.));
+            p.vec("dynamics", Vec4::new(0., lighting.film, 0., 0.));
+            p.vec("urbanLight", lighting.urban_sky());
             p.vec(
                 "garageInfo",
                 Vec4::new(
@@ -204,12 +258,56 @@ impl View {
                 ),
             );
             if self.family == Family::Winter {
-                p.vec("winterWeather", Vec4::new(1., 0.1, 0., 0.))
+                p.vec("winterWeather", lighting.winter)
             }
         }
         p
     }
 }
+// All islands use a coherent light/atmosphere snapshot. The original
+// world and city shader equations remain intact; no per-island shadow hacks.
+#[derive(Clone, Copy)]
+struct Lighting {
+    sun: Vec3,
+    city_light: Vec4,
+    urban: f32,
+    winter: Vec4,
+    light: Mat4,
+    film: f32,
+}
+impl Lighting {
+    fn urban_sky(self) -> Vec4 {
+        Vec4::new(
+            self.urban,
+            self.city_light.x,
+            self.city_light.y,
+            self.city_light.z,
+        )
+    }
+    fn depth_params(self) -> Params {
+        let mut p = Params::new(Family::Depth);
+        p.mat("light", self.light);
+        p
+    }
+    fn sky_params(self, view: View) -> Params {
+        let mut p = Params::new(if view.family == Family::Winter {
+            Family::WinterSky
+        } else {
+            Family::Sky
+        });
+        p.mat("inv_vp", view.vp.inverse());
+        p.vec("eye", view.eye.extend(4.));
+        p.vec("sun", self.sun.extend(2.));
+        p.vec("dynamics", Vec4::new(0., self.film, 0., 0.));
+        if p.family == Family::WinterSky {
+            p.vec("winterWeather", self.winter)
+        } else {
+            p.vec("urbanSky", self.urban_sky())
+        }
+        p
+    }
+}
+const SHADOW_SIZE: u32 = 1536;
 const WIDTH: u32 = 960;
 const HEIGHT: u32 = 540;
 fn scene_views(world: &World) -> Vec<View> {
@@ -278,9 +376,12 @@ fn scene_views(world: &World) -> Vec<View> {
             WIDTH,
             HEIGHT,
         ),
+        city("meridian-morning").climate(1),
+        city("meridian-sunset").climate(3),
+        city("meridian-overcast").climate(6),
     ]
 }
-fn world_candidates(prepared: &indexed::PreparedWorld, view: View) -> Vec<Candidate> {
+fn world_candidates(prepared: &indexed::PreparedWorld, view: View, depth: bool) -> Vec<Candidate> {
     let aspect = WIDTH as f32 / HEIGHT as f32;
     let (s, c) = ((62f32.to_radians() * 0.5).tan() * (1. + aspect * aspect).sqrt())
         .atan()
@@ -320,10 +421,13 @@ fn world_candidates(prepared: &indexed::PreparedWorld, view: View) -> Vec<Candid
         }
         let dot = view.dir.dot(delta);
         let lateral = (delta.length_squared() - dot * dot).max(0.).sqrt();
-        if dist > parent.range + parent.radius
-            || dot < -parent.radius
-            || lateral * c - dot * s > parent.radius
-        {
+        if if depth {
+            parent.range < 100. || parent.range > 1000. || dist > parent.radius + 118.
+        } else {
+            dist > parent.range + parent.radius
+                || dot < -parent.radius
+                || lateral * c - dot * s > parent.radius
+        } {
             continue;
         }
         out.extend(
@@ -378,6 +482,51 @@ mod tests {
         }
     }
     #[test]
+    fn one_light_snapshot_controls_depth_sky_and_material() {
+        for (f, eye) in [
+            (Family::Summer, Vec3::new(239., 3., 109.)),
+            (Family::Winter, Vec3::new(3000., 3., 0.)),
+            (Family::City, Vec3::new(100., 9., -2190.)),
+        ] {
+            for climate in 0..7 {
+                let v = View::new(f, "test", eye, eye + Vec3::X, WIDTH, HEIGHT).climate(climate);
+                let light = v.lighting();
+                let map = v.params(light);
+                let depth = light.depth_params();
+                let sky = light.sky_params(v);
+                let bytes = |p: &Params, name: &str, size: usize| {
+                    let start = p
+                        .family
+                        .fields()
+                        .iter()
+                        .find(|f| f.name == name)
+                        .unwrap()
+                        .offset;
+                    p.bytes[start..start + size].to_vec()
+                };
+                assert_eq!(bytes(&map, "light", 64), bytes(&depth, "light", 64));
+                assert_eq!(bytes(&map, "sun", 16), bytes(&sky, "sun", 16));
+                assert!(light.light.is_finite() && (light.sun.length() - 1.).abs() < 1e-5);
+            }
+        }
+    }
+    #[test]
+    fn lighting_transitions_do_not_jump_at_region_boundaries() {
+        for (a, b) in [
+            (Vec3::new(100., 3., -325.01), Vec3::new(100., 3., -324.99)),
+            (Vec3::new(100., 3., -690.01), Vec3::new(100., 3., -689.99)),
+            (Vec3::new(2450.01, 3., 0.), Vec3::new(2449.99, 3., 0.)),
+            (Vec3::new(2980.01, 3., 0.), Vec3::new(2979.99, 3., 0.)),
+        ] {
+            let l = |eye| {
+                View::new(Family::Summer, "test", eye, eye + Vec3::X, WIDTH, HEIGHT).lighting()
+            };
+            assert!(l(a).sun.distance(l(b).sun) < 0.001);
+            assert!(l(a).urban_sky().distance(l(b).urban_sky()) < 0.001);
+            assert!(l(a).winter.distance(l(b).winter) < 0.001);
+        }
+    }
+    #[test]
     fn all_world_material_names_use_existing_sources() {
         for name in Family::Summer.samplers().iter().filter(|&&n| n != "shade") {
             assert!(crate::materials::lab_texture(name).is_some(), "{name}");
@@ -397,6 +546,12 @@ pub struct MaterialEvidence {
     pub gpu_index_bytes: usize,
     pub gpu_draw_records: usize,
     pub non_clear_pixels: usize,
+    pub shadow_candidates: usize,
+    pub shadow_visible: usize,
+    pub shadow_outside_camera: usize,
+    pub shadow_changed_pixels: usize,
+    pub sky_changed_pixels: usize,
+    pub exact_cache_match: bool,
     pub mean_abs_rgb: f64,
     pub within_8_pct: f64,
     pub within_32_pct: f64,
@@ -416,9 +571,9 @@ fn write_ppm(path: &std::path::Path, pixels: &[u8]) -> LabResult<()> {
     }
     Ok(())
 }
-/// Render original opaque world/city materials through Vulkan with independent
-/// GLES reference against identical input snapshots. The output frames are
-/// explicitly isolated material-pass evidence, not full gameplay captures.
+/// Render original opaque world/city materials, static shadows and sky
+/// through Vulkan with independent GLES reference against identical inputs.
+/// Output frames are isolated pass evidence, not full gameplay captures.
 #[cfg(target_os = "linux")]
 pub fn compare_material_passes(output: &std::path::Path) -> LabResult<Vec<MaterialEvidence>> {
     std::fs::create_dir_all(output).map_err(err)?;
@@ -442,7 +597,7 @@ pub fn compare_material_passes(output: &std::path::Path) -> LabResult<Vec<Materi
             city = crate::meridian::engine2_opaque_geometry(view.eye);
             (&city.0, city.1)
         } else {
-            (&prepared.geometry, world_candidates(&prepared, view))
+            (&prepared.geometry, world_candidates(&prepared, view, false))
         };
         if candidates.is_empty() {
             return Err(format!("{}: no real geometry ranges", view.name));
@@ -456,9 +611,69 @@ pub fn compare_material_passes(output: &std::path::Path) -> LabResult<Vec<Materi
         } else {
             (&vk_world, &gl_world)
         };
-        let a = gl.render(gl_mesh, &candidates, view)?;
-        let b = vk.render(mesh, &candidates, view)?;
+        let shadows = if view.family == Family::City {
+            candidates.clone()
+        } else {
+            world_candidates(&prepared, view, true)
+        };
+        let a = gl.render(gl_mesh, &candidates, &shadows, view)?;
+        let b = vk.render(mesh, &candidates, &shadows, view)?;
+        // The preceding capture ended with an empty caster set (or this
+        // is the first capture). A non-empty map must always be regenerated.
+        if vk.last_shadow_cache_hit() {
+            return Err(format!("{}: stale map reused", view.name));
+        }
+        let no_sky = vk.render_options(mesh, &candidates, &shadows, view, false)?;
+        let repeated = vk.render(mesh, &candidates, &shadows, view)?;
+        if repeated != b || !vk.last_shadow_cache_hit() {
+            return Err(format!(
+                "{}: exact static shadow-cache parity failed",
+                view.name
+            ));
+        }
+        let unshadowed = vk.render(mesh, &candidates, &[], view)?;
+        if vk.last_shadow_cache_hit() {
+            return Err(format!(
+                "{}: caster removal failed to invalidate map",
+                view.name
+            ));
+        }
+        let shadow_pixels = b
+            .chunks_exact(4)
+            .zip(unshadowed.chunks_exact(4))
+            .filter(|(x, y)| x[..3] != y[..3])
+            .count();
+        let sky_pixels = b
+            .chunks_exact(4)
+            .zip(no_sky.chunks_exact(4))
+            .filter(|(x, y)| x[..3] != y[..3])
+            .count();
         let planes = PlaneSet::from_matrix(view.vp, ClipDepth::GlMinusOneToOne);
+        let light_planes = PlaneSet::from_matrix(view.lighting().light, ClipDepth::GlMinusOneToOne);
+        let shadow_visible = shadows.iter().filter(|c| light_planes.visible(c)).count();
+        let shadow_outside_camera = shadows
+            .iter()
+            .filter(|c| light_planes.visible(c) && !planes.visible(c))
+            .count();
+        if shadow_visible == 0
+            || shadow_outside_camera == 0
+            || (view.name != "meridian-night" && shadow_pixels < 100)
+        {
+            return Err(format!(
+                "{}: depth map did not affect real geometry",
+                view.name
+            ));
+        }
+        let opaque_pixels = no_sky
+            .chunks_exact(4)
+            .filter(|p| p[..3] != [31, 46, 61])
+            .count();
+        if sky_pixels < 100 || opaque_pixels < (WIDTH * HEIGHT / 20) as usize {
+            return Err(format!(
+                "{}: sky or actual opaque geometry missing",
+                view.name
+            ));
+        }
         let visible = candidates.iter().filter(|c| planes.visible(c)).count();
         let mut non_clear = 0usize;
         let mut sum = 0u64;
@@ -495,6 +710,12 @@ pub fn compare_material_passes(output: &std::path::Path) -> LabResult<Vec<Materi
             gpu_index_bytes: mesh.index_bytes,
             gpu_draw_records: mesh.commands(&candidates).len(),
             non_clear_pixels: non_clear,
+            shadow_candidates: shadows.len(),
+            shadow_visible,
+            shadow_outside_camera,
+            shadow_changed_pixels: shadow_pixels,
+            sky_changed_pixels: sky_pixels,
+            exact_cache_match: true,
             mean_abs_rgb: sum as f64 / (n * 3.),
             within_8_pct: good8 as f64 / n * 100.,
             within_32_pct: good32 as f64 / n * 100.,
@@ -521,8 +742,8 @@ pub fn compare_material_passes(output: &std::path::Path) -> LabResult<Vec<Materi
 }
 /// Native backend entry point for later integration and ARM64 cross-link.
 /// Uses the same actual sources and shader pipelines; not called at app
-/// startup, no gameplay settings touched. Returns one isolated world RGB(A)
-/// raster only when explicitly requested by a diagnostic caller.
+/// startup, no gameplay settings touched. Returns an isolated RGB(A)
+/// material, static shadow and sky raster only for a diagnostic caller.
 pub fn render_offscreen_material_sample() -> LabResult<Vec<u8>> {
     render_offscreen_material_scene(0)
 }
@@ -541,7 +762,7 @@ pub fn render_offscreen_material_scene(scene_index: usize) -> LabResult<Vec<u8>>
         city = crate::meridian::engine2_opaque_geometry(view.eye);
         (&city.0, city.1)
     } else {
-        (&prepared.geometry, world_candidates(&prepared, view))
+        (&prepared.geometry, world_candidates(&prepared, view, false))
     };
     let mesh = vk.mesh(geometry)?;
     println!(
@@ -551,7 +772,12 @@ pub fn render_offscreen_material_scene(scene_index: usize) -> LabResult<Vec<u8>>
         mesh.index_bytes,
         mesh.commands(&candidates).len()
     );
-    let pixels = vk.render(&mesh, &candidates, view)?;
+    let shadows = if view.family == Family::City {
+        candidates.clone()
+    } else {
+        world_candidates(&prepared, view, true)
+    };
+    let pixels = vk.render(&mesh, &candidates, &shadows, view)?;
     if pixels.len() != (WIDTH * HEIGHT * 4) as usize
         || pixels
             .chunks_exact(4)

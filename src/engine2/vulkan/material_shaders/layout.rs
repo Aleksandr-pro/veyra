@@ -44,3 +44,28 @@ pub(super) const CITY_FIELDS:&[Field]=&[
 ];
 pub(super) const CITY_BYTES:usize=1456;
 pub(super) const CITY_SAMPLERS:&[&str]=&["grain", "shade", "mirror", "pavement", "variation", "groundMap", "panorama", "masonry", "trafficAtlas", "foliage", "warehouseRelief", "scans", "normalMap", "streetSigns", "canopyAtlas"];
+pub(super) const DEPTH_FIELDS:&[Field]=&[
+    Field{name:"light",kind:FieldKind::Mat4,offset:0,count:1},
+    Field{name:"trafficBatch",kind:FieldKind::Int,offset:64,count:1},
+    Field{name:"trafficPose",kind:FieldKind::Vec4,offset:80,count:24},
+];
+pub(super) const DEPTH_BYTES:usize=464;
+pub(super) const DEPTH_SAMPLERS:&[&str]=&["foliage", "canopyAtlas"];
+pub(super) const SKY_FIELDS:&[Field]=&[
+    Field{name:"eye",kind:FieldKind::Vec4,offset:0,count:1},
+    Field{name:"sun",kind:FieldKind::Vec4,offset:16,count:1},
+    Field{name:"dynamics",kind:FieldKind::Vec4,offset:32,count:1},
+    Field{name:"inv_vp",kind:FieldKind::Mat4,offset:48,count:1},
+    Field{name:"urbanSky",kind:FieldKind::Vec4,offset:112,count:1},
+];
+pub(super) const SKY_BYTES:usize=128;
+pub(super) const SKY_SAMPLERS:&[&str]=&["panorama"];
+pub(super) const WINTER_SKY_FIELDS:&[Field]=&[
+    Field{name:"eye",kind:FieldKind::Vec4,offset:0,count:1},
+    Field{name:"sun",kind:FieldKind::Vec4,offset:16,count:1},
+    Field{name:"dynamics",kind:FieldKind::Vec4,offset:32,count:1},
+    Field{name:"winterWeather",kind:FieldKind::Vec4,offset:48,count:1},
+    Field{name:"inv_vp",kind:FieldKind::Mat4,offset:64,count:1},
+];
+pub(super) const WINTER_SKY_BYTES:usize=128;
+pub(super) const WINTER_SKY_SAMPLERS:&[&str]=&["panorama", "winterPanorama", "winterSky"];

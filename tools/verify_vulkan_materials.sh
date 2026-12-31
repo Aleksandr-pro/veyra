@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verify actual opaque world material port. No APK, signing or release.
+# Verify actual world material, static shadow and sky port. No APK, signing or release.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-off}"
@@ -20,7 +20,7 @@ exe="${CARGO_TARGET_DIR:-target}/release/examples/vulkan_material_probe"
 if ! "$exe" "${1:-target/vulkan-material-frames}" >"$log" 2>&1;then cat "$log";exit 1;fi
 cat "$log"
 if grep -Ei 'VUID-|Validation Error|SYNC-HAZARD' "$log";then exit 1;fi
-grep -q 'PASS 12 real geometry/material comparison views' "$log"
+grep -q 'PASS 15 real world material + static shadows + sky comparison views' "$log"
 if ! "$exe" --native-sample 8 >"$log" 2>&1;then cat "$log";exit 1;fi
 cat "$log"
 if grep -Ei 'VUID-|Validation Error|SYNC-HAZARD' "$log";then exit 1;fi

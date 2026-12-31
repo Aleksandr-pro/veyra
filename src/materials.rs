@@ -261,6 +261,7 @@ pub(crate) fn lab_texture(name:&str)->Option<LabTexture>{
         "ground"|"groundMap"=>one(&MAPS[2],true),"panorama"=>one(&MAPS[3],false),
         "masonry"=>one(&MAPS[4],true),"biome"=>one(&MAPS[5],true),
         "winterPanorama"=>one(&WINTER_ENV,false),
+        "winterSky"=>one(&WINTER_SKY,false),
         "earthColor"=>array(&EARTH,(0..EARTH.len()).step_by(2)),
         "earthNrm"=>array(&EARTH,(1..EARTH.len()).step_by(2)),
         "earthRelief"=>array(&SOIL_RELIEF,0..SOIL_RELIEF.len()),
