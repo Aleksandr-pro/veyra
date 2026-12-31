@@ -1,0 +1,286 @@
+{
+  "base": "6469a2bae6e25f09fa923e511129ca60619ec198",
+  "release_published": false,
+  "phone_tested": false,
+  "rust": "1.85.1",
+  "software_vulkan": "Mesa lavapipe; llvmpipe LLVM 19.1.7",
+  "validation_layer": "VK_LAYER_KHRONOS_validation (confirmed by loader log)",
+  "source_city_sectors": 209,
+  "vulkan_runs": {
+    "world": {
+      "views": 20,
+      "rows": [
+        {
+          "candidates": 12048,
+          "retained": 6201,
+          "rejected": 5847
+        },
+        {
+          "candidates": 12048,
+          "retained": 6353,
+          "rejected": 5695
+        },
+        {
+          "candidates": 12048,
+          "retained": 796,
+          "rejected": 11252
+        },
+        {
+          "candidates": 12048,
+          "retained": 707,
+          "rejected": 11341
+        },
+        {
+          "candidates": 12048,
+          "retained": 6429,
+          "rejected": 5619
+        },
+        {
+          "candidates": 12048,
+          "retained": 7348,
+          "rejected": 4700
+        },
+        {
+          "candidates": 12048,
+          "retained": 7489,
+          "rejected": 4559
+        },
+        {
+          "candidates": 12048,
+          "retained": 873,
+          "rejected": 11175
+        },
+        {
+          "candidates": 12048,
+          "retained": 18,
+          "rejected": 12030
+        },
+        {
+          "candidates": 12048,
+          "retained": 6951,
+          "rejected": 5097
+        },
+        {
+          "candidates": 12048,
+          "retained": 5450,
+          "rejected": 6598
+        },
+        {
+          "candidates": 12048,
+          "retained": 5362,
+          "rejected": 6686
+        },
+        {
+          "candidates": 12048,
+          "retained": 1058,
+          "rejected": 10990
+        },
+        {
+          "candidates": 12048,
+          "retained": 4986,
+          "rejected": 7062
+        },
+        {
+          "candidates": 12048,
+          "retained": 5245,
+          "rejected": 6803
+        },
+        {
+          "candidates": 12048,
+          "retained": 4181,
+          "rejected": 7867
+        },
+        {
+          "candidates": 12048,
+          "retained": 4171,
+          "rejected": 7877
+        },
+        {
+          "candidates": 12048,
+          "retained": 15,
+          "rejected": 12033
+        },
+        {
+          "candidates": 12048,
+          "retained": 7090,
+          "rejected": 4958
+        },
+        {
+          "candidates": 12048,
+          "retained": 3950,
+          "rejected": 8098
+        }
+      ],
+      "checked_commands": 240960,
+      "zero_false_rejections": true,
+      "total_rejected": 156287,
+      "validation_errors_found": false
+    },
+    "city": {
+      "views": 20,
+      "rows": [
+        {
+          "candidates": 75235,
+          "retained": 18164,
+          "rejected": 57071
+        },
+        {
+          "candidates": 75235,
+          "retained": 12626,
+          "rejected": 62609
+        },
+        {
+          "candidates": 75235,
+          "retained": 7952,
+          "rejected": 67283
+        },
+        {
+          "candidates": 75235,
+          "retained": 23360,
+          "rejected": 51875
+        },
+        {
+          "candidates": 75235,
+          "retained": 23887,
+          "rejected": 51348
+        },
+        {
+          "candidates": 75235,
+          "retained": 20257,
+          "rejected": 54978
+        },
+        {
+          "candidates": 75235,
+          "retained": 21038,
+          "rejected": 54197
+        },
+        {
+          "candidates": 75235,
+          "retained": 21182,
+          "rejected": 54053
+        },
+        {
+          "candidates": 75235,
+          "retained": 25319,
+          "rejected": 49916
+        },
+        {
+          "candidates": 75235,
+          "retained": 18266,
+          "rejected": 56969
+        },
+        {
+          "candidates": 75235,
+          "retained": 43925,
+          "rejected": 31310
+        },
+        {
+          "candidates": 75235,
+          "retained": 44612,
+          "rejected": 30623
+        },
+        {
+          "candidates": 75235,
+          "retained": 27103,
+          "rejected": 48132
+        },
+        {
+          "candidates": 75235,
+          "retained": 4180,
+          "rejected": 71055
+        },
+        {
+          "candidates": 75235,
+          "retained": 33569,
+          "rejected": 41666
+        },
+        {
+          "candidates": 75235,
+          "retained": 4889,
+          "rejected": 70346
+        },
+        {
+          "candidates": 75235,
+          "retained": 6151,
+          "rejected": 69084
+        },
+        {
+          "candidates": 75235,
+          "retained": 10943,
+          "rejected": 64292
+        },
+        {
+          "candidates": 75235,
+          "retained": 46426,
+          "rejected": 28809
+        },
+        {
+          "candidates": 75235,
+          "retained": 6337,
+          "rejected": 68898
+        }
+      ],
+      "checked_commands": 1504700,
+      "zero_false_rejections": true,
+      "total_rejected": 1084514,
+      "validation_errors_found": false
+    }
+  },
+  "raster": {
+    "diagnostic_only": true,
+    "draws": 377,
+    "rejected": 223,
+    "colored_pixels": 24864,
+    "width": 256,
+    "height": 128,
+    "rgba_fnv1a64": 13736575069295369692,
+    "direct_indirect_repeated_and_forced_single_exact": true
+  },
+  "gles_comparison": [
+    {
+      "scene": "start",
+      "exact": true,
+      "sha256": "eefb8c47b0be8ba4277593e320a36e3832a5af8b2c8449c435064a1f52994b99",
+      "triangles": 285704.0,
+      "draw_calls": 33.0
+    },
+    {
+      "scene": "wetpad",
+      "exact": true,
+      "sha256": "abef2a5269d8a55655d37ab3c4726b670718b24c8b05d080fad4ee21c71b5637",
+      "triangles": 312323.0,
+      "draw_calls": 93.0
+    },
+    {
+      "scene": "meridian-street-night",
+      "exact": true,
+      "sha256": "f098cd0fbdadcf9bf8c3c6ac5ffc478ce3b52deb529088497c4655ef6d41d79b",
+      "triangles": 206344.0,
+      "draw_calls": 113.0
+    },
+    {
+      "scene": "winter-forest-ultra",
+      "exact": true,
+      "sha256": "c02009f99626abe6a9553ec68aa20ccf8ad22b86d86d6fbc787b2ac3633e7560",
+      "triangles": 240754.0,
+      "draw_calls": 34.0
+    },
+    {
+      "scene": "x6-garage",
+      "exact": true,
+      "sha256": "ee3e5e37900837e86f6ff8a28d87d61afa19f70e3fcb749e99ac922d2e78c97e",
+      "triangles": 895674.0,
+      "draw_calls": 65.0
+    }
+  ],
+  "rust_tests": {
+    "passed": 189,
+    "failed": 0,
+    "ignored": 0
+  },
+  "android_arm64_check": {
+    "default": true,
+    "vulkan_lab": true,
+    "physical": false
+  }
+}

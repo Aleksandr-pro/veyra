@@ -368,3 +368,43 @@ mod street_detail_tests {
 pub fn bake_city_cache(path: &std::path::Path) -> std::io::Result<()> {
     stream_mesh::cache::bake(path)
 }
+
+/// Diagnostic adapter for the future Vulkan resident geometry arena. The
+/// shipped streaming pipeline and its selected LODs are unchanged.
+#[cfg(all(feature="vulkan-lab",not(target_arch="wasm32")))]
+pub(crate) fn engine2_city_candidates()->Vec<crate::engine2::culling::Candidate>{
+    use crate::engine2::culling::Candidate;
+    // At most four independent CPU builders. Each thread releases a sector's
+    // large geometry immediately after deriving its ranges. Joining in source
+    // order keeps indirect ordering and packed offsets deterministic.
+    let workers=std::thread::available_parallelism().map_or(1,|n|n.get()).clamp(1,4);
+    let per=SECTORS.div_ceil(workers);
+    let groups=std::thread::scope(|scope|{
+        let jobs=(0..SECTORS).step_by(per).map(|start|scope.spawn(move ||{
+            (start..(start+per).min(SECTORS)).map(|id|{
+                let p=stream_mesh::prepare(id,2);
+                let mut list=Vec::with_capacity(p.ranges.len()+p.glass_ranges.len());
+                for (ranges,i,v) in [(&p.ranges,0usize,0usize),
+                    (&p.glass_ranges,p.opaque.indices.len(),p.opaque.vertices.len())]{
+                    for r in ranges{
+                        let mut c=Candidate::new(r.bounds.lo,r.bounds.hi,r.count.try_into().unwrap(),(i+r.first).try_into().unwrap());
+                        c.vertex_offset=v.try_into().unwrap();list.push(c);
+                    }
+                }
+                (list,p.opaque.indices.len()+p.glass.indices.len(),p.opaque.vertices.len()+p.glass.vertices.len())
+            }).collect::<Vec<_>>()
+        })).collect::<Vec<_>>();
+        jobs.into_iter().map(|j|j.join().expect("sector builder")).collect::<Vec<_>>()
+    });
+    let mut result=Vec::new();let mut base_i=0u32;let mut base_v=0i32;
+    for (mut list,i,v) in groups.into_iter().flatten(){
+        for c in &mut list {
+            c.first_index=c.first_index.checked_add(base_i).expect("packed index offset");
+            c.vertex_offset=c.vertex_offset.checked_add(base_v).expect("packed vertex offset");
+        }
+        result.extend(list);
+        base_i=base_i.checked_add(i.try_into().expect("index count")).unwrap();
+        base_v=base_v.checked_add(v.try_into().expect("vertex count")).unwrap();
+    }
+    result
+}

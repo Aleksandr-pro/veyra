@@ -16,6 +16,8 @@ pub mod mesh;
 pub mod physics;
 mod render;
 mod visibility;
+#[cfg(feature = "vulkan-lab")]
+pub mod engine2;
 mod indexed;
 mod vertex_table;
 #[cfg(any(target_os = "android", test))]
