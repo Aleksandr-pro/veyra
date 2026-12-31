@@ -47,7 +47,9 @@ impl Frustum {
     // Inherited plane mask: when a node is wholly inside one clip plane,
     // every child is also inside that plane. Preserve the exact original
     // conservative margins and re-use centers/radii for remaining planes.
-    fn mask(self,b:Bounds,mut mask:u8)->Option<u8>{
+    #[inline]
+    pub(crate) fn mask(&self,b:Bounds,mut mask:u8)->Option<u8>{
+        if mask == 0 { return Some(0); }
         // Fail open for malformed input; a rounding error may never hide a pixel.
         if !b.lo.is_finite()||!b.hi.is_finite()||b.lo.cmpgt(b.hi).any(){return Some(mask);}
         let center=b.center();let extent=b.extent();
@@ -201,5 +203,31 @@ fn masked_bvh_near_query_matches_brute_force_for_reflection_views(){
         }
         let mut found=vec![];tree.query(f,&mut found);
         assert!(boxes.iter().enumerate().all(|(id,b)|f.classify(*b)==Visibility::Outside||found.binary_search(&id).is_ok()));
+    }
+}
+
+
+#[cfg(test)]
+#[test]
+fn child_plane_masks_match_full_tests_in_reflected_and_shadow_views() {
+    use glam::vec3;
+    let eye = vec3(105., 10., -1950.);
+    let base = Mat4::look_at_rh(eye, eye + vec3(0.35, -0.2, -1.), Vec3::Y);
+    let vp = Mat4::perspective_rh_gl(1.25, 2., 0.1, 2050.) * base;
+    let light = Mat4::orthographic_rh_gl(-63.,63.,-63.,63.,0.5,282.) * base;
+    for m in [vp, vp*Mat4::from_scale(vec3(1.,-1.,1.)), light] {
+        let f = Frustum::from_matrix(m);
+        for x in -10..=10 {
+            for z in -14..=3 {
+                let c = eye + vec3(x as f32*24., -4., z as f32*24.);
+                let parent = Bounds { lo: c-18., hi: c+18. };
+                for k in -4..=4 {
+                    let p = c + vec3(k as f32*3., k as f32, -1.);
+                    let child = Bounds { lo:p-2., hi:p+2. };
+                    let inherited = f.mask(parent,63).and_then(|mask| f.mask(child,mask));
+                    assert_eq!(inherited, f.mask(child,63));
+                }
+            }
+        }
     }
 }

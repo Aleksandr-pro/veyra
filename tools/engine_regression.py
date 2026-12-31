@@ -83,7 +83,8 @@ def main():
         (root/"results.json").write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n")
         print(f"{mode}: {'EXACT' if exact else 'DIFF'}; "
               f"{lhs['mean_ms']:.1f}->{rhs['mean_ms']:.1f} ms; "
-              f"{lhs['draw_calls']:.0f}->{rhs['draw_calls']:.0f} calls",flush=True)
+              f"{lhs['draw_calls']:.0f}->{rhs['draw_calls']:.0f} calls; "
+              f"{lhs['triangles']:.0f}->{rhs['triangles']:.0f} triangles",flush=True)
     if not all(x["exact"] and x["no_extra_triangles"] and x.get("fallback_exact",True) for x in result):
         sys.exit(1)
 if __name__=="__main__":

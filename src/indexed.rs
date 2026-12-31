@@ -42,7 +42,7 @@ impl Flags{
     }
     fn chunk(self,bounds:Bounds,first:usize,count:usize)->Chunk{Chunk{bounds,first,count,reflects_wet:self.reflects,uses_wet:self.uses,terrain_class:self.class.unwrap_or(0),shadow_cutout:self.cutout,sub_first:0,sub_count:0}}
 }
-pub(crate) struct PreparedWorld {pub(crate) geometry:Geometry,pub(crate) tiles:Vec<DrawTile>,pub(crate) meadow:Vec<crate::scenery::flora::Patch>,pub(crate) original_vertices:usize,pub(crate) micro_chunks:Vec<Chunk>}
+pub(crate) struct PreparedWorld {pub(crate) geometry:Geometry,pub(crate) tiles:Vec<DrawTile>,pub(crate) meadow:Vec<crate::scenery::flora::Patch>,pub(crate) original_vertices:usize,pub(crate) micro_chunks:Vec<MicroChunk>}
 
 impl Geometry {
  fn emit(&mut self,cache:&mut VertexTable,triangle:&[Vertex],bounds:&mut Bounds,flags:&mut Flags){
@@ -92,25 +92,52 @@ impl Geometry {
 // Fine ordered runs within large original spatial chunks. They are used
 // only for boundary/clip intersections: fully-in-view chunks keep one draw.
 // Every triangle retains its original index order, vertices and materials.
-fn refine(g:&Geometry,chunk:&mut Chunk,out:&mut Vec<Chunk>){
-    const LIMIT:usize=768; // 256 triangles; no vertex or LOD reduction
-    if chunk.count<=LIMIT{return}
-    let mut first=chunk.first;let mut b=Bounds::empty();let mut flags=Flags::default();
-    let mut previous=Vec3::ZERO;
-    chunk.sub_first=out.len();
-    let end=chunk.first+chunk.count;
-    for i in (chunk.first..end).step_by(3){
-        let v=std::array::from_fn::<_,3,_>(|j|g.vertices[g.indices[i+j]as usize]);
-        let center=(Vec3::from(v[0].p)+Vec3::from(v[1].p)+Vec3::from(v[2].p))/3.;
-        if i>first&&(i-first>=LIMIT||(i-first>=96&&center.distance_squared(previous)>8.*8.)){
-            out.push(flags.chunk(b.padded(0.30),first,i-first));
-            first=i;b=Bounds::empty();flags=Flags::default();
+#[derive(Clone, Copy)]
+pub(crate) struct MicroChunk {
+    pub bounds: Bounds,
+    pub first: u32,
+    pub count: u16,
+    pub reflects_wet: bool,
+}
+
+fn refine(g: &Geometry, chunk: &mut Chunk, out: &mut Vec<MicroChunk>) {
+    const LIMIT: usize = 288; // 96 triangles
+    if chunk.count <= LIMIT { return; }
+    let mut first = chunk.first;
+    let mut original = first;
+    let mut b = Bounds::empty();
+    let mut flags = Flags::default();
+    let mut previous = Vec3::ZERO;
+    chunk.sub_first = out.len();
+    let end = first + chunk.count;
+    let mut finish = |a: usize, z: usize, bounds: Bounds, flags: Flags| {
+        out.push(MicroChunk {
+            first: a.try_into().expect("world element offset"),
+            count: (z - a).try_into().expect("micro chunk length"),
+            bounds: bounds.padded(0.30),
+            reflects_wet: flags.reflects,
+        });
+    };
+    for i in (chunk.first..end).step_by(3) {
+        let v = std::array::from_fn::<_,3,_>(|j| g.vertices[g.indices[i+j] as usize]);
+        let center = (Vec3::from(v[0].p) + Vec3::from(v[1].p) + Vec3::from(v[2].p)) / 3.;
+        // Retain every previous split. A finer cut may never merge across
+        // an old rejection boundary or change the provoking vertex.
+        let split = chunk.count > 768 && (i-original >= 768 ||
+            (i-original >= 96 && center.distance_squared(previous) > 8.*8.));
+        if split { original = i; }
+        if split || i-first >= LIMIT {
+            finish(first, i, b, flags);
+            first = i;
+            b = Bounds::empty();
+            flags = Flags::default();
         }
-        flags.add(v[2].c[3]);for x in v{b.add(Vec3::from(x.p));}
-        previous=center;
+        flags.add(v[2].c[3]);
+        for x in v { b.add(Vec3::from(x.p)); }
+        previous = center;
     }
-    if end>first{out.push(flags.chunk(b.padded(0.30),first,end-first));}
-    chunk.sub_count=out.len()-chunk.sub_first;
+    if end > first { finish(first, end, b, flags); }
+    chunk.sub_count = out.len() - chunk.sub_first;
 }
 pub(crate) fn prepare(map:MapMesh,fine_culling:bool)->PreparedWorld{
     let MapMesh{meadow,blocks,tiles,count}=map;
@@ -120,7 +147,8 @@ pub(crate) fn prepare(map:MapMesh,fine_culling:bool)->PreparedWorld{
     geometry.indices.reserve_exact(count);
     // Avoid relocating a large, half-built VBO on the final capacity jump.
     geometry.vertices.reserve_exact(count * 3 / 8);
-    let mut out=Vec::with_capacity(tiles.len());let mut micro_chunks=Vec::new();
+    let mut out=Vec::with_capacity(tiles.len());
+    let mut micro_chunks=Vec::with_capacity(if fine_culling { count / 160 } else { 0 });
     for (legacy,block) in tiles.into_iter().zip(blocks){
         // Winter terrain is already spatially confined by 48m LOD
         // sectors. Use slightly wider batches there to cap Android draw
@@ -188,16 +216,17 @@ fn complete_world_fits_compact_indexed_storage_without_dropping_triangles(){
         let runs=&prepared.micro_chunks[c.sub_first..c.sub_first+c.sub_count];
         let mut end=c.first;
         for r in runs{
-            assert_eq!(r.first,end);end+=r.count;
+            assert_eq!(r.first as usize,end);end+=r.count as usize;
             assert_eq!(r.count%3,0);
-            for &i in &prepared.geometry.indices[r.first..end]{
+            assert!(r.count <= 288);
+            for &i in &prepared.geometry.indices[r.first as usize..end]{
                 let p=Vec3::from(prepared.geometry.vertices[i as usize].p);
                 assert!(p.cmpge(r.bounds.lo).all()&&p.cmple(r.bounds.hi).all());
             }
         }
         assert_eq!(end,c.first+c.count);n+=runs.len();
     }
-    assert!(n>0);eprintln!("Fine conservative index ranges {n}, {} metadata bytes",n*std::mem::size_of::<Chunk>());
+    assert!(n>0);eprintln!("Fine conservative index ranges {n}, {} metadata bytes",n*std::mem::size_of::<MicroChunk>());
     assert!(chunks>2000&&bytes<(count*20)*7/10,"buffer size {bytes}/{}, chunks {chunks}",count*20);
     let pages=index_pages(&prepared.geometry.indices).expect("world fits 16-bit index pages");
     let compact=prepared.geometry.vertices.len()*20+prepared.geometry.indices.len()*2;

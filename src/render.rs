@@ -106,7 +106,7 @@ pub struct Renderer {
     fx: Buffer,
     empty: u32,
     tiles: Vec<DrawTile>,
-    micro_chunks:Vec<indexed::Chunk>,
+    micro_chunks:Vec<indexed::MicroChunk>,
     tile_bvh:Bvh,
     tile_candidates:Vec<usize>,
     map_commands:Vec<(usize,usize,u8)>,
@@ -370,7 +370,9 @@ impl Renderer {
                 stream_us: 0,
                 scene,road_scene,ground_scene,winter_scene,seasonal,winter_active:false,other_sky,
                 sky,
-                post,winter_post,winter_ao,ao_target:Target::new(false),
+                post,winter_post,winter_ao,
+                // AO samples view.depth and writes color with depth testing off.
+                ao_target:Target::color_only(),
                 ui,
                 depth,depth_solid,
                 map: WorldIndexed::new(),
@@ -560,39 +562,51 @@ impl Renderer {
                 let dot=cam.dir.dot(delta);let lateral=(delta.length_squared()-dot*dot).max(0.).sqrt();
                 if dist>parent.range+parent.radius||dot< -parent.radius||lateral*c-dot*s>parent.radius{continue;}
             }
-            let placement=frustum.classify(tile.bounds);
-            if placement==Visibility::Outside{culled+=tile.chunks.len();continue;}
+            let Some(tile_mask) = frustum.mask(tile.bounds, 63) else {
+                culled += tile.chunks.len();
+                continue;
+            };
             let class=if depth {if tile.shadow_cutout{4}else{3}}
                 else if pass==0{tile.terrain_class}else{0};
-            let mut emit=|chunk:&indexed::Chunk|{
-                visible+=1;tris+=chunk.count/3;
-                if let Some((first,count,old_class))=run{
-                    if first+count==chunk.first&&class==old_class{run=Some((first,count+chunk.count,class));return;}
-                    self.map_commands.push((first,count,old_class));
-                }
-                run=Some((chunk.first,chunk.count,class));
-            };
-            let rejected=|chunk:&indexed::Chunk,place:Visibility|{
-                place==Visibility::Outside||
-                (pass==1&&(!chunk.reflects_wet||chunk.bounds.projection(clip).1<0.003))||
-                (pass==2&&chunk.bounds.hi.y<0.)||
-                (pass==3&&chunk.bounds.projection(clip).1<0.012)
-            };
-            for chunk in &tile.chunks{
-                let place=if placement==Visibility::Inside{Visibility::Inside}else{frustum.classify(chunk.bounds)};
-                if rejected(chunk,place){culled+=1;continue;}
-                let clip_boundary=match pass{
-                    1=>true, // skip also material-only discarded runs
-                    2=>chunk.bounds.lo.y<0.,
-                    3=>chunk.bounds.projection(clip).0<0.012,
-                    _=>false
-                };
-                if chunk.sub_count>0&&(place==Visibility::Intersect||clip_boundary){
-                    for c in &self.micro_chunks[chunk.sub_first..chunk.sub_first+chunk.sub_count]{
-                        let p=if place==Visibility::Inside{Visibility::Inside}else{frustum.classify(c.bounds)};
-                        if rejected(c,p){culled+=1;}else{emit(c);}
+            let mut emit = |offset: usize, size: usize| {
+                visible += 1;
+                tris += size / 3;
+                if let Some((first, count, old_class)) = run {
+                    if first + count == offset && class == old_class {
+                        run = Some((first, count + size, class));
+                        return;
                     }
-                }else{emit(chunk);}
+                    self.map_commands.push((first, count, old_class));
+                }
+                run = Some((offset, size, class));
+            };
+            let clipped = |b: crate::visibility::Bounds, wet: bool| match pass {
+                1 => !wet || b.projection(clip).1 < 0.003,
+                2 => b.hi.y < 0.,
+                3 => b.projection(clip).1 < 0.012,
+                _ => false,
+            };
+            for chunk in &tile.chunks {
+                let Some(mask) = frustum.mask(chunk.bounds, tile_mask) else {
+                    culled += 1;
+                    continue;
+                };
+                if clipped(chunk.bounds, chunk.reflects_wet) { culled += 1; continue; }
+                let clip_boundary = match pass {
+                    1 => true,
+                    2 => chunk.bounds.lo.y < 0.,
+                    3 => chunk.bounds.projection(clip).0 < 0.012,
+                    _ => false,
+                };
+                if chunk.sub_count > 0 && (mask != 0 || clip_boundary) {
+                    for c in &self.micro_chunks[chunk.sub_first..chunk.sub_first+chunk.sub_count] {
+                        if frustum.mask(c.bounds,mask).is_none() || clipped(c.bounds,c.reflects_wet) {
+                            culled += 1;
+                        } else {
+                            emit(c.first as usize,c.count as usize);
+                        }
+                    }
+                } else { emit(chunk.first,chunk.count); }
             }
         }
         if let Some(command)=run{self.map_commands.push(command);}

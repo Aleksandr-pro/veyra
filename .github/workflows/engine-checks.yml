@@ -57,8 +57,10 @@ jobs:
             if [[ "$build" == reference ]]; then cd "$RUNNER_TEMP/reference"; else cd "$here"; fi
             printf '\n' >> src/meridian/stream_mesh.rs
             cat "$here/tools/geometry_probe.rs" >> src/meridian/stream_mesh.rs
-            cargo test --release --locked --lib geometry_probe -- --nocapture | tee "$RUNNER_TEMP/$build.log"
-            git restore src/meridian/stream_mesh.rs
+            printf '\n' >> src/meridian/render.rs
+            cat "$here/tools/stream_probe.rs" >> src/meridian/render.rs
+            EGL_PLATFORM=surfaceless cargo test --release --locked --lib geometry_probe -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/$build.log"
+            git restore src/meridian/stream_mesh.rs src/meridian/render.rs
           done
           grep '^GEOMETRY ' "$RUNNER_TEMP/reference.log" > "$RUNNER_TEMP/ref.txt"
           grep '^GEOMETRY ' "$RUNNER_TEMP/candidate.log" | diff "$RUNNER_TEMP/ref.txt" -

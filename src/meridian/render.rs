@@ -5,7 +5,7 @@ use super::*;
 use super::stream_mesh::{self,Range};
 use crate::{
     gl::*,
-    visibility::{Bounds, Frustum, Visibility},
+    visibility::{Bounds, Frustum},
 };
 use glam::{vec4, Mat4, Vec4, Vec4Swizzles};
 struct Cell {
@@ -361,13 +361,11 @@ impl Metro {
         let mut masks=[[Vec4::ZERO;5];24];let mut mask_count=0;
         for &i in &self.order {
             let c = &self.cells[i];
-            let visibility=f.classify(c.bounds);
-            if c.lod < 0 || visibility == Visibility::Outside || clip.is_some_and(|p|c.bounds.projection(p).1<0.014) {
+            if c.lod < 0 || (pass == 1 && c.d > 395.) || (pass == 2 && c.d > 720.) {
                 continue;
             }
-            if (pass == 1 && c.d > 395.) || (pass == 2 && c.d > 720.) {
-                continue;
-            }
+            let Some(planes) = f.mask(c.bounds, 63) else { continue; };
+            if clip.is_some_and(|p|c.bounds.projection(p).1<0.014) { continue; }
             if pass == 0
                 && c.d > 190.
                 && masks[..mask_count]
@@ -377,11 +375,11 @@ impl Metro {
                 continue;
             }
             let gpu = c.mesh.as_ref().unwrap();
-            if visibility==Visibility::Inside && clip.is_none() {
+            if planes == 0 && clip.is_none() {
                 gpu.all();calls+=1;triangles+=gpu.count as usize/3;
             }else{
                 gpu.bind();let mut batch=gpu.draw_batch();
-                stream_mesh::visible_runs(&c.ranges,f,clip,if multi_draw_enabled(){0}else{384},|first,count|{
+                stream_mesh::visible_runs(&c.ranges,f,planes,clip,if multi_draw_enabled(){0}else{384},|first,count|{
                     calls+=batch.push(first,count);triangles+=count/3;
                 });
                 calls+=batch.flush();
@@ -570,9 +568,16 @@ impl Metro {
         let(mut calls,mut tris)=(0,0);
         for &i in self.order.iter().rev(){
             let c=&self.cells[i];
-            if c.lod<1||c.d>430.||f.classify(c.bounds)==Visibility::Outside{continue}
+            if c.lod < 1 || c.d > 430. { continue; }
             if let Some(g)=&c.glass{if g.count>0{
-                g.bind();let mut batch=g.draw_batch();stream_mesh::visible_runs(&c.glass_ranges,f,None,if multi_draw_enabled(){0}else{384},|first,count|{
+                let Some(planes) = f.mask(c.bounds, 63) else { continue; };
+                if planes == 0 {
+                    g.all();
+                    calls += 1;
+                    tris += g.count as usize / 3;
+                    continue;
+                }
+                g.bind();let mut batch=g.draw_batch();stream_mesh::visible_runs(&c.glass_ranges,f,planes,None,if multi_draw_enabled(){0}else{384},|first,count|{
                     calls+=batch.push(first,count);tris+=count/3;
                 });calls+=batch.flush();
             }}
@@ -620,7 +625,7 @@ mod visibility_tests{
                     for n in 0..=21000 {
                         let d = n as f32 * 0.1;
                         let gain = if scale < 0.8 { 0.85 } else { 1. };
-                        let radius = |n, r| r + if old >= n { 23. } else { 0. };
+                        let radius = |n: i8, r: f32| r + if old >= n { 23. } else { 0. };
                         let expected = if d > radius(0, [1250.,1680.,2050.][q]) { -1 }
                         else if d < radius(2, [142.,184.,217.][q]*gain) { 2 }
                         else if d < radius(1, [312.,430.,548.][q]*gain) { 1 }

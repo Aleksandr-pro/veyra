@@ -1,7 +1,7 @@
 //! Lossless city mesh preparation. No source geometry, draw order, material,
 //! LOD distances, transparency, or shader parameters are changed.
 use super::*;
-use crate::{indexed::{Geometry,GeometryBuilder}, visibility::{Bounds,Frustum,Visibility}};
+use crate::{indexed::{Geometry,GeometryBuilder}, visibility::{Bounds,Frustum}};
 use glam::Vec4;
 #[derive(Clone, Copy)]
 pub(super) struct Range { pub first:usize, pub count:usize, pub bounds:Bounds }
@@ -107,10 +107,10 @@ pub(super) fn prepare(id:usize,lod:u8)->Prepared{
     }
     Prepared{ranges:ranges.finish(),glass_ranges:glass_ranges.finish(),opaque:opaque.finish(),glass:glass.finish(),bounds,walls}
 }
-pub(super) fn visible_runs(ranges:&[Range],f:Frustum,clip:Option<Vec4>,merge_gap:usize,mut draw:impl FnMut(usize,usize)){
+pub(super) fn visible_runs(ranges:&[Range],f:Frustum,planes:u8,clip:Option<Vec4>,merge_gap:usize,mut draw:impl FnMut(usize,usize)){
     let mut run:Option<(usize,usize)>=None; // first, end
     for r in ranges{
-        let outside=f.classify(r.bounds)==Visibility::Outside
+        let outside=f.mask(r.bounds,planes).is_none()
             || clip.is_some_and(|p|r.bounds.projection(p).1<0.014);
         if outside{continue;}
         if let Some((first,end))=run{
@@ -128,6 +128,7 @@ pub(super) fn visible_runs(ranges:&[Range],f:Frustum,clip:Option<Vec4>,merge_gap
 mod tests{
  use super::*;
  use glam::{Mat4,vec3};
+ use crate::visibility::Visibility;
  fn bits(v:Vertex)->([u32;3],[i8;4],[u8;4]){(v.p.map(f32::to_bits),v.n,v.c)}
  #[test]
  fn streaming_sector_builder_matches_legacy_ranges_and_indices(){
@@ -211,12 +212,12 @@ mod tests{
         let eye=vec3(center.x,9.,center.y);
         let vp=Mat4::perspective_rh_gl(1.1,2.,0.1,500.)*Mat4::look_at_rh(eye,eye+vec3(f32::cos(yaw),0.,f32::sin(yaw)),Vec3::Y);
         let f=Frustum::from_matrix(vp);
-        let mut runs=vec![];visible_runs(&p.ranges,f,None,384,|first,count|runs.push((first,count)));
+        let mut runs=vec![];visible_runs(&p.ranges,f,63,None,384,|first,count|runs.push((first,count)));
         assert!(runs.windows(2).all(|w|w[0].0+w[0].1<w[1].0));
         for r in &p.ranges{
             if f.classify(r.bounds)!=Visibility::Outside{assert!(runs.iter().any(|&(a,n)|a<=r.first&&a+n>=r.first+r.count));}
         }
-        let mut exact=vec![];visible_runs(&p.ranges,f,None,0,|a,n|exact.push((a,n)));
+        let mut exact=vec![];visible_runs(&p.ranges,f,63,None,0,|a,n|exact.push((a,n)));
         for r in &p.ranges{
             assert_eq!(exact.iter().any(|&(a,n)|a<=r.first&&a+n>=r.first+r.count),f.classify(r.bounds)!=Visibility::Outside);
         }
