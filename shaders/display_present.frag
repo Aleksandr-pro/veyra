@@ -9,6 +9,12 @@ uniform sampler2D scene;
 uniform vec4 displayInfo;
 void main(){
  vec2 p=uv-.5;
+ // Inverse sample mapping for clockwise pre-rotation in the natural buffer.
+ // The compositor restores the logical orientation. Only this last sample
+ // is rotated; aspect correction and HUD remain in display coordinates.
+ if(displayInfo.w==1.)p=vec2(p.y,-p.x);
+ else if(displayInfo.w==2.)p=-p;
+ else if(displayInfo.w==3.)p=vec2(-p.y,p.x);
  float scaleX=min(1.,displayInfo.x/displayInfo.y);
  float scaleY=min(1.,displayInfo.y/displayInfo.x);
  p/=vec2(scaleX,scaleY);

@@ -392,9 +392,9 @@ impl<'a> DisplayGpu<'a> {
                 "displayInfo",
                 Vec4::new(
                     source.w as f32 / source.h as f32,
-                    frame.extent.width as f32 / frame.extent.height as f32,
+                    frame.display_extent.width as f32 / frame.display_extent.height as f32,
                     srgb as u8 as f32,
-                    0.,
+                    frame.rotation as f32,
                 ),
             );
             self.uniform.write_bytes(&params.bytes)?;
@@ -432,5 +432,64 @@ impl<'a> DisplayGpu<'a> {
         d.cmd_draw(cmd, 3, 1, 0, 0);
         d.cmd_end_render_pass(cmd);
         Ok(())
+    }
+}
+
+/// Exercise the production display SPIR-V using an asymmetric, non-square
+/// image. This catches a swapped rotation direction, incorrect aspect ratio
+/// and letterboxing even when the desktop WSI only advertises IDENTITY.
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn display_shader_prerotates_all_four_orientations() {
+    let ctx = Context::new().unwrap();
+    let mut upload = Immediate::new(&ctx).unwrap();
+    let (w, h) = (12u32, 6u32);
+    let logical = |x: u32, y: u32| [17 + x as u8 * 15, 11 + y as u8 * 31, 73, 255];
+    let mut bytes = Vec::new();
+    for y in (0..h).rev() {
+        for x in 0..w {
+            bytes.extend_from_slice(&logical(x, y));
+        }
+    }
+    let source = Image::texture(&ctx, &mut upload, &LabTexture {
+        width: w, height: h, layers: 1, channels: 4, array: false,
+        repeat_x: false, repeat_y: false, bytes,
+    }).unwrap();
+    let bank = Bank { botanical: false, images: BTreeMap::from([("grain",source)]), decoded_bytes: 0, resident_bytes: 0 };
+    let buffer = Buffer::new(&ctx, u64::from(w*h*4), vk::BufferUsageFlags::TRANSFER_DST).unwrap();
+    for turn in 0..4 {
+        let (bw,bh) = if turn % 2 == 1 {(h,w)} else {(w,h)};
+        let target = ColorTarget::new(&ctx,bw,bh,false).unwrap();
+        let uniform = Buffer::new(&ctx,layout::DISPLAY_BYTES as u64,vk::BufferUsageFlags::UNIFORM_BUFFER).unwrap();
+        let mut params = Params::new(Family::Display);
+        params.vec("displayInfo", Vec4::new(w as f32/h as f32,w as f32/h as f32,0.,turn as f32));
+        uniform.write_bytes(&params.bytes).unwrap();
+        let p = Pipeline::new(&ctx,Family::Display,target.pass,bw,bh,&bank,&uniform).unwrap();
+        let d=&ctx.device;
+        upload.run(|cmd| unsafe {
+            target.begin(cmd);
+            p.bind(cmd);
+            d.cmd_draw(cmd,3,1,0,0);
+            d.cmd_end_render_pass(cmd);
+            d.cmd_copy_image_to_buffer(cmd,target.color.image,vk::ImageLayout::TRANSFER_SRC_OPTIMAL,buffer.handle,&[
+                vk::BufferImageCopy::default().image_subresource(target.color.levels(0))
+                    .image_extent(vk::Extent3D{width:bw,height:bh,depth:1})
+            ]);
+            d.cmd_pipeline_barrier(cmd,vk::PipelineStageFlags::TRANSFER,vk::PipelineStageFlags::HOST,
+                vk::DependencyFlags::empty(),&[vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::TRANSFER_WRITE).dst_access_mask(vk::AccessFlags::HOST_READ)],&[],&[]);
+            Ok(())
+        }).unwrap();
+        unsafe {
+            let ptr=d.map_memory(buffer.memory,0,buffer.size,vk::MemoryMapFlags::empty()).unwrap();
+            let pixels=std::slice::from_raw_parts(ptr.cast::<u8>(),(w*h*4) as usize);
+            for by in 0..bh {
+                for bx in 0..bw {
+                    let (x,y)=match turn {0=>(bx,by),1=>(by,h-1-bx),2=>(w-1-bx,h-1-by),_=>(w-1-by,bx)};
+                    let i=((by*bw+bx)*4) as usize;
+                    assert_eq!(&pixels[i..i+4], &logical(x,y), "turn={turn}, pixel={bx},{by}");
+                }
+            }
+            d.unmap_memory(buffer.memory);
+        }
     }
 }

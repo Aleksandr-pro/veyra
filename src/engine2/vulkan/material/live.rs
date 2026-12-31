@@ -482,6 +482,11 @@ impl<'a> LiveRenderer<'a> {
 pub(crate) struct AndroidWindow {
     live: Option<LiveRenderer<'static>>,
     ctx: std::ptr::NonNull<Context>,
+    // ANativeWindow_getWidth/Height can start reporting the rotated producer
+    // buffers after swapchain creation. Never feed those dimensions to touch
+    // layout or camera. Android WSI reports the logical display extent.
+    observed_native: (u32, u32),
+    logical: (u32, u32),
 }
 #[cfg(all(target_os = "android", feature = "android-vulkan-live"))]
 impl AndroidWindow {
@@ -502,9 +507,31 @@ impl AndroidWindow {
         // The context lives in a dedicated allocation and is never moved or
         // mutably borrowed. All borrows are private to this owner; Drop
         // destroys all GPU resources (including presenter fences) first.
-        let mut this = Self { live: None, ctx };
-        this.ensure_extent(game, w, h)?;
+        let mut this = Self { live: None, ctx, observed_native: (0, 0), logical: (0, 0) };
+        let (w, h) = this.logical_extent(w, h)?;
+        if w >= h && h != 0 {
+            this.ensure_extent(game, w, h)?;
+        }
         Ok(this)
+    }
+    fn logical_extent(&mut self, w: u32, h: u32) -> LabResult<(u32, u32)> {
+        if self.observed_native != (w, h) || self.logical.0 == 0 || self.logical.1 == 0 {
+            let ctx = unsafe { self.ctx.as_ref() };
+            let (loader, surface) = ctx.owner.surface.as_ref().ok_or("no Android presentation surface")?;
+            let caps = unsafe { loader.get_physical_device_surface_capabilities(ctx.physical, *surface) }.map_err(err)?;
+            let e = caps.current_extent;
+            self.logical = if e.width == u32::MAX && e.height == u32::MAX {
+                // In the rare undefined-extent case, render only once the
+                // native activity actually reports its landscape dimensions.
+                // Reuse the prior logical size if the only change is that the
+                // surface now reports its natural-orientation buffer dimensions.
+                if self.logical == (h, w) && w < h { self.logical } else { (w, h) }
+            } else {
+                (e.width, e.height)
+            };
+            self.observed_native = (w, h);
+        }
+        Ok(self.logical)
     }
     fn ensure_extent(&mut self, game: &mut crate::Game, w: u32, h: u32) -> LabResult<()> {
         if self.live.as_ref().is_some_and(|live| {
@@ -547,11 +574,18 @@ impl AndroidWindow {
         if w == 0 || h == 0 {
             return Ok(FrameOutcome::Deferred);
         }
+        let (w, h) = self.logical_extent(w, h)?;
+        // The app is landscape-only; do not initialize render targets or accept
+        // a transient portrait layout while NativeActivity is rotating.
+        if h == 0 || w < h {
+            return Ok(FrameOutcome::Deferred);
+        }
         self.ensure_extent(game, w, h)?;
-        self.live
-            .as_mut()
-            .expect("extent initialized")
-            .step(game, dt)
+        let outcome = self.live.as_mut().expect("extent initialized").step(game, dt)?;
+        if outcome == FrameOutcome::Rebuild {
+            self.observed_native = (0, 0);
+        }
+        Ok(outcome)
     }
 }
 #[cfg(all(target_os = "android", feature = "android-vulkan-live"))]

@@ -19,6 +19,9 @@ const FENCE_NS: u64 = 16_000_000;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SurfacePlan {
     pub extent: vk::Extent2D,
+    // Apparent screen extent; distinct from natural-orientation swapchain pixels.
+    pub display_extent: vk::Extent2D,
+    pub rotation: u32,
     pub format: vk::SurfaceFormatKHR,
     pub image_count: u32,
     pub transform: vk::SurfaceTransformFlagsKHR,
@@ -122,11 +125,30 @@ pub fn plan_surface(
     .ok_or("no supported composite mode")?;
     Ok(Some(SurfacePlan {
         extent,
+        display_extent: extent,
+        rotation: 0,
         format,
         image_count,
         transform: caps.current_transform,
         composite,
     }))
+}
+/// Android reports currentExtent in display coordinates. Images that claim
+/// currentTransform as preTransform must instead be in natural orientation.
+/// Only the final display sample is rotated; scene, HUD and touch stay logical.
+#[cfg(any(target_os = "android", test))]
+fn android_display_plan(mut plan: SurfacePlan) -> LabResult<SurfacePlan> {
+    plan.rotation = match plan.transform {
+        vk::SurfaceTransformFlagsKHR::IDENTITY => 0,
+        vk::SurfaceTransformFlagsKHR::ROTATE_90 => 1,
+        vk::SurfaceTransformFlagsKHR::ROTATE_180 => 2,
+        vk::SurfaceTransformFlagsKHR::ROTATE_270 => 3,
+        _ => return Err("unsupported Android display transform".into()),
+    };
+    if plan.rotation % 2 == 1 {
+        plan.extent = vk::Extent2D { width: plan.display_extent.height, height: plan.display_extent.width };
+    }
+    Ok(plan)
 }
 impl Context {
     /// Actual Vulkan WSI, using the software/driver's headless surface
@@ -618,6 +640,8 @@ pub struct FrameTarget {
     pub framebuffer: vk::Framebuffer,
     pub render_pass: vk::RenderPass,
     pub extent: vk::Extent2D,
+    pub display_extent: vk::Extent2D,
+    pub rotation: u32,
     pub format: vk::SurfaceFormatKHR,
     pub frame_slot: usize,
     pub image_index: u32,
@@ -777,6 +801,8 @@ impl<'a> Presenter<'a> {
         // Vulkan retired after a partially failed replacement.
         self.retire_swap()?;
         let Some(plan) = plan else { return Ok(false) };
+        #[cfg(target_os = "android")]
+        let plan = android_display_plan(plan)?;
         self.swap = Some(Swap::new(self.ctx, plan, self.fixture.is_some())?);
         self.dirty = false;
         self.stats.rebuilds += 1;
@@ -912,6 +938,8 @@ impl<'a> Presenter<'a> {
                         framebuffer: swap.framebuffers[image],
                         render_pass: swap.pass,
                         extent: swap.plan.extent,
+                        display_extent: swap.plan.display_extent,
+                        rotation: swap.plan.rotation,
                         format: swap.plan.format,
                         frame_slot: self.slot,
                         image_index: i,
@@ -1157,6 +1185,33 @@ mod tests {
         .unwrap();
         assert_eq!(p.extent, c.current_extent);
         assert_eq!(p.transform, c.current_transform);
+    }
+    #[test]
+    fn android_landscape_pre_rotation_keeps_logical_layout() {
+        let mut c = caps();
+        c.current_extent = vk::Extent2D { width: 1755, height: 810 };
+        c.supported_transforms |= vk::SurfaceTransformFlagsKHR::ROTATE_180 | vk::SurfaceTransformFlagsKHR::ROTATE_270;
+        let mut game = crate::Game::new();
+        for (transform, turn) in [
+            (vk::SurfaceTransformFlagsKHR::IDENTITY, 0),
+            (vk::SurfaceTransformFlagsKHR::ROTATE_90, 1),
+            (vk::SurfaceTransformFlagsKHR::ROTATE_180, 2),
+            (vk::SurfaceTransformFlagsKHR::ROTATE_270, 3),
+        ] {
+            c.current_transform = transform;
+            let p = android_display_plan(plan_surface(c, &[FORMAT], MODES, c.current_extent).unwrap().unwrap()).unwrap();
+            assert_eq!(p.display_extent, c.current_extent);
+            assert_eq!(p.rotation, turn);
+            assert_eq!(p.transform, transform);
+            assert_eq!((p.extent.width, p.extent.height), if turn % 2 == 1 { (810, 1755) } else { (1755, 810) });
+            game.suspend();
+            assert!(game.paused);
+            assert!(game.prepare_frame(p.display_extent.width, p.display_extent.height, 0., |_| {}));
+            let center = crate::ui_layout::PauseLayout::new(game.layout).left[0].center * game.unit;
+            game.touch(0, center.x, center.y, true);
+            game.touch(0, center.x, center.y, false);
+            assert!(!game.paused, "Continue must accept display-coordinate touch after turn {turn}");
+        }
     }
     #[test]
     fn zero_native_window_defers() {
