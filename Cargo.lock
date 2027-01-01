@@ -62,7 +62,7 @@ dependencies = [
 
 [[package]]
 name = "veyra"
-version = "0.9.9"
+version = "0.9.10"
 dependencies = [
  "ash",
  "glam",

@@ -1,6 +1,6 @@
 [package]
 name = "veyra"
-version = "0.9.9"
+version = "0.9.10"
 edition = "2021"
 rust-version = "1.85"
 publish = false
@@ -9,8 +9,9 @@ publish = false
 crate-type = ["cdylib","rlib"]
 
 [features]
+default = ["npc-test"]
 asset-baker = []
-# Separately installable pedestrian experiment; absent from stable builds.
+# Pedestrian crowd system, enabled by default since stable 0.9.10.
 npc-test = ["vulkan-lab"]
 engine-probe = []
 opaque-early-z = []

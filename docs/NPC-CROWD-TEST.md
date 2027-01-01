@@ -1,5 +1,5 @@
 # VEYRA pedestrian experiment (0.9.9, separate Android package)
-This is an optional **npc-test** feature, not part of the stable release. It retains every pre-existing world model, texture, material, resolution, effect and physics setting. The test build uses the established Android Vulkan path, with package suffix a15_npc_20270101 and a separate test certificate.
+The owner approved this test for stable 0.9.10. The identical crowd implementation is now enabled by default via the **npc-test** Cargo feature. It retains every pre-existing world model, texture, material, resolution, effect and physics setting. The test build uses the established Android Vulkan path, with package suffix a15_npc_20270101 and a separate test certificate.
 
 ## Population and movement
 - Meridian: procedural, address-based population on raised actual sidewalks, including two- and three-person conversational groups, waiting near corners, companions and solitary walkers. No routes cross vehicle lanes, parking lots or interchanges. Deterministic routes are validated against the real physical barriers.
@@ -21,4 +21,4 @@ cargo run --release --locked --features npc-test --example vulkan_pedestrian_pro
 VEYRA_NPC_PROFILE_ONLY=1 cargo run --release --locked --features npc-test --example vulkan_pedestrian_probe -- target/npc-profile
 VEYRA_SIDE_BY_SIDE=1 VEYRA_COMPRESSED_NATIVE=1 VEYRA_DEVICE_TEST_ID=a15_npc_20270101 VEYRA_DEVICE_TEST_LABEL="VEYRA NPC Test" VEYRA_EXTRA_FEATURES=npc-test bash tools/android.sh
 ```
-For upstream asset regeneration see tools/pedestrians/README.md. The NPC test is intentionally isolated from stable update manifests and signing.
+For upstream asset regeneration see tools/pedestrians/README.md. The historical side-by-side test remains isolated from stable signing. Stable 0.9.10 uses the original application ID and permanent release certificate; the production updater increments versionCode from 47 to 48.
