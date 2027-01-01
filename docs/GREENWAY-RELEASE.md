@@ -1,0 +1,5 @@
+# VEYRA 0.9.12 — Meridian Greenway
+
+Approved by the owner on 2027-01-01 after the separate Greenway test. The tested `meridian-greenway` feature is now enabled by default. The 24 park strips in 12 interchange blocks, walking and cycling routes, three drive-through car-wash structures, twin-sail sculpture and animated fountain are included. Car washes are visual drive-through sites, not an implemented vehicle-cleaning mechanic. Existing world geometry, other islands, materials, driving physics, and quality settings remain as in the accepted test. Road traffic and cycle paths are separate; nearby riders use adaptive crowd budgets, LOD, and frustum culling. The current Vulkan renderer provides animated cyclists. Software Vulkan workload is higher near the fountain and landmark; physical-device FPS is not guaranteed. No experimental city bus system is included.
+
+Android stable application ID remains `kz.veyra.drive`; versionCode 50 supersedes 49. Existing stable installations update in place using the established permanent signing workflow. The old Greenway test remains a separate package.
