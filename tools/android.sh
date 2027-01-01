@@ -3,6 +3,18 @@
 set -euo pipefail
 export LC_ALL=C
 root=$(cd "$(dirname "$0")/.." && pwd)
+# All permanently signed stable releases include the approved real V10.
+# Source-only/local previews can opt out, but no stable synthetic fallback.
+recorded=false
+if [[ ",${VEYRA_EXTRA_FEATURES:-}," == *",recorded-v10,"* ]]; then
+    recorded=true
+    : "${VEYRA_RECORDED_V10_BANK:?Set absolute path to private prepared V10 bank}"
+    [[ -s "$VEYRA_RECORDED_V10_BANK" ]] || { echo "Missing recorded V10 bank" >&2; exit 1; }
+fi
+if [[ "${VEYRA_SIDE_BY_SIDE:-0}" != 1 && "$recorded" != true ]]; then
+    echo "Stable builds require VEYRA_EXTRA_FEATURES=recorded-v10 and the private prepared bank." >&2
+    exit 1
+fi
 sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
 : "${sdk:?Set ANDROID_HOME to the Android SDK path}"
 bt="$sdk/build-tools/${BUILD_TOOLS_VERSION:-35.0.0}"
@@ -64,6 +76,17 @@ awk '
     echo "Expected an ARM64 shared library exporting ANativeActivity_onCreate with 16 KiB or higher alignment." >&2
     exit 1
 }
+# Also guard the prebuilt-library path: a feature flag or credits alone
+# cannot prove the actual sampled engine has been linked.
+if [[ "$recorded" == true ]]; then
+    python3 - "$so" "$VEYRA_RECORDED_V10_BANK" <<'PY'
+import sys
+from pathlib import Path
+bank=Path(sys.argv[2]).read_bytes()
+assert bank[:8]==b"VEYRV10R" and len(bank)>100000
+assert bank in Path(sys.argv[1]).read_bytes(), "Recorded V10 bank missing from native library"
+PY
+fi
 
 "$bt/aapt2" compile --dir "$root/android/res" -o "$tmp/res.zip"
 # Include third-party asset and library attribution even when the APK is shared standalone.

@@ -1,5 +1,5 @@
-# VEYRA Recorded V10 experimental build
-This side-by-side test uses the sounds of a real Lamborghini Huracán LP610-4,
+# VEYRA 0.9.14 · Recorded V10
+This stable release uses the sounds of a real Lamborghini Huracán LP610-4,
 recorded by Pole Position Production, from the officially free Sonniss
 GameAudioGDC 2019 collection. It is **not** an engine recording of the game's
 fictional twin-turbo 1001 CV Black Panther; the base 5.2 L V10 car is a real
@@ -20,7 +20,7 @@ No raw audio or prepared PCM bank is included in this repository.
 The native APK contains the private prepared bank solely within the
 finished playable game. No stand-alone SFX download is offered.
 
-Retrieve the following two source files yourself from the original archive
+On a local development machine, retrieve the following two source files from the original archive
 under the linked terms. Both are stereo 24-bit 96 kHz actual field recordings.
 
 * lamborghini_huracan_t10_ext_bys_gearshifts_left_turn_point_XY_MKH8040.wav (169.748 s)
@@ -31,7 +31,9 @@ their containing directory (outside the repo) and a destination outside the
 repo; requires ffmpeg, numpy and scipy.
 
 ```sh
-python3 tools/prepare_recorded_v10.py /local/your-licensed-wavs /local/private/veyra-recorded-bank.pcm
+bash tools/fetch_recorded_v10_bank.sh /local/private/veyra-recorded-bank.pcm
+# Alternatively, from the exact original WAV files you downloaded yourself:
+# python3 tools/prepare_recorded_v10.py /local/your-licensed-wavs /local/private/veyra-recorded-bank.pcm
 export VEYRA_RECORDED_V10_BANK=/local/private/veyra-recorded-bank.pcm
 cargo test --release --locked --features recorded-v10 --lib
 VEYRA_EXTRA_FEATURES=recorded-v10 VEYRA_SIDE_BY_SIDE=1 \
@@ -54,6 +56,21 @@ Gear/release transients are actual short excerpts of gear-shifts or
 blip tails. Do not represent them as individually verified exhaust explosions.
 No music, separate sound-effects downloads or model/physics/graphics changes.
 
-The test feature is explicit; builds without it retain the preceding
-experimental sound. Existing V8, road, surface, tire, wind, and collision
-paths remain unchanged. The official 0.9.13 installation is not touched.
+The recorded-v10 Cargo feature remains optional for source-only development
+without the licensed local asset. Official stable packaging requires the
+recorded feature and verifies that the exact local bank is embedded in the
+native library; missing inputs are fatal, not a silent synthetic fallback.
+CI downloads the two original files from the publisher-listed mirror, verifies
+both pinned SHA-256 checksums, and prepares the private temporary bank using
+ffmpeg, NumPy 2.3.5 and SciPy 1.17.0. The raw files are deleted by the helper,
+and CI cleanup removes the generated bank and intermediate binaries. Neither
+original nor derived sound assets are published as source, cache or artifact.
+
+Build validation (approved 0.9.13 side-by-side audio test, same playback code
+and source recordings): 249 automated tests passed; the BMW X6 output was
+byte-identical. The physics-driven 29 s stereo capture peaked at -4.74 dBFS,
+RMS -15.40 dBFS, with zero clipped samples. Desktop callback CPU time was
+0.65% of real time; physical Samsung A15 playback/performance is not measured.
+Existing V8, road, surface, tire, wind, collision, graphics, map, and driving
+physics remain unchanged. The official 0.9.14 updates 0.9.13 in place with the
+existing permanent signing key, package kz.veyra.drive, versionCode 52.

@@ -1,10 +1,12 @@
 # VEYRA · Meridian
 
-**0.9.6 · Garage: X6 M** · Android 8+, ARM64, OpenGL ES 3.0
+**0.9.14 · Recorded V10** · Android 8+, ARM64, Vulkan / OpenGL ES 3.0
+
+Реальные записи Lamborghini Huracán LP610-4 от Pole Position Production: запуск/холостой ход, разгон, сброс газа и переключения. 24 фрагмента, динамика оборотов и нагрузки, без синтетического основного тона двигателя. [Источники и сборка](docs/RECORDED_V10.md). Графика, физика, BMW X6, NPC, Greenway и транспорт Meridian сохранены.
 
 [0.9.6: X6 и гараж](docs/GARAGE-X6-096.md) · [0.9.5: оптимизация движка](docs/ENGINE-095.md) · [Последний стабильный APK](https://github.com/Aleksandr-pro/veyra/releases/latest/download/VEYRA-arm64.apk) · [Рестораны и террасы](docs/MERIDIAN-DINING-094.md) · [Скалы и береговая линия](docs/COASTAL-RELIEF-093.md) · [Яхты и портовые суда](docs/MERIDIAN-FLEET-092.md) · [Причалы Meridian](docs/MERIDIAN-WATERFRONT-091.md) · [Краны порта](docs/MERIDIAN-CRANES.md) · [Новый интерфейс](docs/COCKPIT-UI-090.md) · [Контейнеры порта](docs/MERIDIAN-CONTAINERS.md) · [Склады порта](docs/MERIDIAN-WAREHOUSES.md) · [0.8.6](https://github.com/Aleksandr-pro/veyra/releases/tag/veyra-v0.8.6-preview) · [Оптимизация движка](docs/ENGINE-086.md) · [0.8.5](https://github.com/Aleksandr-pro/veyra/releases/tag/veyra-v0.8.5-preview) · [Архитектура](docs/MERIDIAN-ARCHITECTURE.md) · [Модели трафика](docs/MERIDIAN-TRAFFIC-ART.md) · [Движок трафика](docs/MERIDIAN-TRAFFIC.md) · [Озеленение](docs/MERIDIAN-GREENERY.md) · [Детализация улиц](docs/MERIDIAN-STREET.md) · [Карта и маршруты](docs/MERIDIAN.md) · [Предыдущая 0.8.4](https://github.com/Aleksandr-pro/veyra/releases/tag/veyra-v0.8.4-preview)
 
-Открой карту и нажми **9 МЕРИДИАН** или поезжай по мосту на север от Costa Luce. В меню паузы кнопка **ГОРОД** переключает время и погоду. Версия устанавливается отдельно. Ветка разработки `world/meridian-warehouses`.
+Открой карту и нажми **9 МЕРИДИАН** или поезжай по мосту на север от Costa Luce. В меню паузы кнопка **ГОРОД** переключает время и погоду. Стабильная версия обновляет ранее установленное приложение при совпадении постоянной подписи; тестовые версии устанавливаются отдельно.
 
 ![Меридиан в дождь](docs/meridian/rain.jpg)
 
