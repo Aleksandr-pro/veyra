@@ -274,6 +274,9 @@ fn solid_interval(runs:&[std::ops::Range<u32>],first:u32,count:u32)->bool {
     runs.get(i).is_none_or(|r|r.start>=first.saturating_add(count))
 }
 impl<'a> GpuMesh<'a> {
+    #[cfg(target_os="linux")]
+    pub(super) fn resident_handles(&self)->(u64,u64){use ash::vk::Handle;(self.vertex.handle.as_raw(),self.index.handle.as_raw())}
+
     pub(super) fn upload(
         ctx: &'a Context,
         upload: &mut Upload<'a>,
@@ -952,6 +955,13 @@ impl<'a> Bank<'a> {
             })
     }
 }
+// Dynamic dimensions are set per attachment pass, never baked into a
+// graphics pipeline. Compatible render passes may replace images while
+// retaining the expensive compiled pipeline and all resident geometry.
+unsafe fn pass_extent(d:&Device,cmd:vk::CommandBuffer,w:u32,h:u32){
+    d.cmd_set_viewport(cmd,0,&[vk::Viewport{x:0.,y:0.,width:w as f32,height:h as f32,min_depth:0.,max_depth:1.}]);
+    d.cmd_set_scissor(cmd,0,&[vk::Rect2D{offset:vk::Offset2D{x:0,y:0},extent:vk::Extent2D{width:w,height:h}}]);
+}
 struct Target<'a> {
     d: &'a Device,
     color: Image<'a>,
@@ -1005,6 +1015,7 @@ impl<'a> Target<'a> {
                 .clear_values(&clears),
             vk::SubpassContents::INLINE,
         );
+        pass_extent(self.d,cmd,self.w,self.h);
     }
     fn new(ctx: &'a Context, w: u32, h: u32) -> LabResult<Self> {
         Self::with_sampling(ctx, w, h, false)
@@ -1709,6 +1720,8 @@ impl<'a> Pipeline<'a> {
             let view = vk::PipelineViewportStateCreateInfo::default()
                 .viewports(&vp)
                 .scissors(&rect);
+            let dynamic_states=[vk::DynamicState::VIEWPORT,vk::DynamicState::SCISSOR];
+            let dynamic_state=vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
             let raster = vk::PipelineRasterizationStateCreateInfo::default()
                 .polygon_mode(vk::PolygonMode::FILL)
                 .cull_mode(vk::CullModeFlags::NONE)
@@ -1773,6 +1786,7 @@ impl<'a> Pipeline<'a> {
                     .vertex_input_state(&vi)
                     .input_assembly_state(&ia)
                     .viewport_state(&view)
+                    .dynamic_state(&dynamic_state)
                     .rasterization_state(&raster)
                     .multisample_state(&samples)
                     .depth_stencil_state(&depth)
@@ -2008,6 +2022,58 @@ impl<'a> MaterialRenderer<'a> {
             mixed: None,
         })
     }
+    /// Reconfigure only quality-dependent render attachments, after the
+    /// presenter has confirmed ALL renderer submission fences. Render-pass
+    /// formats/subpass layouts stay compatible. No uploads, model/texture
+    /// decoding, pipeline compilation, device_wait_idle or WSI rebuild here.
+    /// Build all replacements first so a failed allocation leaves the old
+    /// complete configuration available for safe cleanup.
+    pub(super) fn resize_live(&mut self,scene:(u32,u32),display:(u32,u32),shadow_size:u32)->LabResult<()>{
+        let ctx=self.ctx;
+        if scene.0==0||scene.1==0||display.0==0||display.1==0||shadow_size==0{return Err("invalid live extent".into());}
+        let target=if (self.target.w,self.target.h)!=scene {
+            Some(Target::with_flags(ctx,scene.0,scene.1,true,true)?)
+        }else{None};
+        let scene_target=target.as_ref().unwrap_or(&self.target);
+        let final_gpu=self.final_gpu.as_ref().ok_or("live final renderer unavailable")?;
+        let final_targets=final_gpu.prepare_resize(ctx,scene_target,display)?;
+        let shadow=if self.bank.images["shade"].w!=shadow_size{
+            let image=Image::shadow(ctx,shadow_size)?;
+            if image.format!=self.bank.images["shade"].format{return Err("incompatible live depth format".into());}
+            let pass=ShadowTarget::for_image(ctx,&image,false)?;
+            let actor=self.actors.as_ref().ok_or("live actor renderer unavailable")?;
+            let merged=actor.prepare_shadow_resize(ctx,shadow_size)?;
+            Some((pass,image,merged))
+        }else{None};
+        let bytes=(u64::from(scene.0)*u64::from(scene.1)).max(u64::from(display.0)*u64::from(display.1))*4;
+        let readback=if self.readback.size<bytes {Some(Buffer::new(ctx,bytes,vk::BufferUsageFlags::TRANSFER_DST)?)}else{None};
+        // No fallible operations past this point. Rebind final descriptors
+        // while the old and replacement images are simultaneously valid.
+        self.final_gpu.as_mut().unwrap().install_resize(scene_target,final_targets);
+        if let Some(t)=target{self.target=t;}
+        if let Some((pass,image,merged))=shadow{
+            self.actors.as_mut().unwrap().install_shadow_resize(merged);
+            self.shadow=pass;
+            let old=self.bank.images.insert("shade",image).unwrap();
+            self.bank.resident_bytes=self.bank.resident_bytes-old.allocation_bytes+self.bank.images["shade"].allocation_bytes;
+            self.shadow_key=None;
+        }
+        if let Some(b)=readback {self.readback=b;}
+        Ok(())
+    }
+    #[cfg(target_os="linux")]
+    pub(super) fn resident_signature(&self)->(Vec<(String,u64)>,Vec<u64>,usize,u64){
+        use ash::vk::Handle;
+        let source=self.bank.images.iter().filter(|(n,_)|**n!="shade").map(|(n,i)|(n.to_string(),i.image.as_raw())).collect();
+        let pipelines=self.pipelines.iter().chain(&self.solid_pipelines).chain(&self.sky_pipelines).map(|p|p.pipeline.as_raw()).collect();
+        (source,pipelines,self.bank.decoded_bytes,self.actors.as_ref().unwrap().geometry_signature())
+    }
+    #[cfg(target_os="linux")]
+    pub(super) fn live_attachment_sizes(&self)->((u32,u32),(u32,u32),u32,u64){
+        let f=self.final_gpu.as_ref().unwrap();
+        ((self.target.w,self.target.h),(f.output.w,f.output.h),self.bank.images["shade"].w,
+         self.target.color.allocation_bytes+self.target.depth.allocation_bytes+self.bank.images["shade"].allocation_bytes+self.actors.as_ref().unwrap().shadow_bytes()+f.attachment_bytes())
+    }
     pub(super) fn enable_mixed_layers(&mut self) -> LabResult<()> {
         self.mixed = Some(LayerGpu::new(self.ctx, &self.bank, &self.target)?);
         self.surface
@@ -2161,6 +2227,26 @@ impl<'a> MaterialRenderer<'a> {
             std::ptr::copy_nonoverlapping(ptr.cast::<u8>(), bytes.as_mut_ptr(), bytes.len());
             d.unmap_memory(self.readback.memory);
         }
+        Ok(bytes)
+    }
+    /// Read the final GPU image that actually fed WSI, after its submission
+    /// fence. No alternate renderer or screenshot simulation.
+    #[cfg(target_os="linux")]
+    pub(super) fn read_presented_output(&mut self)->LabResult<Vec<u8>>{
+        let f=self.final_gpu.as_ref().ok_or("final output unavailable")?;
+        let result=&f.output.color;
+        let d=&self.ctx.device;
+        use vk::{AccessFlags as A,ImageLayout as L,PipelineStageFlags as S};
+        self.upload.0.run(|cmd|unsafe{
+            result.barrier(cmd,0,1,L::SHADER_READ_ONLY_OPTIMAL,L::TRANSFER_SRC_OPTIMAL,S::FRAGMENT_SHADER,S::TRANSFER,A::SHADER_READ,A::TRANSFER_READ);
+            let region=[vk::BufferImageCopy::default().image_subresource(result.levels(0)).image_extent(vk::Extent3D{width:f.output.w,height:f.output.h,depth:1})];
+            d.cmd_copy_image_to_buffer(cmd,result.image,L::TRANSFER_SRC_OPTIMAL,self.readback.handle,&region);
+            result.barrier(cmd,0,1,L::TRANSFER_SRC_OPTIMAL,L::SHADER_READ_ONLY_OPTIMAL,S::TRANSFER,S::FRAGMENT_SHADER,A::TRANSFER_READ,A::SHADER_READ);
+            d.cmd_pipeline_barrier(cmd,S::TRANSFER,S::HOST,vk::DependencyFlags::empty(),&[vk::MemoryBarrier::default().src_access_mask(A::TRANSFER_WRITE).dst_access_mask(A::HOST_READ)],&[],&[]);
+            Ok(())
+        })?;
+        let mut bytes=vec![0;f.output.w as usize*f.output.h as usize*4];
+        unsafe{let ptr=d.map_memory(self.readback.memory,0,self.readback.size,vk::MemoryMapFlags::empty()).map_err(err)?;std::ptr::copy_nonoverlapping(ptr.cast::<u8>(),bytes.as_mut_ptr(),bytes.len());d.unmap_memory(self.readback.memory);}
         Ok(bytes)
     }
     // Linux reference diagnostic only. Runtime composition samples the real
@@ -2507,6 +2593,7 @@ impl<'a> MaterialRenderer<'a> {
         pipeline.image(view.family, "shade", shade);
         solid.image(view.family,"shade",shade);
         for p in specials.values(){p.image(view.family,"shade",shade);}
+        if let Some(p)=&self.terrain_depth {p.image(Family::Summer,"shade",shade);}
         if let Some(decals) = &self.decals {
             decals.pipelines[0].image(Family::DecalSummer, "shade", shade);
             decals.pipelines[1].image(Family::DecalWinter, "shade", shade);
@@ -2662,6 +2749,7 @@ impl<'a> MaterialRenderer<'a> {
                             .clear_values(&shadow_clear),
                         vk::SubpassContents::INLINE,
                     );
+                    pass_extent(d,cmd,self.bank.images["shade"].w,self.bank.images["shade"].h);
                     if !shadow_commands.is_empty() {
                         self.shadow_pipeline.bind(cmd);
                         draw_compact(d, cmd, mesh, &shadow_commands);
@@ -2733,6 +2821,7 @@ impl<'a> MaterialRenderer<'a> {
                         .clear_values(&clears),
                     vk::SubpassContents::INLINE,
                 );
+                pass_extent(d,cmd,target.w,target.h);
                 if let (Some(gpu), Some(layer)) = (&self.mixed, mixed) {
                     if layer.plan.view.family == Family::Summer {
                         gpu.draw(self.ctx, cmd, layer.mesh);

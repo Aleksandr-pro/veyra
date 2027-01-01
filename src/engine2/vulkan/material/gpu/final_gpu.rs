@@ -154,7 +154,12 @@ impl<'a> ColorTarget<'a> {
                 }),
             vk::SubpassContents::INLINE,
         );
+        pass_extent(self.d,cmd,self.w,self.h);
     }
+}
+pub(super) struct FinalResize<'a>{
+    ao:Option<[ColorTarget<'a>;2]>,
+    output:Option<ColorTarget<'a>>,
 }
 pub(super) struct FinalGpu<'a> {
     ao_pipelines: [Pipeline<'a>; 2],
@@ -282,6 +287,31 @@ impl<'a> FinalGpu<'a> {
             hud_count: 0,
         })
     }
+    pub(super) fn prepare_resize(&self,ctx:&'a Context,scene:&Target<'a>,display:(u32,u32))->LabResult<FinalResize<'a>>{
+        let sizes=[((scene.w/2).max(1),(scene.h/2).max(1)),((scene.w/3).max(1),(scene.h/3).max(1))];
+        let ao=if self.ao_targets.iter().zip(sizes).any(|(a,s)|(a.w,a.h)!=s){
+            Some([ColorTarget::new(ctx,sizes[0].0,sizes[0].1,true)?,ColorTarget::new(ctx,sizes[1].0,sizes[1].1,true)?])
+        }else{None};
+        let output=if (self.output.w,self.output.h)!=display{Some(ColorTarget::new(ctx,display.0,display.1,false)?)}else{None};
+        Ok(FinalResize{ao,output})
+    }
+    pub(super) fn install_resize(&mut self,scene:&Target<'a>,resize:FinalResize<'a>){
+        let depth=vk::DescriptorImageInfo::default().sampler(scene.depth.sampler).image_view(scene.depth.view).image_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+        for p in &self.ao_pipelines{p.image(Family::FinalAo,"sceneDepth",depth);}
+        for (f,p) in [Family::FinalCopy,Family::FinalSummer,Family::FinalWinter].into_iter().zip(&self.resolves){p.image(f,"scene",scene.desc());}
+        self.resolves[2].image(Family::FinalWinter,"sceneDepth",depth);
+        self.hud_pipeline.image(Family::Hud,"scenePreview",scene.desc());
+        if let Some(ao)=resize.ao {
+            self.resolves[2].image(Family::FinalWinter,"ambientOcclusion",ao[self.ao_index].desc());
+            self.ao_targets=ao;
+        }
+        if let Some(output)=resize.output{self.output=output;}
+        self.prepared=false;
+    }
+    #[cfg(target_os="linux")]
+    pub(super) fn attachment_bytes(&self)->u64{
+        self.output.color.allocation_bytes+self.ao_targets.iter().map(|t|t.color.allocation_bytes).sum::<u64>()
+    }
     pub(super) fn prepare(&mut self, ctx: &'a Context, frame: &FinalFrame) -> LabResult<()> {
         graph(frame.use_ao, frame.draw_hud, true)
             .compile()
@@ -360,6 +390,7 @@ pub(in crate::engine2::vulkan::material) struct DisplayGpu<'a> {
     pipeline: Option<Pipeline<'a>>,
     uniform: Buffer<'a>,
     generation: u64,
+    source_view:vk::ImageView,
 }
 impl<'a> DisplayGpu<'a> {
     pub(super) fn new(ctx: &'a Context) -> LabResult<Self> {
@@ -371,6 +402,7 @@ impl<'a> DisplayGpu<'a> {
                 vk::BufferUsageFlags::UNIFORM_BUFFER,
             )?,
             generation: 0,
+            source_view:vk::ImageView::null(),
         })
     }
     pub(super) unsafe fn record(
@@ -382,7 +414,9 @@ impl<'a> DisplayGpu<'a> {
     ) -> LabResult<()> {
         let d = &ctx.device;
         let cmd = frame.command;
-        if self.generation != frame.generation || self.pipeline.is_none() {
+        let rebuild=self.generation!=frame.generation||self.pipeline.is_none();
+        let changed_source=self.source_view!=source.color.view;
+        if rebuild||changed_source{
             let mut params = Params::new(Family::Display);
             let srgb = matches!(
                 frame.format.format,
@@ -398,18 +432,14 @@ impl<'a> DisplayGpu<'a> {
                 ),
             );
             self.uniform.write_bytes(&params.bytes)?;
-            let p = Pipeline::new(
-                ctx,
-                Family::Display,
-                frame.render_pass,
-                frame.extent.width,
-                frame.extent.height,
-                bank,
-                &self.uniform,
-            )?;
-            p.image(Family::Display, "scene", source.desc());
-            self.pipeline = Some(p);
-            self.generation = frame.generation;
+            if rebuild{
+                self.pipeline=Some(Pipeline::new(ctx,Family::Display,frame.render_pass,frame.extent.width,frame.extent.height,bank,&self.uniform)?);
+                self.generation=frame.generation;
+            }
+            // Rebind only when the actual output image changes, even if WSI
+            // generation has not changed yet. Quality-only taps keep output.
+            self.pipeline.as_ref().unwrap().image(Family::Display,"scene",source.desc());
+            self.source_view=source.color.view;
         }
         let clear = [vk::ClearValue {
             color: vk::ClearColorValue {
@@ -428,6 +458,7 @@ impl<'a> DisplayGpu<'a> {
                 .clear_values(&clear),
             vk::SubpassContents::INLINE,
         );
+        pass_extent(d,cmd,frame.extent.width,frame.extent.height);
         self.pipeline.as_ref().unwrap().bind(cmd);
         d.cmd_draw(cmd, 3, 1, 0, 0);
         d.cmd_end_render_pass(cmd);

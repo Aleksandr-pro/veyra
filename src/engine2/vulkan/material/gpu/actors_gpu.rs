@@ -124,6 +124,23 @@ impl<'a> ActorGpu<'a> {
             casters: vec![],
         })
     }
+    pub(super) fn prepare_shadow_resize(&self,ctx:&'a Context,size:u32)->LabResult<(ShadowTarget<'a>,Image<'a>)>{
+        let image=Image::shadow(ctx,size)?;
+        if image.format!=self.merged.format{return Err("incompatible merged shadow format".into());}
+        Ok((ShadowTarget::for_image(ctx,&image,true)?,image))
+    }
+    pub(super) fn install_shadow_resize(&mut self,(target,image):(ShadowTarget<'a>,Image<'a>)){
+        // Framebuffer is retired before its image view.
+        self.merged_target=target;
+        self.merged=image;
+    }
+    #[cfg(target_os="linux")]
+    pub(super) fn geometry_signature(&self)->u64{
+        use ash::vk::Handle;
+        self.meshes.iter().fold(0u64,|sum,m|sum.wrapping_add(m.gpu.vertex.handle.as_raw()).wrapping_add(m.gpu.index.handle.as_raw()))
+    }
+    #[cfg(target_os="linux")]
+    pub(super) fn shadow_bytes(&self)->u64{self.merged.allocation_bytes}
     pub(super) fn shadow_desc(&self) -> vk::DescriptorImageInfo {
         vk::DescriptorImageInfo::default()
             .sampler(self.merged.sampler)
@@ -306,6 +323,7 @@ impl<'a> ActorGpu<'a> {
                 }),
             vk::SubpassContents::INLINE,
         );
+        pass_extent(d,cmd,self.merged.w,self.merged.h);
         for r in &self.casters {
             let i = usize::from(r.family == Family::TrafficDepth);
             self.draw(cmd, &self.depth[i], r);

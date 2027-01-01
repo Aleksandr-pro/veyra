@@ -148,6 +148,9 @@ pub(crate) struct LiveRenderer<'a> {
     parked: Vec<Visible>,
     effects: particles::System,
     extent: vk::Extent2D,
+    requested_extent:vk::Extent2D,
+    configuration_changes:u64,
+    configuration_ms:f32,
     scene_extent: (u32, u32),
     shadow_size: u32,
     shadow_window: Option<StaticShadowWindow>,
@@ -214,6 +217,9 @@ impl<'a> LiveRenderer<'a> {
                 width: w,
                 height: h,
             },
+            requested_extent:vk::Extent2D{width:w,height:h},
+            configuration_changes:0,
+            configuration_ms:0.,
             scene_extent,
             shadow_size,
             shadow_window: None,
@@ -234,6 +240,33 @@ impl<'a> LiveRenderer<'a> {
     }
     pub(crate) fn dimensions(&self) -> (u32, u32) {
         (self.extent.width, self.extent.height)
+    }
+    /// A surface callback requests dimensions; the newest request wins. The
+    /// actual replacement occurs only after frame fences have completed.
+    fn request_extent(&mut self,w:u32,h:u32){
+        if w>=h&&h!=0{self.requested_extent=vk::Extent2D{width:w,height:h};}
+    }
+    fn apply_configuration(&mut self,game:&crate::Game)->LabResult<()>{
+        let screen=(self.requested_extent.width,self.requested_extent.height);
+        let scene=crate::render::scene_extent(screen.0,screen.1,game.quality,game.scale);
+        let shadow=crate::render::shadow_extent(game.quality);
+        if self.extent==self.requested_extent&&self.scene_extent==scene&&self.shadow_size==shadow{return Ok(());}
+        let started=std::time::Instant::now();
+        self.vk.resize_live(scene,screen,shadow)?;
+        if self.shadow_size!=shadow||self.extent!=self.requested_extent{self.shadow_window=None;}
+        self.extent=self.requested_extent;
+        self.scene_extent=scene;
+        self.shadow_size=shadow;
+        self.configuration_changes+=1;
+        self.configuration_ms=started.elapsed().as_secs_f32()*1000.;
+        // Metrics windows must not mix two render sizes or present modes.
+        self.rate.reset();
+        self.presenter.reset_display_window();
+        self.profile=ProfileWindow::default();
+        self.last_gpu_ms=None;
+        self.last_pass_ms=None;
+        self.last_cpu_ms=None;
+        Ok(())
     }
     pub(crate) fn step(&mut self, game: &mut crate::Game, dt: f32) -> LabResult<FrameOutcome> {
         if game.stats != self.last_stats {
@@ -261,6 +294,10 @@ impl<'a> LiveRenderer<'a> {
             return Ok(FrameOutcome::Deferred);
         }
         self.collect_profile();
+        // Quality/scale changes never destroy the resident renderer. A slow
+        // GPU returns Deferred in wait_renderer_ready (16 ms), so Android
+        // input/lifecycle dispatch gets another chance before any allocation.
+        self.apply_configuration(game)?;
         #[cfg(all(target_os="android",feature="npc-test"))]
         game.crowd.observe_gpu(game.car.pos,self.last_gpu_ms);
         let ready=std::time::Instant::now();
@@ -558,16 +595,14 @@ impl AndroidWindow {
         Ok(self.logical)
     }
     fn ensure_extent(&mut self, game: &mut crate::Game, w: u32, h: u32) -> LabResult<()> {
-        if self.live.as_ref().is_some_and(|live| {
-            live.dimensions() == (w, h)
-                && live.scene_extent == crate::render::scene_extent(w, h, game.quality, game.scale)
-                && live.shadow_size == crate::render::shadow_extent(game.quality)
-        }) {
+        if let Some(live)=self.live.as_mut(){
+            live.request_extent(w,h);
             return Ok(());
         }
-        drop(self.live.take());
         let ctx: &'static Context = unsafe { self.ctx.as_ref() };
-        self.live = Some(LiveRenderer::new(ctx, game, w, h)?);
+        self.live=Some(LiveRenderer::new(ctx,game,w,h)?);
+        // Cache serialization happens once after initial construction (and
+        // on context destruction), never on each quality button press.
         ctx.flush_pipeline_cache();
         Ok(())
     }
@@ -579,8 +614,9 @@ impl AndroidWindow {
     pub(crate) fn take_profile_report(&mut self) -> Option<String> {
         let live = self.live.as_mut()?;
         let (w, h) = live.scene_extent;
+        let changes=live.configuration_changes;let ms=live.configuration_ms;
         live.take_profile_report()
-            .map(|s| format!("scene={}x{} shadow={} {s}", w, h, live.shadow_size))
+            .map(|s| format!("scene={}x{} shadow={} quality_changes={changes} last_resize_ms={ms:.2} {s}", w, h, live.shadow_size))
     }
     pub(crate) fn actual_display_sample(&self) -> Option<super::super::wsi::DisplaySample> {
         self.live.as_ref()?.presenter.actual_display_sample()
@@ -706,6 +742,145 @@ pub fn verify_live_runtime() -> LabResult<()> {
         total += actual.presented;
     }
     println!("PASS live continuous native runtime {total} presents");
+    Ok(())
+}
+
+/// Android quality-switch regression on the production material renderer
+/// and native WSI. Deliberately exercises the actual pause-menu hit box.
+#[cfg(target_os="linux")]
+pub fn verify_live_quality_switch(output:&std::path::Path)->LabResult<()>{
+    let ctx=Context::headless_present()?;
+    let mut game=crate::Game::new();
+    let screen=(2340,1080);
+    game.quality=1;game.scale=1.;
+    game.place_car(glam::vec2(106.,-2160.),0.,crate::physics::Vehicle::X6);
+    game.climate.preset(2);
+    if !game.paused{game.pause();}
+    game.stats=false;
+    let mut live=LiveRenderer::new(&ctx,&mut game,screen.0,screen.1)?;
+    std::fs::create_dir_all(output).map_err(err)?;
+    let mut max_step=0f32;let mut max_resize=0f32;let mut presented=0usize;
+    let present=|live:&mut LiveRenderer<'_>,game:&mut crate::Game,max_step:&mut f32,presented:&mut usize|->LabResult<()>{
+        for _ in 0..500{
+            let started=std::time::Instant::now();
+            let result=live.step(game,0.)?;
+            *max_step=max_step.max(started.elapsed().as_secs_f32()*1000.);
+            if matches!(result,FrameOutcome::Presented{..}){*presented+=1;return Ok(());}
+        }
+        Err("quality-switch WSI stalled".into())
+    };
+    let wait=|live:&mut LiveRenderer<'_>|->LabResult<()>{
+        for _ in 0..500{if live.presenter.wait_renderer_ready()?{return Ok(());}}
+        Err("quality-switch submission fence did not complete".into())
+    };
+    let tap=|game:&mut crate::Game|{
+        let at=crate::ui_layout::PauseLayout::new(game.layout).tiles[0].center*game.unit;
+        let before=game.quality;
+        game.touch(91,at.x,at.y,true);game.touch(91,at.x,at.y,false);
+        assert_eq!(game.quality,(before+1)%3,"real Graphics button must switch preset");
+    };
+    let write=|name:&str,pixels:&[u8],display:(u32,u32)|->LabResult<()>{
+        use std::io::Write;
+        let mut f=std::fs::File::create(output.join(format!("{name}.ppm"))).map_err(err)?;
+        write!(f,"P6\n{} {}\n255\n",display.0,display.1).map_err(err)?;
+        for row in pixels.chunks_exact(display.0 as usize*4).rev(){
+            let rgb=row.chunks_exact(4).flat_map(|p|[p[0],p[1],p[2]]).collect::<Vec<_>>();
+            f.write_all(&rgb).map_err(err)?;
+        }
+        Ok(())
+    };
+    for _ in 0..2{present(&mut live,&mut game,&mut max_step,&mut presented)?;}
+    wait(&mut live)?;
+    let signature=live.vk.resident_signature();
+    let common=live.common.resident_handles();
+    let city=live.city.as_ref().unwrap().mesh()?.resident_handles();
+    let uploads=live.city_uploads;
+    let swap_rebuilds=live.stats().rebuilds;
+    let initial=live.vk.read_presented_output()?;
+    write("balance-before",&initial,screen)?;
+    let mut allocations=[0u64;3];
+    allocations[1]=live.vk.live_attachment_sizes().3;
+    max_step=0.;
+    for i in 0..12{
+        tap(&mut game);
+        present(&mut live,&mut game,&mut max_step,&mut presented)?;
+        max_resize=max_resize.max(live.configuration_ms);
+        let q=game.quality as usize;
+        let info=live.vk.live_attachment_sizes();
+        let expected=[(1170,540),(1755,810),(2340,1080)][q];
+        assert_eq!(info.0,expected);
+        assert_eq!(info.1,screen);
+        assert_eq!(info.2,[512,1024,1536][q]);
+        assert_eq!(live.vk.resident_signature(),signature);
+        assert_eq!(live.common.resident_handles(),common);
+        assert_eq!(live.city.as_ref().unwrap().mesh()?.resident_handles(),city);
+        assert_eq!(live.city_uploads,uploads);
+        assert_eq!(live.stats().rebuilds,swap_rebuilds);
+        if allocations[q]==0{allocations[q]=info.3;}else{assert_eq!(allocations[q],info.3,"attachment allocation accumulated");}
+        if i<3{
+            wait(&mut live)?;
+            let output_pixels=live.vk.read_presented_output()?;
+            write(&format!("quality-{q}"),&output_pixels,screen)?;
+            if q==1{
+                let changed=initial.chunks_exact(4).zip(output_pixels.chunks_exact(4)).filter(|(a,b)|a!=b).count();
+                println!("QUALITY_RETURN balance changed_pixels={changed}");
+                if changed>screen.0 as usize*screen.1 as usize/100{return Err("return to balance changed stable scene pixels".into());}
+            }
+        }
+        println!("QUALITY_SWITCH {i} preset={q} scene={:?} shadow={} allocation={} resize_ms={:.2} resident_source_unchanged=true swap_unchanged=true",info.0,info.2,info.3,live.configuration_ms);
+    }
+    let changes=live.configuration_changes;
+    // Rapid taps are coalesced: a complete cycle before another frame must
+    // not allocate anything. Two taps similarly create only the latest mode.
+    tap(&mut game);tap(&mut game);tap(&mut game);
+    present(&mut live,&mut game,&mut max_step,&mut presented)?;
+    assert_eq!(live.configuration_changes,changes);
+    tap(&mut game);tap(&mut game);
+    present(&mut live,&mut game,&mut max_step,&mut presented)?;
+    assert_eq!(live.configuration_changes,changes+1);
+    assert_eq!(game.quality,0);
+    // Pause/recreate WSI only; never re-upload the static world.
+    live.suspend()?;live.resume();
+    tap(&mut game);tap(&mut game);
+    live.request_extent(2400,1080);
+    live.request_extent(screen.0,screen.1);
+    present(&mut live,&mut game,&mut max_step,&mut presented)?;
+    assert_eq!(game.quality,2);
+    assert_eq!(live.scene_extent,screen);
+    assert_eq!(live.shadow_size,1536);
+    assert_eq!(live.vk.resident_signature(),signature);
+    assert_eq!(live.common.resident_handles(),common);
+    assert_eq!(live.city_uploads,uploads);
+    // A genuine logical display resize may rebuild the swapchain, but it
+    // must still preserve static source resources and exact quality targets.
+    live.request_extent(1600,900);
+    present(&mut live,&mut game,&mut max_step,&mut presented)?;
+    assert_eq!(live.scene_extent,(1600,900));
+    assert_eq!(live.vk.resident_signature(),signature);
+    live.request_extent(screen.0,screen.1);
+    present(&mut live,&mut game,&mut max_step,&mut presented)?;
+    assert_eq!(live.scene_extent,screen);
+    assert_eq!(live.vk.resident_signature(),signature);
+    game.pause();game.stats=true;
+    present(&mut live,&mut game,&mut max_step,&mut presented)?;
+    let old_pos=game.car.pos;let old_clock=game.clock;
+    game.key(0,true);
+    for _ in 0..15{
+        let mut done=false;
+        for attempt in 0..500{
+            if matches!(live.step(&mut game,if attempt==0{1./30.}else{0.})?,FrameOutcome::Presented{..}){presented+=1;done=true;break;}
+        }
+        if !done{return Err("Ultra driving after quality switch did not present".into());}
+    }
+    game.key(0,false);
+    if game.car.pos.distance(old_pos)<0.2||game.clock<=old_clock{return Err("Ultra renderer presented but driving did not advance".into());}
+    wait(&mut live)?;
+    let pixels=live.vk.read_presented_output()?;
+    write("ultra-live",&pixels,screen)?;
+    let stat=game.vulkan_stats.ok_or("missing Ultra diagnostics")?;
+    assert_eq!(stat.scene,screen);assert_eq!(stat.shadow_size,1536);
+    live.suspend()?;
+    println!("PASS live quality switching {presented} native presentations, {} attachment changes, max_quality_resize_ms={max_resize:.2} max_step_ms={max_step:.2} attachment_bytes={allocations:?}, resident_source_unchanged, city_upload_delta=0",live.configuration_changes);
     Ok(())
 }
 
