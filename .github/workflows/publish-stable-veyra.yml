@@ -89,6 +89,13 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y libgles2 libegl1 libgl1-mesa-dri
           fi
+          # Run the native Vulkan tests against a real software Vulkan driver on CI.
+          sudo apt-get update
+          sudo apt-get install -y libvulkan1 mesa-vulkan-drivers vulkan-tools
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          export VK_ICD_FILENAMES="$icd"
+          vulkaninfo --summary
           cargo test --locked --release -- --test-threads=2 --nocapture
           mkdir -p "$RUNNER_TEMP/update-test"
           javac -d "$RUNNER_TEMP/update-test" android/src/kz/veyra/app/UpdatePolicy.java android/tests/UpdatePolicyTest.java
