@@ -23,6 +23,7 @@ const WATER:u32=(216<<24)|0x426f78;
 const JET:u32=(217<<24)|0xb3c5c9;
 const DARK:u32=(212<<24)|0x283b42;
 const WASH_FLOOR:u32=(218<<24)|0x777e80;
+const WASH_APRON:u32=(112<<24)|0x83898b;
 const SIDES:[f32;2]=[-1.,1.];
 pub const BIKE_FRAMES:usize=8;
 pub const BIKE_STYLES:usize=2;
@@ -197,7 +198,7 @@ fn fountain_mesh(m:&mut Mesh,c:Vec3,lod:u8){
 fn wash_center(p:Park)->Vec3{p.p(0.,0.06,25.)}
 fn text_face(m:&mut Mesh,c:Vec3,u:Vec3,word:&str,size:f32,col:u32){
     let left=-(word.chars().count() as f32*6.-1.)*size*0.5;
-    for(i,ch) in word.chars().enumerate(){for(row,bits) in warehouse::glyph(ch).into_iter().enumerate(){
+    for(i,ch) in word.chars().enumerate(){let rows=match ch{'V'=>[17,17,17,17,10,10,4],'Y'=>[17,17,10,4,4,4,4],_=>warehouse::glyph(ch)};for(row,bits) in rows.into_iter().enumerate(){
         let mut x=0;
         while x<5{if bits&(1<<(4-x))==0{x+=1;continue;}
             let a=x;while x<5&&bits&(1<<(4-x))!=0{x+=1;}
@@ -212,8 +213,8 @@ fn wash_mesh(m:&mut Mesh,p:Park,lod:u8){
     // Nonoverlapping apron tiles share the wet bay's exact edges.
     patch(m,c,20.,15.95,WASH_FLOOR);
     for side in SIDES{
-        patch(m,c+X*side*16.25,12.5,23.,PAVE);
-        patch(m,c+Z*side*9.7375,20.,3.525,PAVE);
+        patch(m,c+X*side*16.25,12.5,23.,WASH_APRON);
+        patch(m,c+Z*side*9.7375,20.,3.525,WASH_APRON);
     }
     // Three individually accessible drive-through bays, rounded cantilever roof.
     round_slab(m,c+Y*4.60,19.8,16.5,0.50,1.45,n,DARK);
@@ -229,6 +230,12 @@ fn wash_mesh(m:&mut Mesh,p:Park,lod:u8){
     for z in [-5.33,0.,5.33]{
         patch(m,c+vec3(0.,0.014,z),19.2,0.18,(113<<24)|0x222b30);
         for x in [-9.9,9.9]{patch(m,c+vec3(x,0.018,z),0.15,4.5,INK);}
+        for sign in SIDES{
+            let q=c+vec3(sign*15.5,0.019,z);
+            strip(m,q-X*1.4,q+X*1.4,0.13,INK);
+            strip(m,q+X*1.4,q+X*0.8+Z*0.44,0.13,INK);
+            strip(m,q+X*1.4,q+X*0.8-Z*0.44,0.13,INK);
+        }
         if lod>0{
             m.pipe(c+vec3(0.,4.21,z),c+vec3(-5.,4.21,z),0.042,0.042,CHROME,8);
             m.pipe(c+vec3(-5.,4.21,z),c+vec3(-5.,1.45,z),0.037,0.032,DARK,8);
@@ -464,7 +471,7 @@ pub(crate) fn bicycle_meshes()->Vec<Mesh>{
 pub(crate) fn preview_stops()->[( &'static str, Vec2, f32);5]{
     [
         ("greenway-park",vec2(388.,-2437.),heading(vec2(1.,-0.24).normalize())),
-        ("greenway-statue",vec2(185.,-2531.),heading(vec2(-20.,10.).normalize())),
+        ("greenway-statue",vec2(195.,-2508.),heading(vec2(-30.,-13.).normalize())),
         ("greenway-fountain",vec2(12.,-2471.),heading(vec2(1.,0.))),
         ("greenway-wash",vec2(571.,-2471.),heading(vec2(1.,0.))),
         ("greenway-wash-night",vec2(571.,-2471.),heading(vec2(1.,0.))),
