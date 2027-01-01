@@ -1,6 +1,8 @@
 //! VEYRA Engine 2.0 development laboratory. This module deliberately is not
 //! selected by the Android presenter yet. The working GLES game remains intact.
 pub mod culling;
+#[cfg(feature="software-meshlets")]
+pub(crate) mod meshlets;
 pub mod graph;
 #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
 pub mod vulkan;

@@ -202,6 +202,7 @@ pub(super) struct GpuMesh<'a> {
     pages: Option<Vec<indexed::IndexPage>>,
     cutout_runs: Vec<std::ops::Range<u32>>,
     material_runs: Vec<MaterialRun>,
+    #[cfg(feature="software-meshlets")] meshlet_index: crate::engine2::meshlets::MeshletIndex,
     pub bytes: usize,
     pub index_bytes: usize,
 }
@@ -335,6 +336,7 @@ impl<'a> GpuMesh<'a> {
             pages,
             cutout_runs: mesh_cutouts(geometry,0),
             material_runs: mesh_material_runs(geometry,0,true),
+            #[cfg(feature="software-meshlets")] meshlet_index:Default::default(),
             bytes: geometry.vertices.len() * 20 + index_bytes,
             index_bytes,
         })
@@ -360,6 +362,23 @@ fn compact_mesh_commands(mesh: &GpuMesh<'_>, ranges: &[Candidate], vp: Mat4) -> 
     let p = PlaneSet::from_matrix(vp, ClipDepth::GlMinusOneToOne);
     crate::engine2::culling::compact_commands(&p, &mesh.commands(ranges))
 }
+#[cfg(feature="software-meshlets")]
+fn compact_meshlet_commands(mesh:&GpuMesh<'_>,ranges:&[Candidate],vp:Mat4)->Vec<DrawCommand>{
+    use crate::engine2::meshlets;
+    let p=PlaneSet::from_matrix(vp,ClipDepth::GlMinusOneToOne);
+    let mut draws=crate::engine2::culling::compact_commands(&p,&mesh.commands(ranges));
+    if meshlets::active()&&!mesh.meshlet_index.is_empty(){
+        let mut stats=meshlets::Stats::default();
+        draws.retain_mut(|d|match meshlets::trim_draw(&mesh.meshlet_index,&p,*d,&mut stats){
+            Some(trimmed)=>{*d=trimmed;true},None=>false
+        });
+    }
+    draws
+}
+#[cfg(not(feature="software-meshlets"))]
+fn compact_meshlet_commands(mesh:&GpuMesh<'_>,ranges:&[Candidate],vp:Mat4)->Vec<DrawCommand>{
+    compact_mesh_commands(mesh,ranges,vp)
+}
 unsafe fn draw_compact(d: &Device, cmd: vk::CommandBuffer, mesh: &GpuMesh<'_>, draws: &[DrawCommand]) {
     if draws.is_empty() { return; }
     d.cmd_bind_vertex_buffers(cmd, 0, &[mesh.vertex.handle], &[0]);
@@ -371,20 +390,31 @@ unsafe fn draw_compact(d: &Device, cmd: vk::CommandBuffer, mesh: &GpuMesh<'_>, d
 /// A stable ordered draw stream. Solid main-view ranges retain exactly the
 /// same source material program except impossible discard operations, so
 /// tile GPUs can reject hidden opaque fragments before material evaluation.
-fn material_draws(mesh:&GpuMesh<'_>,ranges:&[Candidate],vp:Mat4,specials:&BTreeMap<u8,Pipeline<'_>>)->Vec<(u8,DrawCommand)>{
+fn material_draws(mesh:&GpuMesh<'_>,ranges:&[Candidate],vp:Mat4,specials:&BTreeMap<u8,Pipeline<'_>>,
+    #[cfg(feature="software-meshlets")] stats:&mut crate::engine2::meshlets::Stats
+)->Vec<(u8,DrawCommand)>{
     let planes=PlaneSet::from_matrix(vp,ClipDepth::GlMinusOneToOne);
     let mut out:Vec<(u8,DrawCommand)>=vec![];
+    let mut append=|solid:u8,c:Candidate|{
+        if let Some((last_solid,d))=out.last_mut(){
+            if *last_solid==solid && d.vertex_offset==c.vertex_offset && d.first_instance==c.first_instance
+                && d.first_index.checked_add(d.index_count)==Some(c.first_index) {
+                if let Some(n)=d.index_count.checked_add(c.index_count){d.index_count=n;return;}
+            }
+        }
+        out.push((solid,DrawCommand{index_count:c.index_count,instance_count:1,first_index:c.first_index,vertex_offset:c.vertex_offset,first_instance:c.first_instance}));
+    };
     for c in mesh.commands(ranges) {
         if c.index_count==0 || !planes.visible(&c){continue;}
         let solid=if !solid_interval(&mesh.cutout_runs,c.first_index,c.index_count){0}
         else{exact_material(&mesh.material_runs,c.first_index,c.index_count).filter(|id|specials.contains_key(id)).unwrap_or(255)};
-        if let Some((last_solid,d))=out.last_mut(){
-            if *last_solid==solid && d.vertex_offset==c.vertex_offset && d.first_instance==c.first_instance
-                && d.first_index.checked_add(d.index_count)==Some(c.first_index) {
-                if let Some(n)=d.index_count.checked_add(c.index_count){d.index_count=n;continue;}
-            }
-        }
-        out.push((solid,DrawCommand{index_count:c.index_count,instance_count:1,first_index:c.first_index,vertex_offset:c.vertex_offset,first_instance:c.first_instance}));
+        append(solid,c);
+    }
+    #[cfg(feature="software-meshlets")]
+    if crate::engine2::meshlets::active()&&!mesh.meshlet_index.is_empty(){
+        out.retain_mut(|(_,d)|match crate::engine2::meshlets::trim_draw(&mesh.meshlet_index,&planes,*d,stats){
+            Some(trimmed)=>{*d=trimmed;true},None=>false
+        });
     }
     out
 }
@@ -1932,6 +1962,10 @@ pub(super) struct DrawSummary {
     pub triangles:u64,
     pub solid_triangles:u64,
     pub specialized_triangles:u64,
+    #[cfg(feature="software-meshlets")] pub meshlets:crate::engine2::meshlets::Stats,
+    #[cfg(feature="software-meshlets")] pub meshlet_bytes:usize,
+    #[cfg(feature="software-meshlets")] pub meshlet_count:usize,
+    #[cfg(feature="software-meshlets")] pub material_draw_us:u64,
 }
 pub(super) struct MaterialRenderer<'a> {
     ctx: &'a Context,
@@ -2502,6 +2536,12 @@ impl<'a> MaterialRenderer<'a> {
     }
     pub(super) fn mesh(&mut self, g: &Geometry) -> LabResult<GpuMesh<'a>> {
         let mut mesh = GpuMesh::upload(self.ctx, &mut self.upload, g)?;
+        #[cfg(feature="software-meshlets")]
+        if crate::engine2::meshlets::active(){
+            let start=std::time::Instant::now();
+            mesh.meshlet_index=crate::engine2::meshlets::MeshletIndex::from_geometry(g);
+            eprintln!("MESHLETS_BUILD count={} bytes={} ms={:.2}",mesh.meshlet_index.count(),mesh.meshlet_index.bytes(),start.elapsed().as_secs_f64()*1000.);
+        }
         self.mesh_generation = self
             .mesh_generation
             .checked_add(1)
@@ -2680,11 +2720,18 @@ impl<'a> MaterialRenderer<'a> {
         let solid=&self.solid_pipelines[family_index];
         let specials=&self.material_pipelines[family_index];
         let source_commands=candidates.len();
-        let candidates=material_draws(mesh,candidates,view.vp,specials);
+        #[cfg(feature="software-meshlets")]
+        let (mut meshlet_stats,draw_start)=(crate::engine2::meshlets::Stats::default(),std::time::Instant::now());
+        let candidates=material_draws(mesh,candidates,view.vp,specials,#[cfg(feature="software-meshlets")] &mut meshlet_stats);
         self.draw_summary=DrawSummary{source_commands,emitted_commands:candidates.len(),
             triangles:candidates.iter().map(|(_,r)|u64::from(r.index_count)/3).sum(),
             solid_triangles:candidates.iter().filter(|(id,_)|*id!=0).map(|(_,r)|u64::from(r.index_count)/3).sum(),
-            specialized_triangles:candidates.iter().filter(|(id,_)|*id!=0&&*id!=255).map(|(_,r)|u64::from(r.index_count)/3).sum()};
+            specialized_triangles:candidates.iter().filter(|(id,_)|*id!=0&&*id!=255).map(|(_,r)|u64::from(r.index_count)/3).sum(),
+            #[cfg(feature="software-meshlets")] meshlets:meshlet_stats,
+            #[cfg(feature="software-meshlets")] meshlet_bytes:mesh.meshlet_index.bytes(),
+            #[cfg(feature="software-meshlets")] meshlet_count:mesh.meshlet_index.count(),
+            #[cfg(feature="software-meshlets")] material_draw_us:draw_start.elapsed().as_micros() as u64,
+        };
 
         let shade = if actor_frame.is_some_and(|(_, dynamic)| dynamic) {
             self.actors
@@ -2801,7 +2848,7 @@ impl<'a> MaterialRenderer<'a> {
             self.shadow_key = None;
         }
         let shadow_commands = if cached { vec![] } else {
-            compact_mesh_commands(mesh, shadow_candidates, lighting.light)
+            compact_meshlet_commands(mesh, shadow_candidates, lighting.light)
         };
         let timer = if present.is_some() {
             self.timer.as_ref()

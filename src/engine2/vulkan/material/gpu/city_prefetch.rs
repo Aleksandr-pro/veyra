@@ -8,15 +8,33 @@ use std::sync::{
     mpsc, Arc,
 };
 pub(super) type Key = (usize, u8);
-pub(super) type Data = (Geometry, Vec<Candidate>, Vec<Candidate>, crate::visibility::Bounds, Vec<[Vec3;4]>);
+pub(super) type RawData = (Geometry, Vec<Candidate>, Vec<Candidate>, crate::visibility::Bounds, Vec<[Vec3;4]>);
+pub(super) struct Data {
+    pub raw:RawData,
+    #[cfg(feature="software-meshlets")]
+    pub meshlets:Option<Arc<[crate::engine2::meshlets::Meshlet]>>,
+}
+pub(super) fn prepare_data(id:usize,tier:u8)->Data{
+    let raw=crate::meridian::engine2_prepare_city_sector(id,tier);
+    #[cfg(feature="software-meshlets")]
+    let meshlets=if crate::engine2::meshlets::active(){
+        let end=raw.1.last().map_or(0,|r|(r.first_index+r.index_count) as usize);
+        crate::engine2::meshlets::build(&raw.0,end)
+    }else{None};
+    Data{raw,#[cfg(feature="software-meshlets")]meshlets}
+}
 const REQUESTS: usize = 6;
 const READY_BYTES: usize = 24 * 1024 * 1024;
 const READY_COUNT: usize = 12;
-fn bytes(d: &Data) -> usize {
-    d.0.vertices.capacity() * size_of::<Vertex>()
+fn bytes(data: &Data) -> usize {
+    let d=&data.raw;
+    let bytes=d.0.vertices.capacity() * size_of::<Vertex>()
         + d.0.indices.capacity() * size_of::<u32>()
         + (d.1.capacity() + d.2.capacity()) * size_of::<Candidate>()
-        + d.4.capacity()*size_of::<[Vec3;4]>()
+        + d.4.capacity()*size_of::<[Vec3;4]>();
+    #[cfg(feature="software-meshlets")]
+    let bytes=bytes+data.meshlets.as_ref().map_or(0,|b|b.len()*size_of::<crate::engine2::meshlets::Meshlet>());
+    bytes
 }
 pub(super) struct CityPrefetch {
     tx: mpsc::SyncSender<Key>,
@@ -41,7 +59,7 @@ impl CityPrefetch {
                     if quit.load(Ordering::Relaxed) {
                         break;
                     }
-                    let data = crate::meridian::engine2_prepare_city_sector(key.0, key.1);
+                    let data = prepare_data(key.0,key.1);
                     if quit.load(Ordering::Relaxed) || results.send((key, data)).is_err() {
                         break;
                     }
@@ -130,6 +148,7 @@ fn cpu_prefetch_equals_the_source_generator_byte_for_byte() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     };
     let expected = crate::meridian::engine2_prepare_city_sector(key.0, key.1);
+    let data=data.raw;
     assert_eq!(
         vertex_bytes(&data.0.vertices),
         vertex_bytes(&expected.0.vertices)

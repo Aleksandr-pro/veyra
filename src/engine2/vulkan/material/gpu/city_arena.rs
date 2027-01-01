@@ -63,6 +63,8 @@ struct Resident {
     walls: Vec<[Vec3;4]>,
     cutouts: Vec<Range<u32>>,
     materials:Vec<MaterialRun>,
+    #[cfg(feature="software-meshlets")]
+    meshlets:Option<crate::engine2::meshlets::Group>,
 }
 #[derive(Default, Clone, Copy, Debug)]
 pub(in crate::engine2::vulkan::material) struct CityStats {
@@ -298,18 +300,21 @@ impl<'a> CityArena<'a> {
         let mut vcopies = Vec::new();
         let mut icopies = Vec::new();
         let mut additions = Vec::new();
+        #[cfg(feature="software-meshlets")]
+        let mut meshlet_bytes=self.residents.values().filter_map(|r|r.meshlets.as_ref()).map(|g|g.bytes()).sum::<usize>();
         for &(id, tier, _) in &specs {
             if self.residents.contains_key(&id) {
                 continue;
             }
             let data = self.prefetch.as_mut().and_then(|p| p.take((id, tier)));
-            let (g, mut ranges, mut glass, bounds, walls) = if let Some(data) = data {
+            let data = if let Some(data) = data {
                 self.stats.prefetch_hits += 1;
                 data
             } else {
                 self.stats.sync_builds += 1;
-                crate::meridian::engine2_prepare_city_sector(id, tier)
+                city_prefetch::prepare_data(id,tier)
             };
+            let (g, mut ranges, mut glass, bounds, walls)=data.raw;
             if g.vertices.is_empty() || g.indices.is_empty() {
                 return Err("empty city sector".into());
             }
@@ -319,6 +324,11 @@ impl<'a> CityArena<'a> {
             let verts = self.vslots.alloc(g.vertices.len(), 16384);
             let padded = rotated.len().next_multiple_of(2);
             let inds = self.islots.alloc(padded, 65536);
+            #[cfg(feature="software-meshlets")]
+            let meshlets=data.meshlets.and_then(|blocks|crate::engine2::meshlets::Group::new(inds.start.try_into().ok()?,blocks)).filter(|g|{
+                if meshlet_bytes.saturating_add(g.bytes())>crate::engine2::meshlets::MAX_TABLE_BYTES{return false;}
+                meshlet_bytes+=g.bytes();true
+            });
             let cutouts=mesh_cutouts(&g,inds.start.try_into().map_err(err)?);
             let materials=mesh_material_runs(&g,inds.start.try_into().map_err(err)?,false);
             // Packed indices are page-local; retain exactly the original triangle order.
@@ -370,6 +380,7 @@ impl<'a> CityArena<'a> {
                     walls,
                     cutouts,
                     materials,
+                    #[cfg(feature="software-meshlets")] meshlets,
                 },
             ));
         }
@@ -393,6 +404,7 @@ impl<'a> CityArena<'a> {
                 pages: Some(vec![]),
                 cutout_runs: vec![],
                 material_runs: vec![],
+                #[cfg(feature="software-meshlets")] meshlet_index: Default::default(),
                 bytes: 0,
                 index_bytes: 0,
             });
@@ -497,6 +509,8 @@ impl<'a> CityArena<'a> {
             m.cutout_runs.sort_unstable_by_key(|r|r.start);
             m.material_runs=self.residents.values().flat_map(|r|r.materials.iter().cloned()).collect();
             m.material_runs.sort_unstable_by_key(|r|r.range.start);
+            #[cfg(feature="software-meshlets")]
+            {m.meshlet_index=crate::engine2::meshlets::MeshletIndex::new(self.residents.values().filter_map(|r|r.meshlets.clone()).collect());}
             m.index_bytes = self.residents.values().map(|r| r.indices.len() * 2).sum();
             m.bytes = m.index_bytes
                 + self

@@ -69,7 +69,7 @@ impl<'a> ReflectionGpu<'a> {
             .write_bytes(&plan.material_params(Some(job), false).bytes)?;
         self.sky_uniform
             .write_bytes(&plan.sky_params(job.view).bytes)?;
-        self.commands = compact_mesh_commands(mesh, &job.candidates, job.view.vp);
+        self.commands = compact_meshlet_commands(mesh, &job.candidates, job.view.vp);
         Ok(())
     }
     unsafe fn record(

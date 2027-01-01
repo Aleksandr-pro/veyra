@@ -1023,6 +1023,7 @@ pub fn render_offscreen_material_scene(scene_index: usize) -> LabResult<Vec<u8>>
         world_candidates(&prepared, view, true)
     };
     let pixels = vk.render(&mesh, &candidates, &shadows, view)?;
+    #[cfg(feature="software-meshlets")] println!("MESHLET_RASTER {} {:?}",view.name,vk.draw_summary);
     if pixels.len() != (WIDTH * HEIGHT * 4) as usize
         || pixels
             .chunks_exact(4)
@@ -1051,3 +1052,65 @@ pub extern "C" fn veyra_material_lab_probe(scene_index: u32) -> i32 {
 }
 #[cfg(all(target_os="linux",feature="meridian-transit"))]
 pub use live::verify_transit_runtime;
+
+/// Real source geometry from every island and multiple city views. Measures
+/// output work without mistaking software Vulkan time for a phone benchmark.
+/// Compute readback is diagnostic only, never used in the gameplay frame.
+#[cfg(all(feature="software-meshlets",target_os="linux"))]
+pub fn verify_software_meshlets()->LabResult<()>{
+    use crate::engine2::{culling::{compact_commands,PlaneSet,ClipDepth},meshlets::{self,MeshletIndex,Stats}};
+    use std::time::Instant;
+    let ctx=Context::new()?;
+    let mut world=World::new();let mut raw=crate::scenery::build(&mut world);
+    vegetation::shape_canopies(&mut raw);
+    let prepared=indexed::prepare(raw,true);
+    let start=Instant::now();let global=MeshletIndex::from_geometry(&prepared.geometry);
+    assert!(!global.is_empty(),"world meshlet memory budget exceeded");
+    println!("WORLD_MESHLETS count={} bytes={} build_ms={:.3}",global.count(),global.bytes(),start.elapsed().as_secs_f64()*1000.);
+    let all=global.diagnostics();
+    let sample=all.iter().step_by((all.len()/8192).max(1)).take(8192).copied().collect::<Vec<_>>();
+    let mut compute=super::ComputeCuller::new(&ctx,sample.len())?;
+    let mut total_before=0u64;let mut total_after=0u64;
+    for (i,view) in scene_views(&world).into_iter().enumerate(){
+        let city;let city_index;
+        let (idx,ranges)=if view.family==Family::City{
+            city=crate::meridian::engine2_opaque_geometry_botanical(view.eye,true);
+            city_index=MeshletIndex::from_geometry(&city.0);
+            (&city_index,city.1.clone())
+        }else{(&global,world_candidates(&prepared,view,false))};
+        let planes=PlaneSet::from_matrix(view.vp,ClipDepth::GlMinusOneToOne);
+        let mut stats=Stats::default();let mut scratch=Vec::with_capacity(8);
+        let mut selected=Vec::new();
+        let baseline=compact_commands(&planes,&ranges);
+        for &c in &ranges{meshlets::select(idx,&planes,c,&mut scratch,&mut stats,true);selected.extend_from_slice(&scratch);}
+        let result=compact_commands(&planes,&selected);
+        let triangles=|ds:&[DrawCommand]|ds.iter().map(|r|u64::from(r.index_count)/3).sum::<u64>();
+        let (before,after)=(triangles(&baseline),triangles(&result));
+        let mut live_stats=Stats::default();let live=baseline.iter().filter_map(|d|meshlets::trim_draw(idx,&planes,*d,&mut live_stats)).collect::<Vec<_>>();
+        let live_after=triangles(&live);assert!(live.len()<=baseline.len()&&live_after<=before);
+        assert_eq!(before-live_after,live_stats.removed_triangles);
+        assert!(after<=before);
+        assert_eq!(before-after,stats.removed_triangles);
+        let mut cpu_old=Vec::new();let mut cpu_new=Vec::new();let mut cpu_live=Vec::new();
+        for _ in 0..12{
+            let start=Instant::now();std::hint::black_box(compact_commands(&planes,&ranges));cpu_old.push(start.elapsed().as_micros());
+            let start=Instant::now();selected.clear();let mut s=Stats::default();
+            for &c in &ranges{meshlets::select(idx,&planes,c,&mut scratch,&mut s,true);selected.extend_from_slice(&scratch);}
+            std::hint::black_box(compact_commands(&planes,&selected));cpu_new.push(start.elapsed().as_micros());
+            let start=Instant::now();let mut live=compact_commands(&planes,&ranges);let mut stats=Stats::default();
+            live.retain_mut(|d|match meshlets::trim_draw(idx,&planes,*d,&mut stats){Some(x)=>{*d=x;true},None=>false});
+            std::hint::black_box(live);cpu_live.push(start.elapsed().as_micros());
+        }
+        cpu_old.sort_unstable();cpu_new.sort_unstable();cpu_live.sort_unstable();
+        total_before+=before;total_after+=live_after;
+        println!("MESHLET_SCENE {} before_tris={} after_tris={} old_draws={} new_draws={} old_cpu_us={} new_cpu_us={} clusters={} bytes={} stats={:?} live_tris={} live_draws={} live_cpu_us={} live_stats={:?}",view.name,before,after,baseline.len(),result.len(),cpu_old[6],cpu_new[6],idx.count(),idx.bytes(),stats,live_after,live.len(),cpu_live[6],live_stats);
+        if matches!(i,0|2|6|7|8|11){
+            let begin=Instant::now();let cpu=planes.commands(&sample);let cpu_us=begin.elapsed().as_micros();
+            let begin=Instant::now();let gpu=compute.dispatch(&planes,&sample)?;let gpu_wall=begin.elapsed().as_micros();
+            assert_eq!(cpu,gpu,"CPU/compute cluster identity mismatch {}",view.name);
+            println!("MESHLET_COMPUTE {} count={} cpu_us={} gpu_kernel_ns={:?} gpu_sync_wall_us={} same=true",view.name,sample.len(),cpu_us,compute.last_compute_ns(),gpu_wall);
+        }
+    }
+    println!("MESHLET_TOTAL before_tris={total_before} after_tris={total_after}");
+    Ok(())
+}

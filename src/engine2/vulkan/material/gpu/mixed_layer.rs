@@ -12,7 +12,7 @@ pub(in crate::engine2::vulkan::material) struct MixedInput<'b, 'a> {
 struct Draws { commands: Vec<DrawCommand> }
 impl Draws {
     fn prepare(&mut self, mesh:&GpuMesh<'_>, ranges:&[Candidate], vp:Mat4) {
-        self.commands = compact_mesh_commands(mesh,ranges,vp);
+        self.commands = compact_meshlet_commands(mesh,ranges,vp);
     }
     unsafe fn draw(&self, ctx:&Context, cmd:vk::CommandBuffer, mesh:&GpuMesh<'_>) {
         draw_compact(&ctx.device,cmd,mesh,&self.commands);

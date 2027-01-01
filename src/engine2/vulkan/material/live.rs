@@ -522,6 +522,8 @@ impl<'a> LiveRenderer<'a> {
         let mut report = std::mem::take(&mut self.profile).report();
         let d=self.vk.draw_summary;
         report+=&format!(" main_source_commands={} main_draws={} main_triangles={} solid_triangles={} specialized_triangles={}",d.source_commands,d.emitted_commands,d.triangles,d.solid_triangles,d.specialized_triangles);
+        #[cfg(feature="software-meshlets")]
+        {report+=&format!(" meshlet_count={} meshlet_bytes={} meshlet_tested={} meshlet_rejected={} meshlet_removed_triangles={} meshlet_extra_ranges={} material_draw_us={}",d.meshlet_count,d.meshlet_bytes,d.meshlets.tested,d.meshlets.rejected,d.meshlets.removed_triangles,d.meshlets.extra_ranges,d.material_draw_us);}
         if let Some(city) = &self.city {
             let s = city.stats();
             report+=&format!(" city_batches={} city_added={} city_evicted={} city_upload_bytes={} city_growths={} city_resident={} city_resident_bytes={} city_capacity_bytes={} prefetch_hits={} sync_builds={} prefetch_requested={} prefetch_ready_bytes={}",s.batches,s.added,s.evicted,s.uploaded_bytes,s.growths,s.resident_sectors,s.resident_bytes,s.capacity_bytes,s.prefetch_hits,s.sync_builds,s.prefetch_requested,s.prefetch_ready_bytes);
@@ -806,7 +808,7 @@ pub fn capture_loading_scenes(output:&std::path::Path)->LabResult<()>{
         for row in pixels.chunks_exact(w as usize*4).rev(){
             file.write_all(&row.chunks_exact(4).flat_map(|p|p[..3].iter().copied()).collect::<Vec<_>>()).map_err(err)?;
         }
-        println!("LOADING_CAPTURE {name} {w}x{h} HUD=false camera={eye:?} car={:?}",game.car.pos);
+        println!("LOADING_CAPTURE {name} {w}x{h} HUD=false camera={eye:?} car={:?} DRAWS={:?}",game.car.pos,live.vk.draw_summary);
     }
     Ok(())
 }
