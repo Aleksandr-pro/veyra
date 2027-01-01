@@ -544,3 +544,22 @@ mod warehouse_port_tests{
         eprintln!("Port: {buildings} warehouse lots, max per lot {:?} vertices, {} fixture positions",max,lamps.len());
     }
 }
+
+#[cfg(all(test,feature="city-life"))]
+mod frontage_regression {
+    use super::*;
+    #[test]
+    fn storefront_and_canopies_never_escape_their_actual_city_block(){
+        for id in 0..196 {
+            let s=address(id);
+            if !matches!(s.district,District::Core|District::Retail|District::Residential){continue;}
+            let mut m=Mesh::default();buildings(&s,2,&mut m);
+            let limit=BLOCK*0.5;
+            for v in &m.0{
+                let xz=Vec3::from(v.p).xz();
+                assert!((xz-s.center).abs().cmple(limit).all(),
+                    "city block {id}, vertex {xz:?}, centre {:?}: geometry crossed the adjacent road",s.center);
+            }
+        }
+    }
+}
