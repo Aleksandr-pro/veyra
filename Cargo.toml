@@ -1,6 +1,6 @@
 [package]
 name = "veyra"
-version = "0.9.10"
+version = "0.9.11"
 edition = "2021"
 rust-version = "1.85"
 publish = false
@@ -9,11 +9,11 @@ publish = false
 crate-type = ["cdylib","rlib"]
 
 [features]
-default = ["npc-test"]
+default = ["npc-test", "city-life"]
 asset-baker = []
 # Pedestrian crowd system, enabled by default since stable 0.9.10.
 npc-test = ["vulkan-lab"]
-# Opt-in test build of modern street frontage; stable default unchanged.
+# Modern street frontage, enabled by default since stable 0.9.11.
 city-life = ["npc-test"]
 engine-probe = []
 opaque-early-z = []
