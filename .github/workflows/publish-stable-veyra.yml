@@ -81,6 +81,25 @@ jobs:
         run: |
           rustup toolchain install 1.85.1 --profile minimal --target aarch64-linux-android
           rustup override set 1.85.1
+      - name: Prepare licensed Huracan recordings privately
+        working-directory: game
+        run: |
+          set -euo pipefail
+          umask 077
+          # GDC 2019 game-only license: no raw/derived asset is cached, committed or uploaded.
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg python3-venv
+          bank_dir="$RUNNER_TEMP/veyra-recorded-v10"
+          mkdir -p "$bank_dir"
+          python3 -m venv "$bank_dir/venv"
+          "$bank_dir/venv/bin/python" -m pip install --no-cache-dir --only-binary=:all: numpy==2.3.5 scipy==1.17.0
+          grep -Fx 'recorded-v10 = []' Cargo.toml
+          PYTHON="$bank_dir/venv/bin/python" bash tools/fetch_recorded_v10_bank.sh "$bank_dir/bank.pcm"
+          test -s "$bank_dir/bank.pcm"
+          echo "VEYRA_RECORDED_V10_BANK=$bank_dir/bank.pcm" >> "$GITHUB_ENV"
+          ffmpeg -version | sed -n '1p'
+          "$bank_dir/venv/bin/python" -c 'import numpy, scipy; print("numpy", numpy.__version__, "scipy", scipy.__version__)'
+          sha256sum "$bank_dir/bank.pcm"
       - name: Verify game, updater policy and release manifest
         working-directory: game
         run: |
@@ -96,12 +115,12 @@ jobs:
           test -n "$icd"
           export VK_ICD_FILENAMES="$icd"
           vulkaninfo --summary
-          cargo test --locked --release -- --test-threads=2 --nocapture
+          cargo test --locked --release --features recorded-v10 -- --test-threads=2 --nocapture
           mkdir -p "$RUNNER_TEMP/update-test"
           javac -d "$RUNNER_TEMP/update-test" android/src/kz/veyra/app/UpdatePolicy.java android/tests/UpdatePolicyTest.java
           java -cp "$RUNNER_TEMP/update-test" kz.veyra.app.UpdatePolicyTest
           python3 tools/test_update_manifest.py
-          cargo build --locked --release --example capture
+          cargo build --locked --release --features recorded-v10 --example capture
           target/release/examples/capture 1040 520 pause
           target/release/examples/capture 1040 520 meridian-crane
           target/release/examples/capture 1040 520 meridian-crane-detail
@@ -143,7 +162,7 @@ jobs:
           fi
           export ANDROID_NDK_HOME="$ndk"
           export CARGO_TARGET_DIR="$PWD/target/android-build"
-          VEYRA_COMPRESSED_NATIVE=1 bash tools/android.sh
+          VEYRA_COMPRESSED_NATIVE=1 VEYRA_EXTRA_FEATURES=recorded-v10 bash tools/android.sh
           out="$RUNNER_TEMP/veyra-release"
           mkdir -p "$out"
           cp "$CARGO_TARGET_DIR/android/veyra-arm64.apk" "$out/VEYRA-arm64.apk"
@@ -155,6 +174,16 @@ jobs:
           "$sdk/build-tools/35.0.0/zipalign" -c -P 16 4 "$out/VEYRA-arm64.apk"
           unzip -tq "$out/VEYRA-arm64.apk"
           unzip -Z1 "$out/VEYRA-arm64.apk" | grep -Fx classes.dex
+          python3 - <<'PY'
+          import os, zipfile
+          from pathlib import Path
+          bank=Path(os.environ["VEYRA_RECORDED_V10_BANK"]).read_bytes()
+          assert bank[:8]==b"VEYRV10R" and len(bank)>100000
+          with zipfile.ZipFile(Path(os.environ["RUNNER_TEMP"])/"veyra-release/VEYRA-arm64.apk") as apk:
+              assert "assets/Huracan-recordings-ATTRIBUTION.md" in apk.namelist()
+              assert bank in apk.read("lib/arm64-v8a/libveyra.so"), "Recorded V10 bank missing from signed APK"
+          print("Verified exact prepared Huracan recording bank within finished native APK.")
+          PY
           python3 tools/make_update_manifest.py --manifest android/AndroidManifest.xml --apk "$out/VEYRA-arm64.apk" --cert-sha256 "$EXPECTED_CERT" --output "$out/VEYRA-update.json"
           cd "$out"
           sha256sum VEYRA-arm64.apk > SHA256SUMS
@@ -170,3 +199,10 @@ jobs:
           gh release create "$tag" VEYRA-arm64.apk VEYRA-update.json SHA256SUMS --repo Aleksandr-pro/veyra --target "$SOURCE_SHA" --draft --title "VEYRA $VERSION_NAME — Stable update" --notes "Stable Android 8+ ARM64 package, persistent signing and in-app update checks. Existing stable app updates in place; preview package installs separately. APK size, SHA-256, package and signing certificate verified. See source documentation for changes."
           gh release edit "$tag" --repo Aleksandr-pro/veyra --draft=false --latest
           gh release view "$tag" --repo Aleksandr-pro/veyra --json url,isDraft,assets
+      - name: Remove private recording build inputs
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/veyra-recorded-v10"
+          # Native build intermediates contain the embedded bank. They are not
+          # uploaded or cached, and are removed from this ephemeral CI runner.
+          rm -rf game/target
