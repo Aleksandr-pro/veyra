@@ -745,6 +745,102 @@ pub fn verify_live_runtime() -> LabResult<()> {
     Ok(())
 }
 
+/// Reproducible, HUD-free source photography for the Android loading
+/// screen. Uses the already-shipped world, cars, actual Vulkan materials,
+/// shadows, planar reflections and final composition; no image generator,
+/// replacement models, text or controls.
+#[cfg(target_os="linux")]
+pub fn capture_loading_scenes(output:&std::path::Path)->LabResult<()>{
+    use std::io::Write;
+    let ctx=Context::headless_present()?;
+    let mut game=crate::Game::new();game.quality=2;game.scale=1.;
+    let(w,h)=(1440,810);
+    let mut live=LiveRenderer::new(&ctx,&mut game,w,h)?;
+    std::fs::create_dir_all(output).map_err(err)?;
+    let specs=[
+        ("coast",crate::road::START,0.,crate::physics::Vehicle::Panther,Family::Summer,3,8.5,-4.5,2.55),
+        ("coast-bridge",glam::vec2(236.,152.),0.,crate::physics::Vehicle::Panther,Family::Summer,3,10.,-5.8,3.4),
+        ("meridian",glam::vec2(247.,-2050.),0.,crate::physics::Vehicle::Panther,Family::City,4,8.5,-4.6,2.25),
+        ("meridian-rain",glam::vec2(106.,-2160.),0.,crate::physics::Vehicle::X6,Family::City,5,9.5,-4.8,3.0),
+        ("taiga",glam::vec2(1479.,201.),1.57,crate::physics::Vehicle::X6,Family::Summer,2,10.,-6.,4.8),
+        ("village-bridge",glam::vec2(390.,175.),1.57,crate::physics::Vehicle::X6,Family::Summer,3,10.,-5.8,3.1),
+    ];
+    for (name,pos,yaw,model,family,climate,back,side,height) in specs{
+        let pos=if family==Family::City{pos}else{game.world.nearest(pos).pos};
+        game.place_car(pos,yaw,model);
+        game.climate.preset(climate);
+        game.world.traffic.tick(game.car.pos,game.car.ride.height,game.clock,1./60.);
+        let (base,s)=actors::live_snapshot(&game,family,w,h,&live.parked);
+        let forward=crate::road::forward(game.car.yaw);let right=crate::road::right(forward);
+        let y=game.car.ride.height;
+        let eye=crate::road::lift(game.car.pos-forward*back+right*side,y+height);
+        let look=crate::road::lift(game.car.pos+forward*6.,y+1.1);
+        let mut view=View::new(family,name,eye,look,w,h);
+        view.live_climate=base.live_climate;view.climate=base.climate;view.clock=base.clock;view.wet=base.wet;
+        let mut arena=gpu::CityArena::with_prefetch();
+        let city_frame=if family==Family::City{Some(live.vk.stream_city(&mut arena,view.eye)?)}else{None};
+        let city_candidates=city_frame.as_ref().map(|f|f.visible_opaque(view));
+        let world_ranges=world_candidates(&live.prepared,view,false);
+        let world_shadows=world_candidates(&live.prepared,view,true);
+        let (mesh,candidates,shadows,distances)=if let Some(ref frame)=city_frame{
+            live.vk.set_city_glass(frame.glass.clone());
+            (arena.mesh()?,city_candidates.as_ref().unwrap().as_slice(),frame.ranges.as_slice(),frame.distances.as_slice())
+        }else{
+            live.vk.set_city_glass(vec![]);
+            (&live.common,world_ranges.as_slice(),world_shadows.as_slice(),&[][..])
+        };
+        let plan=FramePlan::for_car(&game.world,&live.prepared,&live.surfaces,view,
+            city_frame.as_ref().map_or(candidates,|f|f.ranges.as_slice()),distances,Some(&s.car));
+        let actors=ActorPasses::new(&plan,&s,&live.geometry);
+        live.vk.set_grass(&live.grass.frame(&plan))?;
+        live.vk.set_particles(&live.effects.frame(&plan))?;
+        live.vk.set_decals(&DecalFrame::from_game(&game,&plan))?;
+        let final_frame=FinalFrame::from_game_live(&game,&plan,(w,h),(w,h),true,false);
+        assert!(!final_frame.draw_hud,"loading source must not draw driving HUD");
+        live.vk.set_final(&final_frame)?;
+        let pixels=live.vk.render_actor_frame(mesh,candidates,shadows,&plan,&actors,true)?;
+        let mut file=std::fs::File::create(output.join(format!("{name}.ppm"))).map_err(err)?;
+        write!(file,"P6\n{w} {h}\n255\n").map_err(err)?;
+        for row in pixels.chunks_exact(w as usize*4).rev(){
+            file.write_all(&row.chunks_exact(4).flat_map(|p|p[..3].iter().copied()).collect::<Vec<_>>()).map_err(err)?;
+        }
+        println!("LOADING_CAPTURE {name} {w}x{h} HUD=false camera={eye:?} car={:?}",game.car.pos);
+    }
+    Ok(())
+}
+
+/// Startup state with actual native WSI first frame, then actual original
+/// GLES fallback swap. The Java UI uses the same stage IDs.
+#[cfg(target_os="linux")]
+pub fn verify_loading_startup(output:&std::path::Path)->LabResult<()>{
+    use crate::startup::{Startup,Stage,Frame};
+    std::fs::create_dir_all(output).map_err(err)?;
+    {
+        let mut progress=Startup::default();assert_eq!(progress.stage(Stage::World),Some(Stage::World));
+        let mut game=crate::Game::new();progress.stage(Stage::Renderer);
+        let ctx=Context::headless_present()?;
+        let mut live=LiveRenderer::new(&ctx,&mut game,WIDTH,HEIGHT)?;
+        progress.stage(Stage::FirstFrame);
+        for _ in 0..180{
+            let frame=live.step(&mut game,0.)?;
+            let outcome=if matches!(frame,FrameOutcome::Presented{..}){Frame::Presented}else{Frame::Deferred};
+            if let Some(stage)=progress.frame(outcome){assert_eq!(stage,Stage::Ready);break;}
+            assert!(!progress.ready());
+        }
+        if !progress.ready(){return Err("startup never reached real Vulkan presentation".into());}
+        for _ in 0..180{
+            if live.presenter.wait_renderer_ready()?{break;}
+        }
+        let pixels=live.vk.read_presented_output()?;
+        write_ppm(&output.join("first-frame-vulkan.ppm"),&pixels)?;
+        assert_eq!(progress.stage(Stage::Renderer),None);
+        live.suspend()?;
+        println!("PASS startup Vulkan NativeActivity renderer first real WSI presentation");
+    }
+    std::env::set_var("EGL_PLATFORM","surfaceless");
+    gles::verify_loading_fallback(output)
+}
+
 /// Android quality-switch regression on the production material renderer
 /// and native WSI. Deliberately exercises the actual pause-menu hit box.
 #[cfg(target_os="linux")]

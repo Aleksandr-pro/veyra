@@ -309,12 +309,13 @@ enum WindowBackend {
     Vulkan(crate::engine2::vulkan::material::AndroidWindow,LiveFrameStats),
 }
 impl WindowBackend {
-    unsafe fn draw(&mut self,game:&mut Game,_window:Handle,dt:f32)->bool{
+    unsafe fn draw(&mut self,game:&mut Game,_window:Handle,dt:f32)->crate::startup::Frame{
+        use crate::startup::Frame;
         match self {
             Self::Gles(egl)=>{
                 #[cfg(feature="android-vulkan-live")]
                 {game.vulkan_stats=None;game.engine2_fallback=true;}
-                egl.draw(game,dt)
+                if egl.draw(game,dt){Frame::Presented}else{Frame::Failed}
             },
             #[cfg(feature="android-vulkan-live")]
             Self::Vulkan(vk,stats)=>{
@@ -331,9 +332,9 @@ impl WindowBackend {
                                 __android_log_write(4,c"VeyraVulkanGpu".as_ptr(),line.as_ptr());
                             }
                         }
-                        true
+                        if matches!(outcome,crate::engine2::vulkan::wsi::FrameOutcome::Presented{..}){Frame::Presented}else{Frame::Deferred}
                     },
-                    Err(e)=>{error(&format!("Vulkan live backend failed: {e}"));false}
+                    Err(e)=>{error(&format!("Vulkan live backend failed: {e}"));Frame::Failed}
                 }
             }
         }
@@ -440,6 +441,10 @@ unsafe fn render_loop(
     haptics: Option<haptics::Haptics>,
     settings_path: Option<PathBuf>,
 ) {
+    use crate::startup::{Startup,Stage,Frame};
+    let mut startup=Startup::default();
+    let notify=|stage:Option<Stage>|{if let (Some(stage),Some(bridge))=(stage,haptics.as_ref()){bridge.loading_stage(stage as i32);}};
+    notify(startup.stage(Stage::World));
     let mut game = Game::new();
     if let Some(p) = settings_path
         .as_deref()
@@ -518,7 +523,9 @@ unsafe fn render_loop(
         }
         let active = resumed && focused && !window.is_null();
         if !queue.is_null() && event == 1 {
-            dispatch(&mut game, queue, active);
+            // Keep finishing input events during loading; prevent accidental
+            // invisible gameplay taps until the first frame really presented.
+            dispatch(&mut game, queue, active&&startup.ready());
         }
         if game.take_update_request() {
             if let Some(bridge) = &haptics {
@@ -562,6 +569,7 @@ unsafe fn render_loop(
                 }
                 #[cfg(feature="android-vulkan-live")]
                 if !vulkan_failed {
+                    notify(startup.stage(Stage::Renderer));
                     let w=ANativeWindow_getWidth(window).max(0) as u32;
                     let h=ANativeWindow_getHeight(window).max(0) as u32;
                     if w>0&&h>0{
@@ -573,9 +581,9 @@ unsafe fn render_loop(
                 }
                 if egl.is_none(){
                     #[cfg(feature="android-vulkan-live")]
-                    if vulkan_failed {egl=Egl::open(window,&mut game).map(WindowBackend::Gles);}
+                    if vulkan_failed {notify(startup.stage(Stage::Fallback));egl=Egl::open(window,&mut game).map(WindowBackend::Gles);}
                     #[cfg(not(feature="android-vulkan-live"))]
-                    {egl=Egl::open(window,&mut game).map(WindowBackend::Gles);}
+                    {notify(startup.stage(Stage::Renderer));egl=Egl::open(window,&mut game).map(WindowBackend::Gles);}
                 }
             }
             timeout = 250; // Back off if Android temporarily has no drawable.
@@ -604,7 +612,10 @@ unsafe fn render_loop(
                 let dt = last
                     .replace(now)
                     .map_or(0.0, |t| now.duration_since(t).as_secs_f32());
-                if surface.draw(&mut game, window, dt) {
+                notify(startup.stage(Stage::FirstFrame));
+                let frame=surface.draw(&mut game,window,dt);
+                notify(startup.frame(frame));
+                if frame!=Frame::Failed {
                     let pulse = std::mem::take(&mut game.motion.pulse);
                     if pulse > 0 && !game.paused && game.vibration {
                         if let Some(v) = &haptics {

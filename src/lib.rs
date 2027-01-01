@@ -9,6 +9,8 @@ mod workshop;
 mod gl;
 mod hud;
 mod ui_layout;
+#[cfg(any(target_os="android",test,feature="vulkan-lab"))]
+mod startup;
 mod huracan;
 mod suv;
 mod materials;

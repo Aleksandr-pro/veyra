@@ -13,6 +13,7 @@ extern "C" {
     fn eglCreatePbufferSurface(d: Ptr, c: Ptr, a: *const i32) -> Ptr;
     fn eglCreateContext(d: Ptr, c: Ptr, s: Ptr, a: *const i32) -> Ptr;
     fn eglMakeCurrent(d: Ptr, r: Ptr, w: Ptr, c: Ptr) -> i32;
+    fn eglSwapBuffers(d:Ptr,s:Ptr)->i32;
     fn eglDestroyContext(d: Ptr, c: Ptr) -> i32;
     fn eglDestroySurface(d: Ptr, s: Ptr) -> i32;
     fn eglTerminate(d: Ptr) -> i32;
@@ -915,4 +916,31 @@ impl FinalReference {
             Ok(bytes)
         }
     }
+}
+
+/// Exercise the original production GLES renderer and its first successful
+/// swap (not the material reference renderer). On Android, the same startup
+/// protocol is driven by WindowBackend::Gles::draw.
+pub(super) fn verify_loading_fallback(output:&std::path::Path)->LabResult<()>{
+    use crate::startup::{Startup,Stage,Frame};
+    use std::io::Write;
+    let mut flow=Startup::default();flow.stage(Stage::World);
+    let mut game=crate::Game::new();
+    flow.stage(Stage::Renderer);flow.stage(Stage::FirstFrame);
+    assert_eq!(flow.frame(Frame::Failed),None);
+    flow.stage(Stage::Fallback);
+    let egl=Egl::new()?;
+    let mut renderer=crate::Renderer::new();
+    flow.stage(Stage::FirstFrame);
+    game.frame(&mut renderer,WIDTH,HEIGHT,0.);
+    let mut pixels=vec![0u8;(WIDTH*HEIGHT*4)as usize];
+    unsafe{glFinish();glReadPixels(0,0,WIDTH as i32,HEIGHT as i32,0x1908,0x1401,pixels.as_mut_ptr());
+        if glGetError()!=0||eglSwapBuffers(egl.d,egl.s)==0{return Err("GLES first swap failed".into());}}
+    assert_eq!(flow.frame(Frame::Presented),Some(Stage::Ready));
+    let mut f=std::fs::File::create(output.join("first-frame-gles.ppm")).map_err(err)?;
+    write!(f,"P6\n{WIDTH} {HEIGHT}\n255\n").map_err(err)?;
+    for row in pixels.chunks_exact(WIDTH as usize*4).rev(){f.write_all(&row.chunks_exact(4).flat_map(|p|p[..3].iter().copied()).collect::<Vec<_>>()).map_err(err)?;}
+    drop(renderer);drop(egl);
+    println!("PASS startup GLES production first visible swap; fallback did not dismiss before swap");
+    Ok(())
 }

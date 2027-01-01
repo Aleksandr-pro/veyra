@@ -17,6 +17,8 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
 
 import org.json.JSONObject;
 import java.io.*;
@@ -39,6 +41,8 @@ public final class VeyraActivity extends NativeActivity {
     private volatile boolean resumed, destroyed;
     private volatile AtomicBoolean cancellation;
     private AlertDialog dialog;
+    private CinematicLoading loading;
+    private boolean startupPresented;
     private UpdatePolicy ready;
     private boolean permissionPending;
     private final Runnable automatic = () -> {
@@ -52,13 +56,38 @@ public final class VeyraActivity extends NativeActivity {
     @Override protected void onCreate(Bundle state) { super.onCreate(state); }
     @Override protected void onResume() {
         super.onResume();resumed=true;
+        if(loading!=null)loading.setActive(true);
         ui.removeCallbacks(automatic);ui.postDelayed(automatic,3500L);
     }
-    @Override protected void onPause(){resumed=false;ui.removeCallbacks(automatic);super.onPause();}
+    @Override protected void onPause(){resumed=false;if(loading!=null)loading.setActive(false);ui.removeCallbacks(automatic);super.onPause();}
     @Override protected void onDestroy(){
-        destroyed=true;ui.removeCallbacksAndMessages(null);
+        destroyed=true;ui.removeCallbacksAndMessages(null);dismissLoading();
         AtomicBoolean c=cancellation;if(c!=null)c.set(true);
         worker.shutdownNow();closeDialog();super.onDestroy();
+    }
+    /** Native worker stage. No timer can dismiss the loading overlay:
+     * READY is sent only after the Vulkan present / GLES swap succeeded.
+     * The overlay is installed only after JNI actually reports startup,
+     * so an unavailable bridge cannot leave opaque UI covering the game. */
+    public void onNativeLoadingStage(int stage){
+        runOnUiThread(()->{
+            if(destroyed||startupPresented)return;
+            if(stage==5){startupPresented=true;dismissLoading();return;}
+            if(stage<1||stage>4)return;
+            if(loading==null){
+                loading=new CinematicLoading(this);
+                getWindow().addContentView(loading,new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
+                loading.setActive(resumed);
+            }
+            loading.setStage(stage);
+        });
+    }
+    private void dismissLoading(){
+        CinematicLoading old=loading;loading=null;
+        if(old==null)return;
+        old.close();
+        if(old.getParent() instanceof ViewGroup)((ViewGroup)old.getParent()).removeView(old);
     }
     private boolean alive(){return resumed&&!destroyed&&!isFinishing();}
     /** Called by the Rust render worker; Android UI only runs on main thread. */
