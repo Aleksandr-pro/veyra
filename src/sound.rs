@@ -2,7 +2,11 @@
 // The mixer owns its oscillator state. The game only writes atomic parameters.
 use crate::{physics::Car, road::Material};
 use std::sync::atomic::{AtomicU32, Ordering};
+#[cfg(not(feature="recorded-v10"))]
 #[path="sound_v10.rs"]
+mod v10;
+#[cfg(feature="recorded-v10")]
+#[path="sound_v10_recorded.rs"]
 mod v10;
 static ENGINE:AtomicU32=AtomicU32::new(0);
 static RPM: AtomicU32 = AtomicU32::new(930);

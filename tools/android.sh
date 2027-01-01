@@ -80,6 +80,9 @@ cp "$root/assets/meridian/ATTRIBUTION.md" "$tmp/credits/Meridian-ATTRIBUTION.md"
 if [[ -f "$root/assets/pedestrians/ATTRIBUTION.md" ]]; then cp "$root/assets/pedestrians/ATTRIBUTION.md" "$tmp/credits/Pedestrians-ATTRIBUTION.md"; fi
 cp "$root/assets/miniz-oxide-LICENSE.txt" "$tmp/credits/"
 cp "$root/assets/adler2-LICENSE.txt" "$tmp/credits/"
+if [[ ",${VEYRA_EXTRA_FEATURES:-}," == *",recorded-v10,"* ]]; then
+    cp "$root/docs/RECORDED_V10.md" "$tmp/credits/Huracan-recordings-ATTRIBUTION.md"
+fi
 manifest="$root/android/AndroidManifest.xml"
 apk_name=veyra-arm64.apk
 # Alternate package for testing alongside an existing alpha with a different signer.

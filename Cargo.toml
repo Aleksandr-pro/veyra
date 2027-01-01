@@ -11,6 +11,8 @@ crate-type = ["cdylib","rlib"]
 [features]
 default = ["npc-test", "city-life", "meridian-greenway", "meridian-transit"]
 asset-baker = []
+# Optional licensed game-only bank; strictly local generated asset, never in source.
+recorded-v10 = []
 # Pedestrian crowd system, enabled by default since stable 0.9.10.
 npc-test = ["vulkan-lab"]
 # Modern street frontage, enabled by default since stable 0.9.11.
