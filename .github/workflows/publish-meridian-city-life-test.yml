@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      SOURCE_SHA: "3ccc2dcb019592e7ef67f29c4837d57b11f6baed"
+      SOURCE_SHA: "09f5dc8b57f3c9cfdc7aedb44faea78809d851a4"
       LIBGL_ALWAYS_SOFTWARE: "1"
       LP_NUM_THREADS: "4"
       CARGO_PROFILE_RELEASE_LTO: "off"
@@ -28,7 +28,7 @@ jobs:
           git -C game fetch --depth=1 origin "$SOURCE_SHA"
           git -C game checkout --detach FETCH_HEAD
           test "$(git -C game rev-parse HEAD)" = "$SOURCE_SHA"
-          test "$(git -C game rev-parse HEAD^{tree})" = "d53bfe622ac0934d24922209fbed9b0d9697f48c"
+          test "$(git -C game rev-parse HEAD^{tree})" = "dc9d2ef6a0f5b71e418e1116b5bfa0b1e58dccba"
       - name: Test game and native Vulkan
         working-directory: game
         run: |
@@ -57,12 +57,12 @@ jobs:
           export ANDROID_NDK_HOME="$ndk"
           export CARGO_TARGET_DIR="$PWD/target/android-build"
           export XDG_CONFIG_HOME="$RUNNER_TEMP/veyra-test-config"
-          VEYRA_EXTRA_FEATURES=city-life VEYRA_SIDE_BY_SIDE=1 VEYRA_COMPRESSED_NATIVE=1 VEYRA_DEVICE_TEST_ID=a15_citylife_public_20270101 VEYRA_DEVICE_TEST_LABEL="VEYRA City Life Public Test" VEYRA_COMPILED_CITY=0 bash tools/android.sh
+          VEYRA_EXTRA_FEATURES=city-life VEYRA_SIDE_BY_SIDE=1 VEYRA_COMPRESSED_NATIVE=1 VEYRA_DEVICE_TEST_ID=a15_citylife_fix_20270101 VEYRA_DEVICE_TEST_LABEL="VEYRA City Life Fix Test" VEYRA_COMPILED_CITY=0 bash tools/android.sh
           mkdir -p "$RUNNER_TEMP/veyra-test-release"
           apk="$RUNNER_TEMP/veyra-test-release/VEYRA-City-Life-Test.apk"
           cp "$CARGO_TARGET_DIR/android/veyra-engine2-device-test-arm64.apk" "$apk"
           "$sdk/build-tools/35.0.0/aapt2" dump badging "$apk" | tee "$RUNNER_TEMP/badging.txt"
-          grep -F "name='kz.veyra.drive.preview.v0910_a15_citylife_public_20270101' versionCode='48' versionName='0.9.10'" "$RUNNER_TEMP/badging.txt"
+          grep -F "name='kz.veyra.drive.preview.v0910_a15_citylife_fix_20270101' versionCode='48' versionName='0.9.10'" "$RUNNER_TEMP/badging.txt"
           "$sdk/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk"
           "$sdk/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
           unzip -tq "$apk"
@@ -76,4 +76,4 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/veyra-test-release"
           sha256sum -c SHA256SUMS
-          gh release create veyra-city-life-test-20270101 VEYRA-City-Life-Test.apk SHA256SUMS --repo Aleksandr-pro/veyra --target "$SOURCE_SHA" --prerelease --latest=false --title "VEYRA City Life Test — Meridian" --notes "Experimental Android ARM64 test from the 0.9.10 base. 496 frontage plazas, 248 intersection gardens, modern canopies and additional NPC gathering points. Separate install and test signing; no stable update manifest. GPU workload measured in software Vulkan only; Galaxy A15 FPS requires device testing."
+          gh release create veyra-city-life-test-fix-20270101 VEYRA-City-Life-Test.apk SHA256SUMS --repo Aleksandr-pro/veyra --target "$SOURCE_SHA" --prerelease --latest=false --title "VEYRA City Life Test — Canopy Hotfix" --notes "Experimental Android ARM64 test hotfix from the 0.9.10 base. Corrects storefront canopy support geometry; every city facade is checked to remain within its block. 496 frontage plazas, 248 intersection gardens, modern canopies and additional NPC gathering points. Separate install and test signing; no stable update manifest. GPU workload measured in software Vulkan only; Galaxy A15 FPS requires device testing."
