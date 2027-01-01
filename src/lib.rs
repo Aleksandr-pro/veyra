@@ -712,6 +712,7 @@ impl Game {
             }
         }
         self.advance_with(dt, after_tick);
+        self.audio.set_listener(self.camera,self.orbit);
         self.audio.update(
             &self.car,
             self.paused || self.muted,

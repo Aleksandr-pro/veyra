@@ -2,6 +2,8 @@
 // The mixer owns its oscillator state. The game only writes atomic parameters.
 use crate::{physics::Car, road::Material};
 use std::sync::atomic::{AtomicU32, Ordering};
+#[path="sound_v10.rs"]
+mod v10;
 static ENGINE:AtomicU32=AtomicU32::new(0);
 static RPM: AtomicU32 = AtomicU32::new(930);
 static LOAD: AtomicU32 = AtomicU32::new(0);
@@ -12,6 +14,7 @@ static DRIVE: AtomicU32 = AtomicU32::new(0);
 static SPEED: AtomicU32 = AtomicU32::new(0);
 static HIT: AtomicU32 = AtomicU32::new(0);
 static VOLUME: AtomicU32 = AtomicU32::new(0);
+static LISTENER: AtomicU32 = AtomicU32::new(0);
 pub struct Audio {
     #[cfg(target_os = "android")]
     native: Option<native::Stream>,
@@ -42,6 +45,12 @@ impl Audio {
             self.native = None;
             self.retry = 0;
         }
+    }
+    /// Listener type and orbit are used only by the Panther V10 model.
+    pub fn set_listener(&mut self, view:i32, orbit:f32){
+        let a=if orbit.is_finite(){orbit.clamp(-std::f32::consts::PI,std::f32::consts::PI)}else{0.};
+        let q=(a*1000.)as i16;
+        LISTENER.store(view.clamp(0,3)as u32|((q as u16 as u32)<<8),Ordering::Relaxed);
     }
     pub fn update(&mut self, car: &Car, silent: bool, cabin: bool, wet: bool) {
         if silent {
@@ -248,7 +257,7 @@ fn noise(seed: &mut u32) -> f32 {
 }
 
 pub struct Synth {
-    voices: Voices,
+    premium:v10::Premium,
     v8:Voices,
     phase: f32,
     pulse_cell: u32,
@@ -300,7 +309,7 @@ pub struct Synth {
 impl Default for Synth {
     fn default() -> Self {
         Self {
-            voices: Voices::new(false),v8:Voices::new(true), phase: 0., pulse_cell: 0, pulse_gain: 1.,
+            premium:v10::Premium::default(),v8:Voices::new(true), phase: 0., pulse_cell: 0, pulse_gain: 1.,
             pulse_target: 1., rpm: 930., gas: 0., pedal: 0.,
             lift: 0., cut: 0., rumble: 0., cabin: 0., cabin_filter: 0.,
             cabin_low: 0., slow: 0., body: 0., mid: 0., bright: 0.,
@@ -330,7 +339,7 @@ impl Synth {
             return;
         }
         let suv=ENGINE.load(Ordering::Relaxed)==1;
-        let rpm = (RPM.load(Ordering::Relaxed) as f32).clamp(if suv{750.}else{850.},if suv{7100.}else{8400.});
+        let rpm = (RPM.load(Ordering::Relaxed) as f32).clamp(if suv{750.}else{850.},if suv{7100.}else{8500.});
         let load = (LOAD.load(Ordering::Relaxed) as f32 * 0.001).min(1.);
         let surface = SURFACE.load(Ordering::Relaxed);
         let ground = (surface & 255) as f32 / 255.;
@@ -352,6 +361,11 @@ impl Synth {
         let speed = (SPEED.load(Ordering::Relaxed) as f32 * 0.1).min(120.);
         let gain = (VOLUME.load(Ordering::Relaxed) as f32).min(1.);
         let inv_rate = 1. / rate;
+        let listener=LISTENER.load(Ordering::Relaxed);
+        let view=if cabin>0.5{2}else{match listener&3{2=>0,x=>x}};
+        let orbit=((listener>>8)as u16 as i16)as f32*0.001;
+        let premium=if suv{None}else{Some(v10::Block::new(rate,view,orbit))};
+        if !suv{self.premium.inputs(rpm,throttle,cut,load,gain);}
 
         // Once-per-block coefficients. No allocation, lock or I/O in the
         // device callback, with sample-rate independent envelopes/filters.
@@ -371,7 +385,7 @@ impl Synth {
         let bright_a = alpha(5200., rate);
         let grit_a = alpha(2150., rate);
         let side_a = alpha(1350., rate);
-        let cab_a = alpha(990., rate);
+        let cab_a = alpha(if suv{990.}else{1360.}, rate);
         let cab_b = alpha(145., rate);
         let dc_a = 1. - alpha(18., rate);
         let ex_closed_a = alpha(1350., rate);
@@ -401,7 +415,7 @@ impl Synth {
             _ => (71., 0.025, 26.), // masonry: short, heavy thump
         };
         let strike_fade = (-decay / rate).exp();
-        if gain > 0. && cut > self.last_cut + 0.30 && rpm > 3100. {
+        if suv && gain > 0. && cut > self.last_cut + 0.30 && rpm > 3100. {
             self.pop = self.pop.max(0.22 + self.gas * 0.45 + throttle * 0.16);
             self.pop_phase = 0.;
         }
@@ -437,7 +451,11 @@ impl Synth {
             let mid = lp(&mut self.mid, n, mid_a);
             let bright = lp(&mut self.bright, n, bright_a);
             let diff = bright - mid;
-            let rev = if suv{((self.rpm-780.)/6300.).clamp(0.,1.)}else{((self.rpm - 930.) / 7400.).clamp(0., 1.)};
+            let (motor,crack,ind,engine_width)=if let Some(c)=premium.as_ref(){
+                let f=self.premium.tick(c,self.rpm,self.gas,self.pedal,self.cut,slow,n,body,mid,bright);
+                (f.motor,f.crack,f.induction,f.stereo)
+            }else{
+            let rev=((self.rpm-780.)/6300.).clamp(0.,1.);
             let opening = (self.gas * 0.78 + self.pedal * 0.25 + rev * 0.24).clamp(0., 1.);
             let flow = 0.18 + opening * 0.82;
             // Slight pressure irregularity at idle, vanishing toward high
@@ -445,14 +463,13 @@ impl Synth {
             self.phase += self.rpm * (1. + slow * (0.58 - 0.51 * rev)) * inv_rate / 120.;
             if self.phase >= 1. { self.phase -= 1.; }
             let p = self.phase;
-            let voice=if suv{&self.v8}else{&self.voices};
+            let voice=&self.v8;
             let muted=Voices::sample(&voice.closed,p);
             let raw=Voices::sample(&voice.open,p);
             let ind=Voices::sample(&voice.intake,p);
             // Small non-repeating cylinder-pressure differences, smoothed
             // over a millisecond so no digital clicks are introduced.
-            let pair = (p * 5.) as u32;
-            let cell=if suv{(p*8.)as u32}else{pair * 2 + ((p * 5. - pair as f32) >= 0.625) as u32};
+            let cell=(p*8.)as u32;
             if cell != self.pulse_cell {
                 self.pulse_cell = cell;
                 self.pulse_target = 1. + n * (0.16 - self.gas * 0.08);
@@ -492,6 +509,8 @@ impl Synth {
                 self.pop *= pop_decay;
             }
 
+            (motor,crack,ind,(ahead-far)*(0.025+0.04*self.gas))
+            };
             let speed_norm = (self.speed / 57.).clamp(0., 1.35);
             let rolling = (self.speed / 25.).clamp(0., 1.15);
             let road_texture = self.road_band.tick(n, road_band);
@@ -539,7 +558,8 @@ impl Synth {
             let low = lp(&mut self.cabin_low, motor + thud, cab_b);
             // Cabin view lowers the outside wind and highs; low chassis
             // vibration and muffled mid-engine induction remain audible.
-            let inside = filtered * 0.61 + low * 0.24 + ind * self.gas * 0.045 + thud * 0.08;
+            let inside = if suv{filtered * 0.61 + low * 0.24 + ind * self.gas * 0.045 + thud * 0.08}
+                else{filtered*0.64+low*0.31+ind*0.23+thud*0.08};
             let center = outer + (inside - outer) * self.cabin;
             let highpass = center - self.prev_out + dc_a * self.dc;
             self.prev_out = center;
@@ -550,7 +570,7 @@ impl Synth {
             if channels == 2 {
                 let ns = noise(&mut self.side_random);
                 let side = lp(&mut self.side_low, ns, side_a);
-                let width = (1. - self.cabin * 0.65) * ((ahead - far) * (0.025 + 0.04 * self.gas)
+                let width = (1. - self.cabin * 0.65) * (engine_width
                     + side * speed_norm * 0.08 + (ns - side) * slip * 0.025);
                 frame[0] = self.gain * sat(highpass + width);
                 frame[1] = self.gain * sat(highpass - width);
