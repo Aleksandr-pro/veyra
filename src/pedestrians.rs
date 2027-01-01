@@ -54,6 +54,8 @@ fn clear(w:&World,p:Vec2,r:Region)->bool{
     // The authored wall/curb/post geometry is independent of render LOD.
     if w.barriers(p).iter().any(|b|!b.upper&&distance_segment(p,b.a,b.b)<b.radius+0.28){return false;}
     if r==Region::City {
+        #[cfg(feature="meridian-greenway")]
+        if crate::meridian::greenway::pedestrian_walkway(p){return true;}
         w.ground(p)>6.1
     } else {
         let d=w.road_distance(p);
@@ -224,7 +226,18 @@ impl Crowd{
                 }
             }
         }
+        #[cfg(feature="meridian-greenway")]
+        for (a,b,seed) in crate::meridian::greenway::walking_routes(){
+            if safe(w,a,b,Region::City){
+                group=group.wrapping_add(1);
+                c.add(walker(a,b,Region::City,seed,group));
+            }
+        }
         c
+    }
+    #[cfg(feature="meridian-greenway")]
+    pub(crate) fn bicycle_limit(&self)->usize{
+        if !self.enabled{0}else if self.budget.limit<=10{2}else if self.budget.limit<=14{3}else{5}
     }
     fn add(&mut self,mut p:Person){
         // No identical avatars standing next to each other in one group.
@@ -272,6 +285,8 @@ impl Crowd{
                 }
                 let dist=pos.distance(eye.xz()); if dist>RANGE{continue;}
                 let h=match r{Region::City=>6.185,Region::Coast=>road::road_y(pos)+0.145,Region::Village=>w.ground(pos)+0.025};
+                #[cfg(feature="meridian-greenway")]
+                let h=if r==Region::City&&crate::meridian::greenway::pedestrian_walkway(pos){6.077}else{h};
                 let pos=road::lift(pos,h);
                 if !frustum.sphere(pos+Vec3::Y*0.91,1.18){continue;}
 

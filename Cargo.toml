@@ -15,6 +15,8 @@ asset-baker = []
 npc-test = ["vulkan-lab"]
 # Modern street frontage, enabled by default since stable 0.9.11.
 city-life = ["npc-test"]
+# Experimental central viaduct greenway. Stable remains unchanged.
+meridian-greenway = ["city-life"]
 engine-probe = []
 opaque-early-z = []
 # Experimental native Vulkan laboratory; the shipped GLES path stays default.

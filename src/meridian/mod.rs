@@ -15,6 +15,8 @@ mod coast;
 mod harbor;
 mod greenery;
 mod interchange;
+#[cfg(feature="meridian-greenway")]
+pub(crate) mod greenway;
 pub(crate) mod render;
 pub mod sky;
 mod street;
@@ -266,6 +268,8 @@ pub(crate) fn populate(w: &mut World) {
     bridge::solids(w);
     coast::solids(w);
     interchange::solids(w);
+    #[cfg(feature="meridian-greenway")]
+    greenway::solids(w);
 }
 // UVs are stored in the otherwise-unused RGB channels of sign-only
 // vertices. A flat atlas index in B identifies the original graphic.
@@ -353,6 +357,8 @@ fn sector(id: usize, lod: u8) -> Mesh {
     }
     if s.district == District::Interchange {
         interchange::build(&s, lod, &mut m);
+        #[cfg(feature="meridian-greenway")]
+        greenway::build(&s,lod,&mut m);
     } else {
         architecture::buildings(&s, lod, &mut m);
         street::dress(&s, lod, &mut m);

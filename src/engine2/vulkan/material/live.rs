@@ -1420,11 +1420,24 @@ pub fn verify_pedestrian_runtime(output:&std::path::Path)->LabResult<()> {
         let (pos,yaw)=crate::meridian::frontage_preview(i);
         stops.push((name,pos,yaw,Family::City));
     }
+    #[cfg(feature="meridian-greenway")]
+    for (name,pos,yaw) in crate::meridian::greenway::preview_stops(){
+        stops.push((name,pos,yaw,Family::City));
+    }
+    let greenway_only=cfg!(feature="meridian-greenway")&&std::env::var_os("VEYRA_GREENWAY_ONLY").is_some();
+    if greenway_only{stops.retain(|s|s.0.starts_with("greenway-"));}
     let mut active=0;
     for (name,pos,yaw,family) in stops {
         game.place_car(pos,yaw,crate::physics::Vehicle::Panther);
         game.clock=12.;
+        #[cfg(feature="meridian-greenway")]
+        if name=="greenway-wash-night"{game.climate.preset(4);}else if name.starts_with("greenway-"){game.climate.preset(2);}
         let (_view,s)=actors::live_snapshot(&game,family,w,h,&live.parked);
+        #[cfg(feature="meridian-greenway")]
+        if name.starts_with("greenway-"){
+            let bikes=crate::meridian::greenway::riders(_view.eye,&crate::visibility::Frustum::from_matrix(_view.vp),game.clock);
+            println!("GREENWAY_RIDERS {name} {} {:?}",bikes.len(),bikes.iter().map(|b|b.pos).collect::<Vec<_>>());
+        }
         let visible=s.pedestrians.len();
         if name=="taiga"||name=="winter"{assert_eq!(visible,0);}else{active+=visible;}
         println!("CROWD_VISIBLE {name} {visible} {:?}",s.pedestrians.iter().map(|p|(p.pos,p.clip)).collect::<Vec<_>>());
@@ -1476,7 +1489,7 @@ pub fn verify_pedestrian_runtime(output:&std::path::Path)->LabResult<()> {
         write_ppm(&output.join(format!("{name}-without.ppm")),&a)?;
         write_ppm(&output.join(format!("{name}-with.ppm")),&b)?;
     }
-    if active<10{return Err("crowd not visible in live populated locations".into());}
+    if !greenway_only&&active<10{return Err("crowd not visible in live populated locations".into());}
     println!("PASS real Vulkan crowd native presentation and captures");
     Ok(())
 }

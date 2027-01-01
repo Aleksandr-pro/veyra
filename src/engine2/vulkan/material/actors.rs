@@ -19,6 +19,8 @@ const TRAFFIC: usize = 10;
 const CONTACT: usize = 19;
 #[cfg(feature="npc-test")]
 const PEDESTRIAN:usize=20;
+#[cfg(feature="meridian-greenway")]
+const BICYCLE:usize=PEDESTRIAN+crate::pedestrians::MODELS*crate::pedestrians::FRAMES_PER_MODEL;
 pub(super) struct ActorGeometry {
     pub meshes: Vec<Geometry>,
     pub bounds: Vec<Bounds>,
@@ -64,6 +66,16 @@ impl ActorGeometry {
                 bounds.push(b);meshes.push(mesh);
             }
         }
+        #[cfg(feature="meridian-greenway")]
+        {
+            assert_eq!(meshes.len(), BICYCLE);
+            for m in crate::meridian::greenway::bicycle_meshes() {
+                let mut b=Bounds::empty();
+                for v in &m.0 { b.add(Vec3::from(v.p)); }
+                bounds.push(b);
+                meshes.push(Geometry::single(&m.0));
+            }
+        }
         Self { meshes, bounds }
     }
 }
@@ -84,6 +96,8 @@ pub(super) struct ActorSnapshot {
     pub gate: f32,
     #[cfg(feature="npc-test")]
     pub pedestrians: Vec<crate::pedestrians::VisiblePedestrian>,
+    #[cfg(feature="meridian-greenway")]
+    bike_limit:usize,
 }
 impl ActorSnapshot {
     pub fn from_game(g: &crate::Game, body: Mat4, parked: &[Visible]) -> Self {
@@ -98,6 +112,8 @@ impl ActorSnapshot {
             gate: g.world.garage_open,
             #[cfg(feature="npc-test")]
             pedestrians: Vec::new(),
+            #[cfg(feature="meridian-greenway")]
+            bike_limit:g.crowd.bicycle_limit(),
         }
     }
 }
@@ -493,6 +509,31 @@ impl ActorPasses {
         }
         if plan.view.family != Family::City {
             return r;
+        }
+        #[cfg(feature="meridian-greenway")]
+        {
+            let mut shadows=0;
+            for rider in crate::meridian::greenway::riders(plan.view.eye,&cam_frustum,plan.view.clock).into_iter().take(s.bike_limit){
+                let part=Part{mesh:BICYCLE+rider.frame,model:rider.matrix(),grime:Vec4::ZERO,cockpit:false};
+                let bound=g.bounds[part.mesh].transformed(part.model);
+                if rider.dist<28.&&shadows<2&&light_frustum.classify(bound)!=Visibility::Outside {
+                    r.depth.push(shadow_draw(part,plan.light.light));shadows+=1;
+                }
+                for i in 0..=3 {
+                    let job=if i==0{None}else{plan.job(ReflectionKind::ALL[i-1])};
+                    if i>0&&(job.is_none()||rider.dist>22.){continue;}
+                    let view=job.map_or(plan.view,|j|j.view);
+                    if Frustum::from_matrix(view.vp).classify(bound)==Visibility::Outside{continue;}
+                    let v=View{family:Family::Summer,..view};
+                    let mut p=v.params(plan.light);
+                    p.mat("model",part.model);
+                    p.vec("clipPlane",plan.road_plane);
+                    p.vec("windowClip",job.filter(|j|j.kind==ReflectionKind::Window).map_or(Vec4::ZERO,|j|j.clip));
+                    p.vec("dynamics",Vec4::new(0.,(plan.light.film>0.08) as u8 as f32,0.,job.map_or(0,|j|j.kind.pass()) as f32));
+                    let draw=ActorDraw{mesh:part.mesh,params:p,instances:1};
+                    if i==0{r.main.push(draw)}else{r.reflected[i-1].push(draw)}
+                }
+            }
         }
         // Retain original instance grouping and exact source LOD cutovers.
         for i in 0..=3 {

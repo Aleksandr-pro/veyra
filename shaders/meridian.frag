@@ -885,6 +885,37 @@ void main(){
     }
     vec2 nrm=(pbr.xy*2.-1.)*relief;
     N=normalize(N+(up?vec3(nrm.x,0.,nrm.y):vec3(-N.z*nrm.x,nrm.y,N.x*nrm.x)));
+ }else if(m==218){
+    // Wet concrete inside wash bays, damp independently of the weather.
+    vec3 scan=texture(scans,vec3(uv*.57,6.)).rgb;
+    vec3 bump=texture(normalMap,vec3(uv*.57,6.)).rgb;
+    float patches=texture(variation,uv*.18).b;
+    albedo=base*(.52+.67*dot(scan,vec3(.25,.65,.10)));
+    film=.25+.33*smoothstep(.32,.68,patches);rough=.17;metal=.02;
+    N=normalize(N+vec3((bump.x-.5)*.16,0.,(bump.y-.5)*.16));
+ }else if(m==216||m==217){
+    // Local fountain water: animated ripples, Fresnel reflections and
+    // coherent moving streaks along the ballistic jet geometry.
+    float t=eye.w;
+    float waveX=sin(dot(uv,vec2(3.7,2.4))-t*2.15);
+    float waveZ=cos(dot(uv,vec2(-2.1,4.3))+t*2.7);
+    float nearFade=1.-smoothstep(.12,.65,fp);
+    if(m==216){
+        N=normalize(vec3(N.x+.095*waveX*nearFade,N.y,N.z+.083*waveZ*nearFade));
+        float ripple=.5+.5*sin(dot(uv,vec2(7.8,-4.1))+t*3.4+waveX);
+        albedo=base*(.62+.18*ripple);
+        rough=.12+.10*(1.-nearFade);
+        metal=.38;
+        float fres=pow(1.-max(0.,dot(N,V)),4.);
+        vec3 reflected=env(reflect(-V,N),day,gold,over);
+        emission=reflected*(.055+.38*fres);
+        film=.37;
+    }else{
+        float flow=.5+.5*sin(xyz.y*18.-t*14.+waveX*.8);
+        albedo=base*(.62+.15*flow);
+        rough=.17;metal=.28;
+        emission=env(reflect(-V,N),day,gold,over)*(.19+.07*flow);
+    }
  }else if(m==135){
     vec3 wood=texture(scans,vec3(wall*.51,9.)).rgb;
     vec3 bump=texture(normalMap,vec3(wall*.51,9.)).rgb;
