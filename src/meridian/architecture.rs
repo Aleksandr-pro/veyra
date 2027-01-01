@@ -74,6 +74,27 @@ fn parcels(site: &Site, mut add: impl FnMut(Lot)) {
         }
     }
 }
+// Actual parcel faces; furniture shares building footprints with collision.
+#[cfg(feature="city-life")]
+pub(super) fn frontage_faces(site:&Site)->Vec<(Vec3,Vec3,Vec3,f32,u32)>{
+    let mut all=Vec::new();
+    parcels(site,|l|{
+      for (f,u,w) in [(l.z*l.d,l.x,l.w),(l.x*l.w,-l.z,l.d),(-l.x*l.w,l.z,l.d)]{
+         all.push((l.p+f,u,f.normalize(),w,l.seed));
+      }
+    });
+    all
+}
+#[cfg(feature="city-life")]
+pub(super) fn footprint_clear(site:&Site,p:Vec2,half:Vec2,margin:f32)->bool{
+    let mut clear=true;
+    parcels(site,|l|{
+       let h=(l.x*l.w).xz().abs()+(l.z*l.d).xz().abs();
+       let d=(p-l.p.xz()).abs()-h-half-Vec2::splat(margin);
+       if d.max_element()<0.{clear=false;}
+    });
+    clear
+}
 pub(super) fn solids(site: &Site, w: &mut World) {
     parcels(site, |l| {
         w.walls(l.p.xz(), (l.x * l.w).xz(), (l.z * l.d).xz())

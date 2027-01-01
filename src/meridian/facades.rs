@@ -323,6 +323,24 @@ pub fn storefront(m:&mut Mesh,o:Vec3,u:Vec3,n:Vec3,width:f32,h:f32,seed:u32,lod:
                 sign_panel(m,sign+n*0.069,u*1.30,Y*0.218,((seed as usize+j*3)%12) as u8);
             }
         }
+        // Weather canopy below existing sign band; original glazing and door retained.
+        #[cfg(feature="city-life")]
+        if j%5==(seed as usize%3)+1 && h>=3.5 {
+            let q=point(center,h-0.50,0.64);
+            let cover=(113<<24)|if seed&4==0{0x39484d}else{0x8d958d};
+            m.obb(q,u*(b-a+0.22),Y*0.14,n*1.33,cover);
+            m.obb(q+n*0.65-Y*0.022,u*(b-a+0.24),Y*0.18,n*0.065,ANODIZED);
+            if lod==2{
+                for side in [-1.,1.]{
+                    let a=q+u*side*(b-a)*0.41-n*0.61+Y*0.25;
+                    let b=q+u*side*(b-a)*0.41+n*0.52+Y*0.06;
+                    m.beam(a,b,0.035,0.035,SILVER);
+                }
+                let l=q-Y*0.076+n*0.45;
+                m.quad(l-u*(b-a)*0.46-n*0.027,l+u*(b-a)*0.46-n*0.027,
+                       l+u*(b-a)*0.46+n*0.027,l-u*(b-a)*0.46+n*0.027,(213<<24)|0xffddb1);
+            }
+        }
         prev=b;
     }
     block(m,prev,full,lo,hi,0.,wall);

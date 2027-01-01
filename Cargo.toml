@@ -13,6 +13,8 @@ default = ["npc-test"]
 asset-baker = []
 # Pedestrian crowd system, enabled by default since stable 0.9.10.
 npc-test = ["vulkan-lab"]
+# Opt-in test build of modern street frontage; stable default unchanged.
+city-life = ["npc-test"]
 engine-probe = []
 opaque-early-z = []
 # Experimental native Vulkan laboratory; the shipped GLES path stays default.

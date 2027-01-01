@@ -1,6 +1,8 @@
 //! Meridian. Distances are metres. The approach is anchored at MAIN[8].
 //! Addresses are shared by streaming, collision generation and the road atlas.
 mod architecture;
+#[cfg(feature="city-life")]
+mod frontage;
 mod warehouse;
 mod containers;
 mod crane;
@@ -243,6 +245,12 @@ pub(crate) fn pedestrian_waiting() -> Vec<(Vec2,Vec2,u32)> {
     }
     ret
 }
+#[cfg(feature="city-life")]
+pub(crate) fn pedestrian_plazas() -> Vec<(Vec2,Vec2,Vec2,u32)> {
+    (0..196).flat_map(|id|frontage::gathering(&address(id))).collect()
+}
+#[cfg(all(feature="city-life",target_os="linux"))]
+pub(crate) fn frontage_preview(index:usize)->(Vec2,f32){frontage::preview(index)}
 pub(crate) fn address(id: usize) -> Site {
     site(id as i32 % 14 - 7, id as i32 / 14 - 7)
 }
@@ -252,6 +260,8 @@ pub(crate) fn populate(w: &mut World) {
         street::solids(&s, w);
         architecture::solids(&s, w);
         restaurants::solids(&s,w);
+        #[cfg(feature="city-life")]
+        frontage::solids(&s,w);
     }
     bridge::solids(w);
     coast::solids(w);
@@ -347,6 +357,8 @@ fn sector(id: usize, lod: u8) -> Mesh {
         architecture::buildings(&s, lod, &mut m);
         street::dress(&s, lod, &mut m);
         restaurants::build(&s,lod,&mut m);
+        #[cfg(feature="city-life")]
+        frontage::build(&s,lod,&mut m);
     }
     if i == -7 || i == 6 || j == -7 || j == 6 {
         coast::build(&s, lod, &mut m);

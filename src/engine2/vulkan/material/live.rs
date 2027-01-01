@@ -1405,7 +1405,8 @@ pub fn verify_pedestrian_runtime(output:&std::path::Path)->LabResult<()> {
     let (w,h)=if profile_only{(1755,810)}else{(960,540)};
     let mut live=LiveRenderer::new(&ctx,&mut game,w,h)?;
     std::fs::create_dir_all(output).map_err(err)?;
-    let stops=[
+    #[allow(unused_mut)]
+    let mut stops=vec![
         ("meridian",glam::vec2(106.,-1900.),0.,Family::City),
         ("meridian-retail",glam::vec2(106.,-2160.),0.,Family::City),
         ("meridian-midblock",glam::vec2(105.,-2107.),0.,Family::City),
@@ -1414,6 +1415,11 @@ pub fn verify_pedestrian_runtime(output:&std::path::Path)->LabResult<()> {
         ("taiga",crate::taiga::PIN,0.,Family::Summer),
         ("winter",crate::winter::PIN,0.,Family::Winter),
     ];
+    #[cfg(feature="city-life")]
+    for (i,name) in ["frontage-cafe","frontage-market","frontage-garden","frontage-cycle"].into_iter().enumerate(){
+        let (pos,yaw)=crate::meridian::frontage_preview(i);
+        stops.push((name,pos,yaw,Family::City));
+    }
     let mut active=0;
     for (name,pos,yaw,family) in stops {
         game.place_car(pos,yaw,crate::physics::Vehicle::Panther);
@@ -1448,8 +1454,12 @@ pub fn verify_pedestrian_runtime(output:&std::path::Path)->LabResult<()> {
         let mut arena=gpu::CityArena::with_prefetch();
         let (ranges,dist,mesh,shadows)=if family==Family::City {
             let frame=live.vk.stream_city(&mut arena,view.eye)?;
+            // Diagnostic uses an independent resident arena: transparent
+            // draw commands MUST refer to that arena, not the live one.
+            live.vk.set_city_glass(frame.glass.clone());
             (frame.visible_opaque(view),frame.distances.clone(),arena.mesh()?,frame.ranges.clone())
         }else{
+            live.vk.set_city_glass(vec![]);
             (world_candidates(&live.prepared,view,false),vec![],&live.common,world_candidates(&live.prepared,view,true))
         };
         let plan=FramePlan::for_car(&game.world,&live.prepared,&live.surfaces,view,&ranges,&dist,Some(&s.car));

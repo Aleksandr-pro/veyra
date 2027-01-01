@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 pub const MODELS:usize=7;
 pub const FRAMES:[usize;3]=[12,6,8]; // walk, idle, conversation
 pub const FRAMES_PER_MODEL:usize=26;
-const CITY_LIMIT:usize=16;
+const BASE_CITY_LIMIT:usize=16;
+const CITY_LIMIT:usize=if cfg!(feature="city-life"){20}else{BASE_CITY_LIMIT};
 const COAST_LIMIT:usize=10;
 const VILLAGE_LIMIT:usize=12;
 const CELL:f32=48.;
@@ -78,7 +79,7 @@ fn still(p:Vec2,yaw:f32,r:Region,seed:u32,group:u32,talk:bool)->Person{
 #[derive(Clone,Copy,Debug)]
 pub struct MobileBudget{limit:usize,over:u8,under:u8}
 impl Default for MobileBudget{
-    fn default()->Self{Self{limit:CITY_LIMIT,over:0,under:0}}
+    fn default()->Self{Self{limit:BASE_CITY_LIMIT,over:0,under:0}}
 }
 impl MobileBudget{
     #[cfg(any(target_os="android",test))]
@@ -211,6 +212,18 @@ impl Crowd{
             }
             c.home_population.push(made);
         }
+        // Append after original populations; other islands' group IDs stay identical.
+        #[cfg(feature="city-life")]
+        for (centre,tangent,normal,seed) in crate::meridian::pedestrian_plazas(){
+            let count=if seed%4==0{3}else{2};
+            let spots=[centre-tangent*0.68,centre+tangent*0.68,centre+normal*0.86];
+            if spots[..count].iter().all(|&p|clear(w,p,Region::City)) {
+                group+=1;
+                for (j,&p) in spots[..count].iter().enumerate(){
+                    c.add(still(p,road::heading((centre-p).normalize()),Region::City,seed.wrapping_add(j as u32*1237),group,true));
+                }
+            }
+        }
         c
     }
     fn add(&mut self,mut p:Person){
@@ -267,7 +280,10 @@ impl Crowd{
         }}
         out.sort_unstable_by(|a,b|a.distance.total_cmp(&b.distance));
         let mut tris=0;out.truncate(limit);
-        out.retain(|p|{let t=TRIANGLES[p.model];if tris+t>MAX_TRIANGLES{false}else{tris+=t;true}});
+        let cap=if r==Region::City && limit>BASE_CITY_LIMIT {
+            MAX_TRIANGLES+(limit-BASE_CITY_LIMIT)*3100
+        }else{MAX_TRIANGLES};
+        out.retain(|p|{let t=TRIANGLES[p.model];if tris+t>cap{false}else{tris+=t;true}});
         out
     }
     #[cfg(test)]
@@ -327,12 +343,13 @@ mod tests{
     #[test]
     fn mobile_budget_hysteresis_only_reduces_new_actor_count(){
         let mut b=MobileBudget::default();
-        for _ in 0..11{b.observe(Some(70.));}assert_eq!(b.limit,CITY_LIMIT);
-        b.observe(Some(70.));assert_eq!(b.limit,CITY_LIMIT-2);
+        for _ in 0..11{b.observe(Some(70.));}assert_eq!(b.limit,BASE_CITY_LIMIT);
+        b.observe(Some(70.));assert_eq!(b.limit,BASE_CITY_LIMIT-2);
         for _ in 0..100{b.observe(Some(80.));}assert_eq!(b.limit,8);
         for _ in 0..89{b.observe(Some(20.));}assert_eq!(b.limit,8);
         b.observe(Some(20.));assert_eq!(b.limit,9);
         for _ in 0..100{b.observe(Some(40.));}assert_eq!(b.limit,9);
+        for _ in 0..2400{b.observe(Some(20.));}assert_eq!(b.limit,CITY_LIMIT);
     }
     #[test]
     fn original_cc0_poses_are_bounded_and_animated(){
