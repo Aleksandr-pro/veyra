@@ -1,6 +1,6 @@
 [package]
 name = "veyra"
-version = "0.9.11"
+version = "0.9.13"
 edition = "2021"
 rust-version = "1.85"
 publish = false
@@ -9,15 +9,15 @@ publish = false
 crate-type = ["cdylib","rlib"]
 
 [features]
-default = ["npc-test", "city-life"]
+default = ["npc-test", "city-life", "meridian-greenway", "meridian-transit"]
 asset-baker = []
 # Pedestrian crowd system, enabled by default since stable 0.9.10.
 npc-test = ["vulkan-lab"]
 # Modern street frontage, enabled by default since stable 0.9.11.
 city-life = ["npc-test"]
-# Experimental central viaduct greenway. Stable remains unchanged.
+# Central viaduct greenway, enabled by default since stable 0.9.12.
 meridian-greenway = ["city-life"]
-# Experimental route-based low-floor buses. Not enabled in stable.
+# Route-based low-floor buses, enabled by default since stable 0.9.13.
 meridian-transit = ["meridian-greenway"]
 engine-probe = []
 opaque-early-z = []
