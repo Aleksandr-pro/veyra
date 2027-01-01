@@ -360,7 +360,7 @@ fn transit_draws(r:&mut ActorPasses,plan:&FramePlan,s:&ActorSnapshot,cam:&Frustu
     for bus in candidates{
         let distance=bus.pos.distance(plan.view.eye.xz());
         let center=crate::road::lift(bus.pos,7.65);
-        let pose=Vec4::new(bus.pos.x,bus.pos.y,bus.yaw,0.);
+        let pose=Vec4::new(bus.pos.x,bus.pos.y,bus.yaw,bus.steer);
         let motion=Vec4::new(bus.wheel,bus.brake,1.,bus.doors);
         // Use a low source hull for the dynamic shadow. No transparent
         // window casters or heavyweight seat geometry in the shadow pass.

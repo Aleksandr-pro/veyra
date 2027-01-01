@@ -55,6 +55,16 @@ void main(){
        xyz.yz=roll*(pos.yz-vec2(hy,ax))+vec2(hy,ax);
        n.yz=roll*n.yz;
    }
+   // Original front wheel mesh, actual 1.185 m hub offset and 6.0795 m
+   // wheelbase. Ackermann inner/outer correction; source mesh unchanged.
+   if((matID==235||matID==236)&&pos.z>0.&&abs(pose.w)>.0001){
+       float side=sign(pos.x);
+       float k=tan(pose.w)/6.07952;
+       float steer=atan(k*6.07952/(1.-side*1.185*k));
+       vec2 hub=vec2(side*1.185,wheelGeom.x);
+       mat2 angle=mat2(cos(steer),-sin(steer),sin(steer),cos(steer));
+       xyz.xz=angle*(xyz.xz-hub)+hub;n.xz=angle*n.xz;
+   }
    // KurtisMedia's four actual source door leaves and glazing share their
    // original pivots. Encoded in the otherwise unused bus normal byte.
    if((matID==219||(matID>=225&&matID<=236))&&motion.w>.001){

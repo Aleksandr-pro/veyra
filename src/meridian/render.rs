@@ -753,7 +753,7 @@ impl Metro {
                 let d=bus.pos.distance(eye.xz());
                 if d>if pass==0{260.}else{38.}||!frustum.sphere(lift(bus.pos,7.65),6.5){continue;}
                 let lod=if pass==0&&d<31.&&near<1{near+=1;2}else if pass==0&&d<88.{1}else{0};
-                let pose=vec4(bus.pos.x,bus.pos.y,bus.yaw,0.);
+                let pose=vec4(bus.pos.x,bus.pos.y,bus.yaw,bus.steer);
                 let motion=vec4(if lod==0{0.}else{bus.wheel},bus.brake,1.,bus.doors);
                 let c=bus_model::color(bus.route);
                 let paint=vec4(((c>>16)&255)as f32/255.,((c>>8)&255)as f32/255.,(c&255)as f32/255.,bus.route as f32+2.);

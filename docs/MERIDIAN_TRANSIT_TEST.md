@@ -69,3 +69,16 @@ The geometry and physics, all transit routes, other traffic, lighting and
 world materials are retained. The existing source credit remains in settings
 and the APK. The probe captures real sunny, rain and night views, including
 actual open and closed source doors.
+
+## Natural driving refinement
+The same six buses, three routes and 16 real shelters retain their source
+meshes and fragment materials byte-for-byte. The street path uses a symmetric
+curvature ramp and Hermite tangents (C1; the analytical straight/turn joins
+have zero curvature), quintic curb approaches and actual 6.0795 m wheelbase.
+The rear axle follows the path tangent; the front axle steers by its physical
+curvature and the source wheel hubs use Ackermann inner/outer angles.
+A precomputed backward speed envelope, lateral acceleration cap, and bounded
+longitudinal jerk anticipate corners and curb stops. Dynamic obstruction
+checks retain immediate braking and look through nearby curved paths.
+The native Vulkan probe includes a 100-frame sequence of a moving bus in
+actual city geometry. No music, overlay or synthetic animation is added.

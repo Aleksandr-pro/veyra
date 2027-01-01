@@ -1582,6 +1582,39 @@ pub fn verify_transit_runtime(output:&std::path::Path)->LabResult<()>{
             }
         }
     }
+    // Actual native scene frame sequence of the bus taking a complete
+    // real street corner; no keyframed transform or synthetic screenshot.
+    let (player,yaw,eye,look,clock)=game.world.traffic.transit.preview_turn();
+    game.place_car(player,yaw,crate::physics::Vehicle::Panther);
+    game.climate.preset(2);game.clock=clock;
+    game.world.traffic.tick(game.car.pos,game.car.ride.height,game.clock,1./60.);
+    let (base,s0)=actors::live_snapshot(&game,Family::City,w,h,&live.parked);
+    let mut photo=View::new(Family::City,"transit-turn",eye,look,w,h);
+    photo.live_climate=base.live_climate;photo.climate=base.climate;photo.clock=base.clock;photo.wet=base.wet;
+    let mut arena=gpu::CityArena::with_prefetch();
+    let frame=live.vk.stream_city(&mut arena,photo.eye)?;
+    live.vk.set_city_glass(frame.glass.clone());
+    let mesh=arena.mesh()?;let ranges=frame.visible_opaque(photo);
+    let plan=FramePlan::for_car(&game.world,&live.prepared,&live.surfaces,photo,&frame.ranges,&frame.distances,Some(&s0.car));
+    live.vk.set_grass(&live.grass.frame(&plan))?;
+    live.vk.set_particles(&live.effects.frame(&plan))?;
+    live.vk.set_decals(&DecalFrame::from_game(&game,&plan))?;
+    live.vk.set_final(&FinalFrame::from_game(&game,&plan,w,h,true,false))?;
+    let turn_dir=output.join("turn");std::fs::create_dir_all(&turn_dir).map_err(err)?;
+    let mut yaw_sum=0f32;let mut prev=None;let mut max_steer=0f32;
+    for k in 0..100{
+        for _ in 0..4{
+            game.world.traffic.tick(game.car.pos,game.car.ride.height,clock,1./60.);
+        }
+        let (_,snapshot)=actors::live_snapshot(&game,Family::City,w,h,&live.parked);
+        let bus=snapshot.buses.iter().filter(|b|b.route==1).min_by(|a,b|a.pos.distance_squared(eye.xz()).total_cmp(&b.pos.distance_squared(eye.xz()))).ok_or("turn bus absent")?;
+        if let Some(y)=prev{yaw_sum+=crate::road::wrap(bus.yaw-y).abs();}
+        prev=Some(bus.yaw);max_steer=max_steer.max(bus.steer.abs());
+        let b=live.vk.render_actor_frame(mesh,&ranges,&frame.ranges,&plan,&ActorPasses::new(&plan,&snapshot,&live.geometry),true)?;
+        write_ppm(&turn_dir.join(format!("turn-{k:03}.ppm")),&b)?;
+    }
+    println!("TRANSIT_TURN_VIDEO native frames=100 yaw_total={:.2} max_steer={:.2}",yaw_sum.to_degrees(),max_steer.to_degrees());
+    if yaw_sum.to_degrees()<65.||max_steer<0.3{return Err("turn capture did not traverse a physical corner".into());}
     println!("PASS real Vulkan transit {frames} presentations");
     Ok(())
 }
