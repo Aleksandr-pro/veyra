@@ -49,8 +49,23 @@ other islands.
 
 Linux native Vulkan instrument: 
 `cargo run --locked --release --features meridian-transit --example vulkan_transit_probe -- target/transit-frames`
-Four actual world cameras, 80 Vulkan presentations, matched renders with
+Five actual world scenarios, 100 Vulkan presentations, matched renders with
 and without bus actors. The software Vulkan results are a diagnostic of
 relative work only; physical Galaxy A15 frame rate is not verified. Native
 Android ARM64 side-by-side test package is signed independently of the
 official installer.
+
+## Material refinement
+The source GLB-derived meshes and wheel/door pivots are unchanged. An
+object-space paint mask uses restrained route-specific fleet enamel, pearl
+upper panels and narrow separation stripe. Distinct roughness responses
+for paint, glass, rubber, polymer trim, metal, fabrics and luminaire lenses
+are evaluated only for the bus material IDs. A filtered world-space street
+corridor reflection proxy samples existing sky and variation textures; it is
+not an actual ray-traced reflection pass. It requires no new texture, extra
+render pass or additional geometry. Rain changes coat roughness and glass
+opacity; amber signage and running/brake lamps remain state-dependent.
+The geometry and physics, all transit routes, other traffic, lighting and
+world materials are retained. The existing source credit remains in settings
+and the APK. The probe captures real sunny, rain and night views, including
+actual open and closed source doors.

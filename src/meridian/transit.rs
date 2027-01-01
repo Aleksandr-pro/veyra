@@ -4,7 +4,7 @@
 use super::*;
 use std::f32::consts::FRAC_PI_2;
 pub const NUMBERS:[u8;3]=[7,12,24];
-pub const COLORS:[u32;3]=[0x1b8990,0x2b68af,0xb76c29];
+pub const COLORS:[u32;3]=[0x266c70,0x345b8c,0x967148];
 pub const WHEEL:[f32;5]=include!("../../assets/meridian/transit/wheel_data.rs");
 pub const HALF_LENGTH:f32=5.88;
 pub const HALF_WIDTH:f32=1.275;

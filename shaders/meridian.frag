@@ -74,6 +74,38 @@ vec3 env(vec3 r,float day,float gold,float over){
  sky=mix(sky,vec3(.37,.43,.50)*(.29+.71*day),over*.67);
  return sky+vec3(1.,.66,.35)*pow(max(0.,dot(r,sun.xyz)),32.)*.59*day*(1.-over);
 }
+// Bus-only local reflection proxy: cast a stable world-space reflected ray
+// onto the near street corridor. This is a filtered environment approximation,
+// not a second scene pass or screen-space reflection; it stays coherent as
+// the bus moves and avoids repeating black window grids.
+vec3 transitEnvironment(vec3 r,float day,float gold,float over,float roughness){
+    vec3 reflected=env(r,day,gold,over);
+    vec2 grid=(xyz.xz-vec2(100.,-2304.))/vec2(144.,128.);
+    vec2 lane=round(grid);
+    vec2 d=(grid-lane)*vec2(144.,128.);
+    vec2 width=vec2(roadWidth(lane.x),roadWidth(lane.y))+vec2(8.5,8.5);
+    vec2 t=(sign(r.xz)*width-d)/(r.xz+sign(r.xz+vec2(.00001))*.0001);
+    t=mix(vec2(140.),t,step(vec2(.055),abs(r.xz)));
+    float tx=t.x>0.?t.x:140.,tz=t.y>0.?t.y:140.;
+    float hit=min(tx,tz);
+    float along=tx<tz?xyz.z+r.z*hit:xyz.x+r.x*hit;
+    float height=xyz.y-6.+r.y*hit;
+    float street=tx<tz?128.:144.;
+    float facade=(1.-smoothstep(29.,48.,height))*smoothstep(-.2,2.,height)*(1.-smoothstep(55.,95.,hit));
+    float q=fract((along+36.)/street);
+    facade*=smoothstep(.08,.16,q)*(1.-smoothstep(.84,.93,q));
+    vec2 pane=fract(vec2(along/3.1,height/3.6));
+    float edgeWidth=.11+.22*roughness;
+    float glass=smoothstep(edgeWidth,.25+edgeWidth,pane.x)*(1.-smoothstep(.75-edgeWidth,.96-edgeWidth,pane.x))
+               *smoothstep(.12,.29,pane.y)*(1.-smoothstep(.72,.89,pane.y));
+    glass=mix(glass,.48,smoothstep(20.,66.,hit)+roughness*.24);
+    float cloudTone=textureLod(variation,vec2(along*.038,height*.075),2.+roughness*3.).r;
+    vec3 wallTint=mix(vec3(.39,.405,.41),vec3(.12,.16,.195),clamp(glass,0.,1.))*(.84+.27*cloudTone)*(.21+.79*day);
+    wallTint+=vec3(.13,.083,.035)*(1.-day)*glass;
+    reflected=mix(reflected,wallTint,facade*(.79-.34*roughness));
+    vec3 road=vec3(.115,.123,.13)*(.22+.78*day);
+    return mix(reflected,road,smoothstep(.05,.58,-r.y));
+}
 // Original outlined sans-serif operator marks. Evaluate the stencil
 // directly on the folds; antialias the edges in metric space without an
 // extra texture, pixel-font staircase, or floating decal geometry.
@@ -128,6 +160,9 @@ int transitGlyph(int ch,int row){
   if(ch==84){const int a[7]=int[7](31,4,4,4,4,4,4);return a[row];}
   if(ch==67){const int a[7]=int[7](14,17,16,16,16,17,14);return a[row];}
   if(ch==69){const int a[7]=int[7](31,16,16,30,16,16,31);return a[row];}
+  if(ch==77){const int a[7]=int[7](17,27,21,21,17,17,17);return a[row];}
+  if(ch==73){const int a[7]=int[7](31,4,4,4,4,4,31);return a[row];}
+  if(ch==68){const int a[7]=int[7](30,17,17,17,17,17,30);return a[row];}
   if(ch==78){const int a[7]=int[7](17,25,25,21,19,19,17);return a[row];}
   if(ch==65){const int a[7]=int[7](14,17,17,31,17,17,17);return a[row];}
   if(ch==83){const int a[7]=int[7](14,17,16,14,1,17,14);return a[row];}
@@ -152,6 +187,22 @@ float transitSign(vec2 uv,int route,bool rear){
     return v*(1.-smoothstep(.43,.52,max(d.x,d.y)));
 }
 
+float transitOperator(vec3 p,float fp){
+    if(abs(p.x)<1.02||p.y<.62||p.y>.84||fp>.065)return 0.;
+    // Text on the existing side panels only. Readable from both sides.
+    float side=sign(p.x);
+    vec2 q=vec2((p.z+1.3)*side/1.96+.5,(.84-p.y)/.22);
+    if(q.x<0.||q.x>=1.)return 0.;
+    const int title[8]=int[8](77,69,82,73,68,73,65,78);
+    float cell=q.x*8.;
+    int index=int(floor(cell));
+    vec2 bit=vec2(fract(cell)*6.,q.y*7.);
+    int x=int(floor(bit.x)),y=clamp(int(floor(bit.y)),0,6);
+    if(x>=5)return 0.;
+    float on=float((transitGlyph(title[index],y)>>(4-x))&1);
+    float aa=clamp(fp*12.,.04,.40);
+    return on*(1.-smoothstep(.48-aa,.5+aa,max(abs(fract(bit.x)-.5),abs(fract(bit.y)-.5))))*(1.-smoothstep(.035,.065,fp));
+}
 void main(){
  int m=matID;
  if(dyn.w==1.&&dot(clipPlane,vec4(xyz,1.))<.015)discard;
@@ -169,12 +220,14 @@ void main(){
     // and depth-tests without writing depth over the actual seats.
     if(dot(normalize(n+vec3(.00001)),V)<0.)discard;
     float face=clamp(abs(dot(N,V)),0.,1.);
-    float fres=pow(1.-face,3.);
-    vec3 R=reflect(-V,N);
-    vec3 reflection=env(R,day,gold,over);
-    reflection=mix(reflection,vec3(.045,.065,.085)*(.30+.70*day),smoothstep(.1,.65,-R.y));
-    float alpha=mix(.19+.54*fres,.95,smoothstep(77.,112.,dist));
-    vec3 coat=mix(vec3(.045,.072,.083),reflection*.78,.29+.63*fres);
+    float fres=pow(1.-face,5.);
+    float wetGlass=dyn.y;
+    vec3 reflection=transitEnvironment(reflect(-V,N),day,gold,over,mix(.085,.045,wetGlass));
+    // Neutral laminated grey automotive glass, translucent at normal
+    // incidence, increasingly reflective at grazing incidence.
+    float tint=vehicleLocal.z>4.65?.25:.43;
+    float alpha=mix(tint+(1.-tint)*.90*fres+.045*wetGlass,.94,smoothstep(77.,112.,dist));
+    vec3 coat=mix(vec3(.049,.057,.061)*(.42+.58*day),reflection,.66+.32*fres);
     pixel=vec4(coat,alpha);return;
  }
  if(m==150){
@@ -821,41 +874,73 @@ void main(){
     coatColor=coating;coatWeight=(.13+.46*fres)*(1.-dirt);
     rough=mix(.16,.10,wet);metal=.10;
  }else if(m>=225&&m<=236){
-    // Original KurtisMedia hard-surface geometry and source PBR materials;
-    // plausible automotive coating, textured rubber, metal optics,
-    // upholstery and neutral transit livery adaptation.
+    // KurtisMedia source geometry, unchanged. Matte engineering plastics,
+    // satin fleet enamel, source optics and glass each use a distinct finish.
     rough=.55;metal=.025;
-    float fine=texture(grain,vehicleLocal.xz*8.3+vehicleLocal.yy*3.1).r;
+    vec2 local=vec2(vehicleLocal.x+vehicleLocal.z*.79,vehicleLocal.y);
+    float detail=1.-smoothstep(.045,.19,fp);
+    float fine=mix(.5,texture(grain,local*31.).r,detail);
+    float nvBus=clamp(abs(dot(N,V)),0.,1.);
+    float fres=pow(1.-nvBus,5.);
+    vec3 R=reflect(-V,N);
     if(m==225){
-        float lower=1.-smoothstep(1.10,1.135,vehicleLocal.y);
-        albedo=mix(base,carPaint.rgb*.91,lower*.95)*(.96+.065*fine);
-        vec3 R=reflect(-V,N);float fres=pow(1.-abs(dot(N,V)),3.5);
-        coatColor=mix(env(R,day,gold,over),vec3(.06,.075,.085)*(.4+.6*day),smoothstep(.1,.65,-R.y));
-        coatWeight=.07+.35*fres;rough=mix(.19,.11,wet);metal=.07;
+        // Warm-neutral pearl-white upper surfaces and a route-specific
+        // understated lower belt. A narrow silver separation is a paint mask,
+        // not added geometry. All lines antialias in object coordinates.
+        float h=vehicleLocal.y;
+        float lower=1.-smoothstep(1.02-fp*.35,1.02+fp*.35,h);
+        float sill=1.-smoothstep(.34-fp*.30,.34+fp*.30,h);
+        float trim=mark(h-1.055,.021,max(.003,fp*.34));
+        vec3 pearl=vec3(.805,.816,.809);
+        vec3 fleet=mix(carPaint.rgb,vec3(.16,.19,.20),.29);
+        float flank=step(1.04,abs(vehicleLocal.x));
+        float tail=flank*(1.-smoothstep(-3.52-fp*.4,-3.52+fp*.4,vehicleLocal.z-(h-.4)*1.18));
+        albedo=mix(pearl,fleet,lower);
+        albedo=mix(albedo,mix(fleet,vec3(.09,.11,.12),.35),tail*lower*.80);
+        albedo=mix(albedo,vec3(.115,.126,.128),sill*.85);
+        albedo=mix(albedo,vec3(.46,.48,.47),trim*.84);
+        albedo=mix(albedo,vec3(.84,.85,.81),transitOperator(vehicleLocal,fp)*.91);
+        // Only fine paint orange-peel and subtle lower panel weathering.
+        float grime=(1.-smoothstep(.22,.63,h))*.065;
+        albedo*=.975+.047*fine;
+        albedo=mix(albedo,vec3(.16,.15,.13),grime);
+        rough=mix(.24+.028*(fine-.5),.135,wet);metal=.065;
+        coatColor=transitEnvironment(R,day,gold,over,rough);
+        coatWeight=.20+.43*fres+.085*wet;
     }else if(m==226){
-        albedo*=.77+.25*fine;rough=.78;
+        albedo*=.90+.17*fine;
+        rough=mix(.81,.57,wet*.55);
+        coatColor=env(R,day,gold,over);
+        coatWeight=.012+.065*fres;
     }else if(m==227||m==236){
-        albedo*=.82+.22*fine;rough=m==236?.25:.32;metal=.58;
-        vec3 R=reflect(-V,N);coatColor=env(R,day,gold,over);coatWeight=.19+.24*pow(1.-abs(dot(N,V)),3.);
+        float brushed=mix(.5,texture(grain,local*vec2(10.,49.)).r,detail);
+        albedo*=.77+.27*brushed;rough=m==236?.34:.29;metal=.56;
+        coatColor=transitEnvironment(R,day,gold,over,rough);
+        coatWeight=.27+.31*fres;
     }else if(m==235){
-        albedo*=.73+.28*fine;rough=.92;metal=.0;
+        albedo*=.63+.24*fine;rough=mix(.93,.76,wet);metal=.0;
     }else if(m==228){
         float on=transitSign(vehicleUV,int(clamp(carPaint.w-2.,0.,2.)),vehicleLocal.z< -4.8);
         albedo=mix(vec3(.009,.012,.013),vec3(.9,.53,.065),on);
         emission=vec3(1.,.53,.055)*on*(.43+1.0*dusk);rough=.25;
     }else if(m==229){
-        albedo*=.82+.18*fine;rough=.77;emission+=albedo*.075*dusk;
+        // Subtle fabric grain; retain the artist's actual seats/rails/floor.
+        float fabric=mix(.5,texture(grain,local*48.).r,detail);
+        albedo*=.84+.25*fabric;rough=.79;emission+=albedo*.12*dusk;
     }else if(m==230||m==231||m==232){
-        vec3 R=reflect(-V,N);coatColor=env(R,day,gold,over);coatWeight=.1+.24*pow(1.-abs(dot(N,V)),3.);
-        rough=.12;metal=.045;
+        coatColor=transitEnvironment(R,day,gold,over,.115);
+        coatWeight=.16+.34*fres;rough=.14;metal=.045;
         float run=min(1.,vehicleSignal.z);
-        if(m==230)emission+=base*run*(.13+.95*dusk)*step(4.5,vehicleLocal.z);
-        if(m==231)emission+=vec3(.82,.038,.016)*run*(.12+.50*dusk+1.12*vehicleSignal.y);
+        if(m==230){
+            albedo=mix(base*.47,base*.89,smoothstep(.18,.80,nvBus));
+            emission+=base*run*(.15+1.14*dusk)*step(4.5,vehicleLocal.z);
+        }
+        if(m==231)emission+=vec3(.82,.038,.016)*run*(.12+.57*dusk+1.12*vehicleSignal.y);
         if(m==232)emission+=base*run*.18*dusk;
     }else if(m==233){
         rough=.48;emission+=vec3(.44,.41,.31)*dusk*.46;
     }else if(m==234){
-        vec3 R=reflect(-V,N);albedo*=.25;coatColor=env(R,day,gold,over);coatWeight=.79;rough=.08;metal=.38;
+        albedo*=.25;coatColor=transitEnvironment(R,day,gold,over,.08);coatWeight=.84;rough=.08;metal=.38;
     }
  }else if(m==220){
     // Amber LED route matrix remains clearly legible under bright sun and

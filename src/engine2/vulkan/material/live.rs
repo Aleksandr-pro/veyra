@@ -1504,15 +1504,16 @@ pub fn verify_transit_runtime(output:&std::path::Path)->LabResult<()>{
     let mut live=LiveRenderer::new(&ctx,&mut game,w,h)?;
     std::fs::create_dir_all(output).map_err(err)?;
     let mut frames=0;
-    for (name,route,open,front,night) in [
-        ("route-07-front",0,false,true,false),
-        ("route-12-doors",1,true,false,false),
-        ("route-12-front",1,false,true,false),
-        ("route-24-night",2,false,false,true)
+    for (name,route,open,front,preset) in [
+        ("route-07-front",0,false,true,2),
+        ("route-12-doors",1,true,false,2),
+        ("route-12-front",1,false,true,2),
+        ("route-24-night",2,false,false,4),
+        ("route-12-rain",1,false,true,5)
     ]{
         let (pos,yaw)=game.world.traffic.transit.previews(route,open,front);
         game.place_car(pos,yaw,crate::physics::Vehicle::Panther);
-        game.clock=12.;game.climate.preset(if night{4}else{2});
+        game.clock=12.;game.climate.preset(preset);
         game.world.traffic.tick(game.car.pos,game.car.ride.height,game.clock,1./60.);
         let (_view,s)=actors::live_snapshot(&game,Family::City,w,h,&live.parked);
         assert!(s.buses.iter().any(|b|b.route==route&&b.pos.distance(pos)<21.));
@@ -1548,7 +1549,7 @@ pub fn verify_transit_runtime(output:&std::path::Path)->LabResult<()>{
         println!("TRANSIT_PIXELS {name} changed={changed} camera={:?}",view.eye);
         if changed<400{return Err(format!("no visible transit geometry in {name}"));}
         write_ppm(&output.join(format!("{name}.ppm")),&b)?;
-        if (route==0&&front)||(route==1&&open){
+        if (route==0&&front)||(route==1&&open)||preset==4||preset==5{
             // Native photo-QA view of the actual live world and source bus,
             // without HUD obscuring the front optics or the opening doors.
             let bus=s.buses.iter().find(|b|b.route==route).unwrap();
@@ -1568,7 +1569,7 @@ pub fn verify_transit_runtime(output:&std::path::Path)->LabResult<()>{
             live.vk.set_decals(&DecalFrame::from_game(&game,&pp))?;
             live.vk.set_final(&FinalFrame::from_game(&game,&pp,w,h,true,false))?;
             let photo_image=live.vk.render_actor_frame(pm,&pr,&pf.ranges,&pp,&ActorPasses::new(&pp,&s,&live.geometry),true)?;
-            let name=if open{"route-12-photo-open"}else{"route-07-photo-front"};
+            let name=if preset==5{"route-12-photo-rain"}else if preset==4{"route-24-photo-night"}else if open{"route-12-photo-open"}else{"route-07-photo-front"};
             write_ppm(&output.join(format!("{name}.ppm")),&photo_image)?;
             if open{
                 let mut closed=s.clone();
