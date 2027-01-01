@@ -1,6 +1,6 @@
 [package]
 name = "veyra"
-version = "0.9.15"
+version = "0.9.16"
 edition = "2021"
 rust-version = "1.85"
 publish = false
@@ -11,6 +11,11 @@ crate-type = ["cdylib","rlib"]
 [features]
 default = ["npc-test", "city-life", "meridian-greenway", "meridian-transit"]
 asset-baker = []
+# Optional ASTC 4x4 test, with baked full-size mip chains and original fallback.
+astc-baker = ["vulkan-lab"]
+astc-textures = ["vulkan-lab"]
+# Release: strip original JPEGs for quality-approved ASTC entries.
+astc-dedup = ["astc-textures", "dep:astc-decode"]
 # Optional licensed game-only bank; strictly local generated asset, never in source.
 recorded-v10 = []
 # Pedestrian crowd system, enabled by default since stable 0.9.10.
@@ -33,6 +38,7 @@ android-vulkan-material-lab = ["vulkan-lab"]
 android-vulkan-live = ["vulkan-lab"]
 
 [dependencies]
+astc-decode = { version = "=0.3.1", optional = true }
 glam = "=0.30.5"
 jpeg-decoder = { version = "0.3.1", default-features = false }
 miniz_oxide = { version = "0.8.9", default-features = false, features = ["with-alloc"] }

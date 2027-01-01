@@ -94,6 +94,8 @@ pub(crate) struct VulkanHudStats{
     pub(crate) scene:(u32,u32),
     pub(crate) screen:(u32,u32),
     pub(crate) shadow_size:u32,
+    #[cfg(feature="astc-textures")]
+    pub(crate) astc:(usize,u64),
 }
 pub struct Game {
     garage_menu:bool,

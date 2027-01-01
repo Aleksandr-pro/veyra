@@ -502,6 +502,8 @@ impl<'a> LiveRenderer<'a> {
             scene: self.scene_extent,
             screen: (w, h),
             shadow_size: self.shadow_size,
+            #[cfg(feature="astc-textures")]
+            astc:self.vk.astc_stats(),
         });
         Ok(outcome)
     }

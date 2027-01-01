@@ -26,6 +26,8 @@ pub struct Capabilities {
     pub timestamp_period_ns: f32,
     pub multi_draw_indirect: bool,
     pub indirect_first_instance: bool,
+    #[cfg(feature="astc-textures")]
+    pub astc_ldr: bool,
     pub max_indirect_count: u32,
     pub max_storage_bytes: u32,
     pub max_workgroups: u32,
@@ -226,6 +228,8 @@ impl Context {
             let enabled = vk::PhysicalDeviceFeatures::default()
                 .multi_draw_indirect(features.multi_draw_indirect != 0)
                 .draw_indirect_first_instance(features.draw_indirect_first_instance != 0);
+            #[cfg(feature="astc-textures")]
+            let enabled=enabled.texture_compression_astc_ldr(features.texture_compression_astc_ldr != 0);
             // Optional Android compositor timestamps; do not advertise an
             // emulated/headless display as physical hardware. No requirement
             // on old drivers and no change to the fallback graphics path.
@@ -266,6 +270,8 @@ impl Context {
                 timestamp_period_ns: props.limits.timestamp_period,
                 multi_draw_indirect: features.multi_draw_indirect != 0,
                 indirect_first_instance: features.draw_indirect_first_instance != 0,
+                #[cfg(feature="astc-textures")]
+                astc_ldr: features.texture_compression_astc_ldr != 0,
                 max_indirect_count: props.limits.max_draw_indirect_count,
                 max_storage_bytes: props.limits.max_storage_buffer_range,
                 max_workgroups: props.limits.max_compute_work_group_count[0],

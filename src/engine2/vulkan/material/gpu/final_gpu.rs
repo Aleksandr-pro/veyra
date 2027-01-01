@@ -486,7 +486,7 @@ fn display_shader_prerotates_all_four_orientations() {
         width: w, height: h, layers: 1, channels: 4, array: false,
         repeat_x: false, repeat_y: false, bytes,
     }).unwrap();
-    let bank = Bank { botanical: false, images: BTreeMap::from([("grain",source)]), decoded_bytes: 0, resident_bytes: 0 };
+    let bank = Bank { botanical: false, images: BTreeMap::from([("grain",source)]), decoded_bytes: 0, resident_bytes: 0, #[cfg(feature="astc-textures")] astc_images:0 };
     let buffer = Buffer::new(&ctx, u64::from(w*h*4), vk::BufferUsageFlags::TRANSFER_DST).unwrap();
     for turn in 0..4 {
         let (bw,bh) = if turn % 2 == 1 {(h,w)} else {(w,h)};

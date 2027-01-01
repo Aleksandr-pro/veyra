@@ -16,6 +16,12 @@ use glam::{Mat4, Vec2, Vec3, Vec3Swizzles, Vec4};
 use std::{collections::BTreeMap, io::Cursor, mem::size_of};
 mod actors;
 mod gpu;
+#[cfg(any(feature="astc-baker",feature="astc-textures"))]
+mod astc;
+#[cfg(feature="astc-dedup")]
+pub(crate) use astc::decode_astc_rgb;
+#[cfg(feature="astc-baker")]
+pub use astc::export_sources;
 mod water;
 mod vegetation;
 mod particles;

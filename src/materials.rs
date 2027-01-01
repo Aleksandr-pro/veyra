@@ -4,40 +4,34 @@ struct Map {
     data: &'static [u8],
     w: u16,
     h: u16,
+    #[cfg(feature="astc-dedup")]
+    baked: Option<(&'static str,u32)>,
+}
+// build.rs emits these cfgs only for entries actually present in the bank.
+// The unused include_bytes branch is not compiled.
+macro_rules! source_map {
+    ($file:literal, $w:expr, $h:expr, $flag:ident, $name:literal, $layer:expr) => {{
+        #[cfg($flag)]
+        { Map { data: &[], w:$w,h:$h,baked:Some(($name,$layer)) } }
+        #[cfg(not($flag))]
+        { Map { data:include_bytes!($file), w:$w,h:$h,
+            #[cfg(feature="astc-dedup")] baked:None } }
+    }};
 }
 const MAPS: [Map; 6] = [
-    Map {
-        data: include_bytes!("../assets/materials/pavement.jpg"),
-        w: 1024,
-        h: 1024,
-    },
-    Map {
-        data: include_bytes!("../assets/materials/variation.jpg"),
-        w: 768,
-        h: 768,
-    },
-    Map {
-        data: include_bytes!("../assets/materials/ground.jpg"),
-        w: 640,
-        h: 640,
-    },
-    Map {
-        data: include_bytes!("../assets/materials/light.jpg"),
-        w: 1536,
-        h: 768,
-    },
-    Map {
-        data: include_bytes!("../assets/materials/architecture.jpg"),
-        w: 768,
-        h: 768,
-    },
-    Map {
-        data: include_bytes!("../assets/materials/biome.jpg"),
-        w: 768,
-        h: 768,
-    },
+    source_map!("../assets/materials/pavement.jpg",1024,1024,veyra_astc_pavement,"pavement",0),
+    source_map!("../assets/materials/variation.jpg",768,768,veyra_astc_variation,"variation",0),
+    source_map!("../assets/materials/ground.jpg",640,640,veyra_astc_ground,"ground",0),
+    source_map!("../assets/materials/light.jpg",1536,768,veyra_astc_panorama,"panorama",0),
+    source_map!("../assets/materials/architecture.jpg",768,768,veyra_astc_masonry,"masonry",0),
+    source_map!("../assets/materials/biome.jpg",768,768,veyra_astc_biome,"biome",0),
 ];
 fn rgb(map: &Map) -> Vec<u8> {
+    #[cfg(feature="astc-dedup")]
+    if let Some((name,layer))=map.baked {
+        return crate::engine2::vulkan::material::decode_astc_rgb(name,layer)
+            .expect("verified ASTC bank layer");
+    }
     let mut decoder = jpeg_decoder::Decoder::new(map.data);
     let bytes = decoder.decode().expect("bundled JPEG");
     let info = decoder.info().unwrap();
@@ -46,81 +40,81 @@ fn rgb(map: &Map) -> Vec<u8> {
     bytes
 }
 const EARTH:[Map;34]=[
-    Map{data:include_bytes!("../assets/terrain/gravel_road_color.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/terrain/gravel_road_nrm.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/earth/gravel_color.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/earth/gravel_nrm.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/terrain/red_dirt_mud_01_color.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/terrain/red_dirt_mud_01_nrm.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/taiga/forrest_ground_01_color.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/taiga/forrest_ground_01_nrm.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/taiga/forrest_ground_03_color.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/taiga/forrest_ground_03_nrm.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/taiga/rock_face_04_color.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/taiga/rock_face_04_nrm.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/earth/rocks_ground_02_color.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/earth/rocks_ground_02_nrm.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/earth/grass_path_3_color.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/earth/grass_path_3_nrm.jpg"),w:768,h:768},
+    source_map!("../assets/terrain/gravel_road_color.jpg",768,768,veyra_astc_earthcolor,"earthColor",0),
+    source_map!("../assets/terrain/gravel_road_nrm.jpg",768,768,veyra_astc_earthnrm,"earthNrm",0),
+    source_map!("../assets/earth/gravel_color.jpg",768,768,veyra_astc_earthcolor,"earthColor",1),
+    source_map!("../assets/earth/gravel_nrm.jpg",768,768,veyra_astc_earthnrm,"earthNrm",1),
+    source_map!("../assets/terrain/red_dirt_mud_01_color.jpg",768,768,veyra_astc_earthcolor,"earthColor",2),
+    source_map!("../assets/terrain/red_dirt_mud_01_nrm.jpg",768,768,veyra_astc_earthnrm,"earthNrm",2),
+    source_map!("../assets/taiga/forrest_ground_01_color.jpg",768,768,veyra_astc_earthcolor,"earthColor",3),
+    source_map!("../assets/taiga/forrest_ground_01_nrm.jpg",768,768,veyra_astc_earthnrm,"earthNrm",3),
+    source_map!("../assets/taiga/forrest_ground_03_color.jpg",768,768,veyra_astc_earthcolor,"earthColor",4),
+    source_map!("../assets/taiga/forrest_ground_03_nrm.jpg",768,768,veyra_astc_earthnrm,"earthNrm",4),
+    source_map!("../assets/taiga/rock_face_04_color.jpg",768,768,veyra_astc_earthcolor,"earthColor",5),
+    source_map!("../assets/taiga/rock_face_04_nrm.jpg",768,768,veyra_astc_earthnrm,"earthNrm",5),
+    source_map!("../assets/earth/rocks_ground_02_color.jpg",768,768,veyra_astc_earthcolor,"earthColor",6),
+    source_map!("../assets/earth/rocks_ground_02_nrm.jpg",768,768,veyra_astc_earthnrm,"earthNrm",6),
+    source_map!("../assets/earth/grass_path_3_color.jpg",768,768,veyra_astc_earthcolor,"earthColor",7),
+    source_map!("../assets/earth/grass_path_3_nrm.jpg",768,768,veyra_astc_earthnrm,"earthNrm",7),
 
-    Map{data:include_bytes!("../assets/quarry/stadium_limestone_gravel_floor_color.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/quarry/stadium_limestone_gravel_floor_nrm.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/quarry/rocks_ground_01_color.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/quarry/rocks_ground_01_nrm.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/quarry/quarry_wall_02_color.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/quarry/quarry_wall_02_nrm.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/winter/snow_02_color.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/winter/snow_02_nrm.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/winter/snow_floor_color.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/winter/snow_floor_nrm.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/winter/snow_01_color.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/winter/snow_01_nrm.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/winter/snow_03_color.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/winter/snow_03_nrm.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/coast/seaside_rock_color.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/coast/seaside_rock_nrm.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/coast/coast_sand_rocks_02_color.jpg"),w:768,h:768},
-    Map{data:include_bytes!("../assets/coast/coast_sand_rocks_02_nrm.jpg"),w:768,h:768},
+    source_map!("../assets/quarry/stadium_limestone_gravel_floor_color.jpg",768,768,veyra_astc_earthcolor,"earthColor",8),
+    source_map!("../assets/quarry/stadium_limestone_gravel_floor_nrm.jpg",768,768,veyra_astc_earthnrm,"earthNrm",8),
+    source_map!("../assets/quarry/rocks_ground_01_color.jpg",768,768,veyra_astc_earthcolor,"earthColor",9),
+    source_map!("../assets/quarry/rocks_ground_01_nrm.jpg",768,768,veyra_astc_earthnrm,"earthNrm",9),
+    source_map!("../assets/quarry/quarry_wall_02_color.jpg",768,768,veyra_astc_earthcolor,"earthColor",10),
+    source_map!("../assets/quarry/quarry_wall_02_nrm.jpg",768,768,veyra_astc_earthnrm,"earthNrm",10),
+    source_map!("../assets/winter/snow_02_color.jpg",768,768,veyra_astc_earthcolor,"earthColor",11),
+    source_map!("../assets/winter/snow_02_nrm.jpg",768,768,veyra_astc_earthnrm,"earthNrm",11),
+    source_map!("../assets/winter/snow_floor_color.jpg",768,768,veyra_astc_earthcolor,"earthColor",12),
+    source_map!("../assets/winter/snow_floor_nrm.jpg",768,768,veyra_astc_earthnrm,"earthNrm",12),
+    source_map!("../assets/winter/snow_01_color.jpg",768,768,veyra_astc_earthcolor,"earthColor",13),
+    source_map!("../assets/winter/snow_01_nrm.jpg",768,768,veyra_astc_earthnrm,"earthNrm",13),
+    source_map!("../assets/winter/snow_03_color.jpg",768,768,veyra_astc_earthcolor,"earthColor",14),
+    source_map!("../assets/winter/snow_03_nrm.jpg",768,768,veyra_astc_earthnrm,"earthNrm",14),
+    source_map!("../assets/coast/seaside_rock_color.jpg",768,768,veyra_astc_earthcolor,"earthColor",15),
+    source_map!("../assets/coast/seaside_rock_nrm.jpg",768,768,veyra_astc_earthnrm,"earthNrm",15),
+    source_map!("../assets/coast/coast_sand_rocks_02_color.jpg",768,768,veyra_astc_earthcolor,"earthColor",16),
+    source_map!("../assets/coast/coast_sand_rocks_02_nrm.jpg",768,768,veyra_astc_earthnrm,"earthNrm",16),
 ];
 const RURAL:[Map;38]=[
-    Map{data:include_bytes!("../assets/rural/weathered_planks_color.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/rural/weathered_planks_nrm.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/rural/distressed_painted_planks_color.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/rural/distressed_painted_planks_nrm.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/rural/corrugated_iron_color.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/rural/corrugated_iron_nrm.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/rural/rusty_metal_color.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/rural/rusty_metal_nrm.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/rural/brick_wall_02_color.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/rural/brick_wall_02_nrm.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/rural/farm_furrows_color.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/rural/farm_furrows_nrm.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/rural/garage_floor_color.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/rural/garage_floor_nrm.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/workshop/cardboard_color.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/workshop/cardboard_nrm.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/workshop/brushed_steel_color.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/workshop/brushed_steel_nrm.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/workshop/plywood_color.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/workshop/plywood_nrm.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/meridian/pavement_color.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/meridian/pavement_normal_rough.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/meridian/park_grass_color.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/meridian/park_grass_normal_rough.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/meridian/tree_bark_color.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/meridian/tree_bark_normal_rough.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/meridian/facade_cast_color.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/meridian/facade_cast_normal_rough.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/meridian/facade_cladding_color.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/meridian/facade_cladding_normal_rough.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/meridian/facade_dark_tile_color.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/meridian/facade_dark_tile_normal_rough.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/meridian/warehouse_siding_color.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/meridian/warehouse_siding_normal_rough.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/meridian/warehouse_shutter_color.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/meridian/warehouse_shutter_normal_rough.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/meridian/warehouse_concrete_color.jpg"),w:640,h:640},
-    Map{data:include_bytes!("../assets/meridian/warehouse_concrete_normal_rough.jpg"),w:640,h:640},
+    source_map!("../assets/rural/weathered_planks_color.jpg",640,640,veyra_astc_ruralcolor,"ruralColor",0),
+    source_map!("../assets/rural/weathered_planks_nrm.jpg",640,640,veyra_astc_ruralnrm,"ruralNrm",0),
+    source_map!("../assets/rural/distressed_painted_planks_color.jpg",640,640,veyra_astc_ruralcolor,"ruralColor",1),
+    source_map!("../assets/rural/distressed_painted_planks_nrm.jpg",640,640,veyra_astc_ruralnrm,"ruralNrm",1),
+    source_map!("../assets/rural/corrugated_iron_color.jpg",640,640,veyra_astc_ruralcolor,"ruralColor",2),
+    source_map!("../assets/rural/corrugated_iron_nrm.jpg",640,640,veyra_astc_ruralnrm,"ruralNrm",2),
+    source_map!("../assets/rural/rusty_metal_color.jpg",640,640,veyra_astc_ruralcolor,"ruralColor",3),
+    source_map!("../assets/rural/rusty_metal_nrm.jpg",640,640,veyra_astc_ruralnrm,"ruralNrm",3),
+    source_map!("../assets/rural/brick_wall_02_color.jpg",640,640,veyra_astc_ruralcolor,"ruralColor",4),
+    source_map!("../assets/rural/brick_wall_02_nrm.jpg",640,640,veyra_astc_ruralnrm,"ruralNrm",4),
+    source_map!("../assets/rural/farm_furrows_color.jpg",640,640,veyra_astc_ruralcolor,"ruralColor",5),
+    source_map!("../assets/rural/farm_furrows_nrm.jpg",640,640,veyra_astc_ruralnrm,"ruralNrm",5),
+    source_map!("../assets/rural/garage_floor_color.jpg",640,640,veyra_astc_ruralcolor,"ruralColor",6),
+    source_map!("../assets/rural/garage_floor_nrm.jpg",640,640,veyra_astc_ruralnrm,"ruralNrm",6),
+    source_map!("../assets/workshop/cardboard_color.jpg",640,640,veyra_astc_ruralcolor,"ruralColor",7),
+    source_map!("../assets/workshop/cardboard_nrm.jpg",640,640,veyra_astc_ruralnrm,"ruralNrm",7),
+    source_map!("../assets/workshop/brushed_steel_color.jpg",640,640,veyra_astc_ruralcolor,"ruralColor",8),
+    source_map!("../assets/workshop/brushed_steel_nrm.jpg",640,640,veyra_astc_ruralnrm,"ruralNrm",8),
+    source_map!("../assets/workshop/plywood_color.jpg",640,640,veyra_astc_ruralcolor,"ruralColor",9),
+    source_map!("../assets/workshop/plywood_nrm.jpg",640,640,veyra_astc_ruralnrm,"ruralNrm",9),
+    source_map!("../assets/meridian/pavement_color.jpg",640,640,veyra_astc_ruralcolor,"ruralColor",10),
+    source_map!("../assets/meridian/pavement_normal_rough.jpg",640,640,veyra_astc_ruralnrm,"ruralNrm",10),
+    source_map!("../assets/meridian/park_grass_color.jpg",640,640,veyra_astc_ruralcolor,"ruralColor",11),
+    source_map!("../assets/meridian/park_grass_normal_rough.jpg",640,640,veyra_astc_ruralnrm,"ruralNrm",11),
+    source_map!("../assets/meridian/tree_bark_color.jpg",640,640,veyra_astc_ruralcolor,"ruralColor",12),
+    source_map!("../assets/meridian/tree_bark_normal_rough.jpg",640,640,veyra_astc_ruralnrm,"ruralNrm",12),
+    source_map!("../assets/meridian/facade_cast_color.jpg",640,640,veyra_astc_ruralcolor,"ruralColor",13),
+    source_map!("../assets/meridian/facade_cast_normal_rough.jpg",640,640,veyra_astc_ruralnrm,"ruralNrm",13),
+    source_map!("../assets/meridian/facade_cladding_color.jpg",640,640,veyra_astc_ruralcolor,"ruralColor",14),
+    source_map!("../assets/meridian/facade_cladding_normal_rough.jpg",640,640,veyra_astc_ruralnrm,"ruralNrm",14),
+    source_map!("../assets/meridian/facade_dark_tile_color.jpg",640,640,veyra_astc_ruralcolor,"ruralColor",15),
+    source_map!("../assets/meridian/facade_dark_tile_normal_rough.jpg",640,640,veyra_astc_ruralnrm,"ruralNrm",15),
+    source_map!("../assets/meridian/warehouse_siding_color.jpg",640,640,veyra_astc_ruralcolor,"ruralColor",16),
+    source_map!("../assets/meridian/warehouse_siding_normal_rough.jpg",640,640,veyra_astc_ruralnrm,"ruralNrm",16),
+    source_map!("../assets/meridian/warehouse_shutter_color.jpg",640,640,veyra_astc_ruralcolor,"ruralColor",17),
+    source_map!("../assets/meridian/warehouse_shutter_normal_rough.jpg",640,640,veyra_astc_ruralnrm,"ruralNrm",17),
+    source_map!("../assets/meridian/warehouse_concrete_color.jpg",640,640,veyra_astc_ruralcolor,"ruralColor",18),
+    source_map!("../assets/meridian/warehouse_concrete_normal_rough.jpg",640,640,veyra_astc_ruralnrm,"ruralNrm",18),
 ];
 // Layered color and normal/roughness arrays preserve exact texel sampling
 // without an atlas seam or adding texture units beyond GLES3's minimum.
@@ -162,8 +156,8 @@ unsafe fn load_maps(maps:&[Map;6],panorama:bool)->[u32;6]{
     })
 }
 pub(super) unsafe fn upload()->[u32;6]{load_maps(&MAPS,true)}
-const WINTER_ENV:Map=Map{data:include_bytes!("../assets/winter/snowy_forest_panorama.jpg"),w:1024,h:512};
-const WINTER_SKY:Map=Map{data:include_bytes!("../assets/winter/snow_clouds.jpg"),w:1024,h:512};
+const WINTER_ENV:Map=source_map!("../assets/winter/snowy_forest_panorama.jpg",1024,512,veyra_astc_winterpanorama,"winterPanorama",0);
+const WINTER_SKY:Map=source_map!("../assets/winter/snow_clouds.jpg",1024,512,veyra_astc_wintersky,"winterSky",0);
 pub(super) unsafe fn upload_winter_env()->u32{upload_panorama(&WINTER_ENV)}
 pub(super) unsafe fn upload_winter_sky()->u32{upload_panorama(&WINTER_SKY)}
 unsafe fn upload_panorama(map:&Map)->u32{
@@ -177,17 +171,17 @@ unsafe fn upload_panorama(map:&Map)->u32{
 fn winter_env_map_decodes(){assert_eq!(rgb(&WINTER_ENV).len(),1024*512*3);assert_eq!(rgb(&WINTER_SKY).len(),1024*512*3);}
 
 const SOIL_RELIEF:[Map;11]=[
-    Map{data:include_bytes!("../assets/earth/rocks_ground_02_relief.jpg"),w:512,h:512},
-    Map{data:include_bytes!("../assets/earth/grass_path_3_relief.jpg"),w:512,h:512},
-    Map{data:include_bytes!("../assets/earth/gravel_relief.jpg"),w:512,h:512},
-    Map{data:include_bytes!("../assets/quarry/stadium_limestone_gravel_floor_relief.jpg"),w:512,h:512},
-    Map{data:include_bytes!("../assets/quarry/rocks_ground_01_relief.jpg"),w:512,h:512},
-    Map{data:include_bytes!("../assets/quarry/quarry_wall_02_relief.jpg"),w:512,h:512},
-    Map{data:include_bytes!("../assets/winter/snow_01_relief.jpg"),w:512,h:512},
-    Map{data:include_bytes!("../assets/winter/snow_05_tread.jpg"),w:512,h:512},
-    Map{data:include_bytes!("../assets/winter/snow_03_relief.jpg"),w:512,h:512},
-    Map{data:include_bytes!("../assets/coast/seaside_rock_relief.jpg"),w:512,h:512},
-    Map{data:include_bytes!("../assets/coast/coast_sand_rocks_02_relief.jpg"),w:512,h:512},
+    source_map!("../assets/earth/rocks_ground_02_relief.jpg",512,512,veyra_astc_earthrelief,"earthRelief",0),
+    source_map!("../assets/earth/grass_path_3_relief.jpg",512,512,veyra_astc_earthrelief,"earthRelief",1),
+    source_map!("../assets/earth/gravel_relief.jpg",512,512,veyra_astc_earthrelief,"earthRelief",2),
+    source_map!("../assets/quarry/stadium_limestone_gravel_floor_relief.jpg",512,512,veyra_astc_earthrelief,"earthRelief",3),
+    source_map!("../assets/quarry/rocks_ground_01_relief.jpg",512,512,veyra_astc_earthrelief,"earthRelief",4),
+    source_map!("../assets/quarry/quarry_wall_02_relief.jpg",512,512,veyra_astc_earthrelief,"earthRelief",5),
+    source_map!("../assets/winter/snow_01_relief.jpg",512,512,veyra_astc_earthrelief,"earthRelief",6),
+    source_map!("../assets/winter/snow_05_tread.jpg",512,512,veyra_astc_earthrelief,"earthRelief",7),
+    source_map!("../assets/winter/snow_03_relief.jpg",512,512,veyra_astc_earthrelief,"earthRelief",8),
+    source_map!("../assets/coast/seaside_rock_relief.jpg",512,512,veyra_astc_earthrelief,"earthRelief",9),
+    source_map!("../assets/coast/coast_sand_rocks_02_relief.jpg",512,512,veyra_astc_earthrelief,"earthRelief",10),
 ];
 pub(super) unsafe fn upload_earth()->[u32;3]{
     let [color,normal]=paired_array(&EARTH);
@@ -222,10 +216,12 @@ fn material_layout_and_normal_bias() {
     }
 }
 
+pub(crate) fn warehouse_relief_rgb()->Vec<u8>{
+    rgb(&source_map!("../assets/meridian/warehouse_relief.jpg",640,640,veyra_astc_warehouserelief,"warehouseRelief",0))
+}
 #[test]
 fn warehouse_relief_preserves_three_nonconstant_height_scans(){
-    let m=Map{data:include_bytes!("../assets/meridian/warehouse_relief.jpg"),w:640,h:640};
-    let p=rgb(&m);
+    let p=warehouse_relief_rgb();
     for c in 0..3{
         let lo=*p[c..].iter().step_by(3).min().unwrap();
         let hi=*p[c..].iter().step_by(3).max().unwrap();
@@ -278,7 +274,7 @@ pub(crate) fn lab_texture(name:&str)->Option<LabTexture>{
         "canopyAtlas"=>LabTexture{width:1024,height:1024,layers:1,channels:4,array:false,repeat_x:false,repeat_y:false,
             bytes:masked(include_bytes!("../assets/meridian/canopy_color.jpg"),include_bytes!("../assets/meridian/canopy_alpha.jpg"))},
         "warehouseRelief"=>LabTexture{width:640,height:640,layers:1,channels:3,array:false,repeat_x:true,repeat_y:true,
-            bytes:decoded(include_bytes!("../assets/meridian/warehouse_relief.jpg"))},
+            bytes:warehouse_relief_rgb()},
         "pbrMap"=>{
             let n=decoded(include_bytes!("../assets/garage/x6/normal.jpg"));
             let m=decoded(include_bytes!("../assets/garage/x6/material.jpg"));

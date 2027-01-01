@@ -103,6 +103,10 @@ cp "$root/assets/meridian/ATTRIBUTION.md" "$tmp/credits/Meridian-ATTRIBUTION.md"
 if [[ -f "$root/assets/pedestrians/ATTRIBUTION.md" ]]; then cp "$root/assets/pedestrians/ATTRIBUTION.md" "$tmp/credits/Pedestrians-ATTRIBUTION.md"; fi
 cp "$root/assets/miniz-oxide-LICENSE.txt" "$tmp/credits/"
 cp "$root/assets/adler2-LICENSE.txt" "$tmp/credits/"
+if [[ ",${VEYRA_EXTRA_FEATURES:-}," == *",astc-dedup,"* ]]; then
+    cp "$root/assets/astc-decode-LICENSE.txt" "$tmp/credits/"
+    cp "$root/docs/ASTC_RELEASE.md" "$tmp/credits/ASTC-ATTRIBUTION.md"
+fi
 if [[ ",${VEYRA_EXTRA_FEATURES:-}," == *",recorded-v10,"* ]]; then
     cp "$root/docs/RECORDED_V10.md" "$tmp/credits/Huracan-recordings-ATTRIBUTION.md"
 fi

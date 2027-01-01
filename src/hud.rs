@@ -865,7 +865,10 @@ impl Hud {
                 let display=d.display_fps.map_or("N/A".into(),|f|format!("{f:.1} FPS"));
                 let gpu=d.gpu_ms.map_or("-".into(),|ms|format!("{ms:.1} MS"));
                 let p95=d.display_p95_ms.map_or("N/A".into(),|ms|format!("{ms:.1} MS"));
+                #[cfg(not(feature="astc-textures"))]
                 self.rounded(vec2(w-240.,200.),vec2(420.,191.),12.,0xd5111b24,0xd5111b24);
+                #[cfg(feature="astc-textures")]
+                self.rounded(vec2(w-240.,211.),vec2(420.,213.),12.,0xd5111b24,0xd5111b24);
                 self.right_text(&format!("VULKAN | DISPLAY {display}"),w-42.,120.,13.,WHITE);
                 self.right_text(&format!("SUBMIT {submit} FPS | GPU {gpu}"),w-42.,140.,13.,WHITE);
                 self.right_text(&format!("P95 {p95} | {}×{} / {}×{} | S{}",d.scene.0,d.scene.1,d.screen.0,d.screen.1,d.shadow_size),w-42.,160.,11.,WHITE);
@@ -884,6 +887,8 @@ impl Hud {
                     self.right_text(&format!("CPU WAIT {:.1} SIM {:.1} CITY {:.1} PLAN {:.1}",wait,sim,city,plan),w-42.,242.,11.,WHITE);
                     self.right_text(&format!("ACTOR {:.1} PREP {:.1} SUBMIT {:.1} MS",actors,prep,send),w-42.,262.,11.,WHITE);
                 }
+                #[cfg(feature="astc-textures")]
+                self.right_text(&format!("ASTC {} | BANK {:.1} MIB",if d.astc.0>0{format!("4X4 ({})",d.astc.0)}else{"FALLBACK".into()},d.astc.1 as f64/1048576.),w-42.,283.,11.,WHITE);
                 return;
             }
             #[cfg(feature="vulkan-lab")]

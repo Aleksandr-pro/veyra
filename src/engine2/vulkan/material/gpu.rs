@@ -608,6 +608,81 @@ impl<'a> Image<'a> {
         self.d
             .cmd_pipeline_barrier(cmd, src, dst, vk::DependencyFlags::empty(), &[], &[], &b);
     }
+    #[cfg(feature="astc-textures")]
+    fn compressed(ctx:&'a Context,upload:&mut Immediate<'a>,src:super::astc::Entry<'_>)->LabResult<Option<Self>>{
+        if !ctx.caps.astc_ldr{return Ok(None);}
+        #[cfg(not(target_os="android"))]
+        if std::env::var_os("VEYRA_ASTC_FORCE_FALLBACK").is_some(){return Ok(None);}
+        use vk::{AccessFlags as A,ImageLayout as L,PipelineStageFlags as S,FormatFeatureFlags as F};
+        let format=vk::Format::ASTC_4X4_UNORM_BLOCK;
+        let usage=vk::ImageUsageFlags::SAMPLED|vk::ImageUsageFlags::TRANSFER_DST;
+        let mips=src.mips();
+        let compatible=unsafe{
+            let instance=&ctx.owner.instance;
+            let flags=instance.get_physical_device_format_properties(ctx.physical,format).optimal_tiling_features;
+            flags.contains(F::SAMPLED_IMAGE|F::SAMPLED_IMAGE_FILTER_LINEAR|F::TRANSFER_DST)
+            && instance.get_physical_device_image_format_properties(ctx.physical,format,vk::ImageType::TYPE_2D,vk::ImageTiling::OPTIMAL,usage,vk::ImageCreateFlags::empty())
+                .map_or(false,|p|p.max_extent.width>=src.w&&p.max_extent.height>=src.h&&p.max_mip_levels>=mips&&p.max_array_layers>=src.layers)
+        };
+        if !compatible{return Ok(None);}
+        let staging=Buffer::new(ctx,src.payload.len() as u64,vk::BufferUsageFlags::TRANSFER_SRC)?;
+        staging.write_bytes(src.payload)?;
+        let mut t=Self::new(ctx,src.w,src.h,mips,src.layers,src.array(),format,vk::ImageAspectFlags::COLOR,usage)?;
+        // Every mip was baked independently from the uncompressed source.
+        // No vkCmdBlitImage on ASTC: this path requires only sampled+transfer.
+        let mut offset=0u64;
+        let mut regions=Vec::with_capacity(mips as usize);
+        for i in 0..mips{
+            regions.push(vk::BufferImageCopy::default().buffer_offset(offset).image_subresource(t.levels(i))
+                .image_extent(vk::Extent3D{width:(src.w>>i).max(1),height:(src.h>>i).max(1),depth:1}));
+            offset+=src.level_size(i) as u64;
+        }
+        debug_assert_eq!(offset,src.payload.len() as u64);
+        upload.run(|cmd|unsafe{
+            t.barrier(cmd,0,mips,L::UNDEFINED,L::TRANSFER_DST_OPTIMAL,S::TOP_OF_PIPE,S::TRANSFER,A::empty(),A::TRANSFER_WRITE);
+            t.d.cmd_copy_buffer_to_image(cmd,staging.handle,t.image,L::TRANSFER_DST_OPTIMAL,&regions);
+            t.barrier(cmd,0,mips,L::TRANSFER_DST_OPTIMAL,L::SHADER_READ_ONLY_OPTIMAL,S::TRANSFER,S::FRAGMENT_SHADER,A::TRANSFER_WRITE,A::SHADER_READ);
+            Ok(())
+        })?;
+        let address=|repeat|if repeat{vk::SamplerAddressMode::REPEAT}else{vk::SamplerAddressMode::CLAMP_TO_EDGE};
+        t.sampler=unsafe{t.d.create_sampler(&vk::SamplerCreateInfo::default()
+            .mag_filter(vk::Filter::LINEAR).min_filter(vk::Filter::LINEAR).mipmap_mode(vk::SamplerMipmapMode::LINEAR)
+            .address_mode_u(address(src.repeat_x())).address_mode_v(address(src.repeat_y()))
+            .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE).min_lod(0.).max_lod((mips-1)as f32),None).map_err(err)?};
+        Ok(Some(t))
+    }
+    #[cfg(feature="astc-dedup")]
+    fn decoded_astc(ctx:&'a Context,upload:&mut Immediate<'a>,src:super::astc::Entry<'_>)->LabResult<Self>{
+        use vk::{AccessFlags as A,ImageLayout as L,PipelineStageFlags as S};
+        let format=vk::Format::R8G8B8A8_UNORM;
+        let usage=vk::ImageUsageFlags::SAMPLED|vk::ImageUsageFlags::TRANSFER_DST;
+        let mips=src.mips();
+        let mut t=Self::new(ctx,src.w,src.h,mips,src.layers,src.array(),format,vk::ImageAspectFlags::COLOR,usage)?;
+        // Per-mip staging bounds peak memory. No GPU blit or mip regeneration.
+        for mip in 0..mips{
+            let w=(src.w>>mip).max(1);let h=(src.h>>mip).max(1);
+            let bytes=w as usize*h as usize*4*src.layers as usize;
+            let staging=Buffer::new(ctx,bytes as u64,vk::BufferUsageFlags::TRANSFER_SRC)?;
+            let mut rgba=Vec::with_capacity(bytes);
+            for layer in 0..src.layers {rgba.extend(src.decode_layer(mip,layer,4)?);}
+            staging.write_bytes(&rgba)?;
+            drop(rgba);
+            let region=[vk::BufferImageCopy::default().image_subresource(t.levels(mip))
+                .image_extent(vk::Extent3D{width:w,height:h,depth:1})];
+            upload.run(|cmd|unsafe{
+                t.barrier(cmd,mip,1,L::UNDEFINED,L::TRANSFER_DST_OPTIMAL,S::TOP_OF_PIPE,S::TRANSFER,A::empty(),A::TRANSFER_WRITE);
+                t.d.cmd_copy_buffer_to_image(cmd,staging.handle,t.image,L::TRANSFER_DST_OPTIMAL,&region);
+                t.barrier(cmd,mip,1,L::TRANSFER_DST_OPTIMAL,L::SHADER_READ_ONLY_OPTIMAL,S::TRANSFER,S::FRAGMENT_SHADER,A::TRANSFER_WRITE,A::SHADER_READ);
+                Ok(())
+            })?;
+        }
+        let address=|repeat|if repeat{vk::SamplerAddressMode::REPEAT}else{vk::SamplerAddressMode::CLAMP_TO_EDGE};
+        t.sampler=unsafe{t.d.create_sampler(&vk::SamplerCreateInfo::default()
+            .mag_filter(vk::Filter::LINEAR).min_filter(vk::Filter::LINEAR).mipmap_mode(vk::SamplerMipmapMode::LINEAR)
+            .address_mode_u(address(src.repeat_x())).address_mode_v(address(src.repeat_y()))
+            .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE).min_lod(0.).max_lod((mips-1)as f32),None).map_err(err)?};
+        Ok(t)
+    }
     fn texture(ctx: &'a Context, upload: &mut Immediate<'a>, src: &LabTexture) -> LabResult<Self> {
         let expected =
             src.width as usize * src.height as usize * src.layers as usize * src.channels as usize;
@@ -849,6 +924,8 @@ pub(super) struct Bank<'a> {
     images: BTreeMap<&'static str, Image<'a>>,
     pub decoded_bytes: usize,
     pub resident_bytes: u64,
+    #[cfg(feature="astc-textures")]
+    astc_images:usize,
 }
 fn alias(name: &str) -> &str {
     match name {
@@ -874,6 +951,8 @@ impl<'a> Bank<'a> {
             images: BTreeMap::new(),
             decoded_bytes: 0,
             resident_bytes: 0,
+            #[cfg(feature="astc-textures")]
+            astc_images:0,
         };
         for &entry in Family::Summer
             .samplers()
@@ -890,6 +969,28 @@ impl<'a> Bank<'a> {
                 bank.resident_bytes += image.allocation_bytes;
                 bank.images.insert(name, image);
                 continue;
+            }
+            #[cfg(feature="astc-textures")]
+            if let Some(entry)=super::astc::get(name){
+                match Image::compressed(ctx,&mut upload.0,entry){
+                    Ok(Some(t))=>{
+                        bank.decoded_bytes+=entry.decoded_bytes();
+                        bank.resident_bytes+=t.allocation_bytes;
+                        bank.astc_images+=1;
+                        bank.images.insert(name,t);
+                        continue;
+                    }
+                    Ok(None)=>{},
+                    Err(e)=>eprintln!("ASTC fallback for {name}: {e}"),
+                }
+                #[cfg(feature="astc-dedup")]
+                {
+                    let t=Image::decoded_astc(ctx,&mut upload.0,entry)?;
+                    bank.decoded_bytes+=entry.decoded_bytes();
+                    bank.resident_bytes+=t.allocation_bytes;
+                    bank.images.insert(name,t);
+                    continue;
+                }
             }
             let src = if botanical && name == "foliage" {
                 vegetation::texture()
@@ -1865,6 +1966,9 @@ pub(super) struct MaterialRenderer<'a> {
     mixed: Option<LayerGpu<'a>>,
 }
 impl<'a> MaterialRenderer<'a> {
+    #[cfg(feature="astc-textures")]
+    pub(super) fn astc_stats(&self)->(usize,u64){(self.bank.astc_images,self.bank.resident_bytes)}
+
     pub(super) fn new(ctx: &'a Context) -> LabResult<Self> {
         Self::with_botanical(ctx, false)
     }

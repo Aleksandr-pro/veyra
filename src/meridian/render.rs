@@ -202,7 +202,7 @@ impl Metro {
         // available for the old-world earth materials. Only warehouse
         // fragments sample it; all original texture layers are unchanged.
         let warehouse_relief=texture();
-        let relief=jpeg_decoder::Decoder::new(&include_bytes!("../../assets/meridian/warehouse_relief.jpg")[..]).decode().expect("Warehouse relief RGB");
+        let relief=crate::materials::warehouse_relief_rgb();
         assert_eq!(relief.len(),640*640*3);
         glTexParameteri(TEX,0x2802,0x2901);glTexParameteri(TEX,0x2803,0x2901);
         glTexImage2D(TEX,0,0x8051,640,640,0,0x1907,0x1401,relief.as_ptr().cast());
