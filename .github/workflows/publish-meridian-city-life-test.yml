@@ -1,0 +1,79 @@
+name: VEYRA City Life test APK
+on:
+  push:
+    branches: [test/meridian-city-life]
+    paths: [.github/workflows/publish-meridian-city-life-test.yml]
+permissions:
+  contents: write
+concurrency:
+  group: veyra-city-life-test
+  cancel-in-progress: false
+jobs:
+  preview:
+    if: github.repository == 'Aleksandr-pro/veyra'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_SHA: "3ccc2dcb019592e7ef67f29c4837d57b11f6baed"
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      LP_NUM_THREADS: "4"
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "8"
+    steps:
+      - name: Checkout verified City Life test source
+        run: |
+          set -euo pipefail
+          git init game
+          git -C game remote add origin https://github.com/Aleksandr-pro/veyra.git
+          git -C game fetch --depth=1 origin "$SOURCE_SHA"
+          git -C game checkout --detach FETCH_HEAD
+          test "$(git -C game rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git -C game rev-parse HEAD^{tree})" = "d53bfe622ac0934d24922209fbed9b0d9697f48c"
+      - name: Test game and native Vulkan
+        working-directory: game
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.85.1 --profile minimal --target aarch64-linux-android
+          rustup override set 1.85.1
+          sudo apt-get update
+          sudo apt-get install -y libgles2 libegl1 libgl1-mesa-dri libvulkan1 mesa-vulkan-drivers vulkan-tools
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)
+          test -n "$icd"
+          export VK_ICD_FILENAMES="$icd"
+          vulkaninfo --summary
+          cargo test --release --locked --features city-life -- --test-threads=2
+      - name: Build and verify separately installable test APK
+        working-directory: game
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?Android SDK missing}"
+          ndk="$sdk/ndk/27.3.13750724"
+          if [[ ! -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" || ! -x "$sdk/build-tools/35.0.0/aapt2" || ! -f "$sdk/platforms/android-35/android.jar" ]]; then
+            set +o pipefail
+            yes | sdkmanager --licenses >/dev/null
+            set -o pipefail
+            sdkmanager --install "ndk;27.3.13750724" "build-tools;35.0.0" "platforms;android-35"
+          fi
+          export ANDROID_NDK_HOME="$ndk"
+          export CARGO_TARGET_DIR="$PWD/target/android-build"
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/veyra-test-config"
+          VEYRA_EXTRA_FEATURES=city-life VEYRA_SIDE_BY_SIDE=1 VEYRA_COMPRESSED_NATIVE=1 VEYRA_DEVICE_TEST_ID=a15_citylife_public_20270101 VEYRA_DEVICE_TEST_LABEL="VEYRA City Life Public Test" VEYRA_COMPILED_CITY=0 bash tools/android.sh
+          mkdir -p "$RUNNER_TEMP/veyra-test-release"
+          apk="$RUNNER_TEMP/veyra-test-release/VEYRA-City-Life-Test.apk"
+          cp "$CARGO_TARGET_DIR/android/veyra-engine2-device-test-arm64.apk" "$apk"
+          "$sdk/build-tools/35.0.0/aapt2" dump badging "$apk" | tee "$RUNNER_TEMP/badging.txt"
+          grep -F "name='kz.veyra.drive.preview.v0910_a15_citylife_public_20270101' versionCode='48' versionName='0.9.10'" "$RUNNER_TEMP/badging.txt"
+          "$sdk/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk"
+          "$sdk/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
+          unzip -tq "$apk"
+          cd "$RUNNER_TEMP/veyra-test-release"
+          sha256sum VEYRA-City-Life-Test.apk | tee SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Publish test release only (not stable or updater)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/veyra-test-release"
+          sha256sum -c SHA256SUMS
+          gh release create veyra-city-life-test-20270101 VEYRA-City-Life-Test.apk SHA256SUMS --repo Aleksandr-pro/veyra --target "$SOURCE_SHA" --prerelease --latest=false --title "VEYRA City Life Test — Meridian" --notes "Experimental Android ARM64 test from the 0.9.10 base. 496 frontage plazas, 248 intersection gardens, modern canopies and additional NPC gathering points. Separate install and test signing; no stable update manifest. GPU workload measured in software Vulkan only; Galaxy A15 FPS requires device testing."
