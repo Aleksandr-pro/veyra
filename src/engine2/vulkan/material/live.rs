@@ -1493,3 +1493,94 @@ pub fn verify_pedestrian_runtime(output:&std::path::Path)->LabResult<()> {
     println!("PASS real Vulkan crowd native presentation and captures");
     Ok(())
 }
+
+/// Same native presentation path and fixed game state with/without transport:
+/// measures actor overhead independently of the already tested greenway.
+#[cfg(all(target_os="linux",feature="meridian-transit"))]
+pub fn verify_transit_runtime(output:&std::path::Path)->LabResult<()>{
+    let ctx=Context::headless_present()?;
+    let mut game=crate::Game::new();game.quality=1;
+    let (w,h)=(960,540);
+    let mut live=LiveRenderer::new(&ctx,&mut game,w,h)?;
+    std::fs::create_dir_all(output).map_err(err)?;
+    let mut frames=0;
+    for (name,route,open,front,night) in [
+        ("route-07-front",0,false,true,false),
+        ("route-12-doors",1,true,false,false),
+        ("route-12-front",1,false,true,false),
+        ("route-24-night",2,false,false,true)
+    ]{
+        let (pos,yaw)=game.world.traffic.transit.previews(route,open,front);
+        game.place_car(pos,yaw,crate::physics::Vehicle::Panther);
+        game.clock=12.;game.climate.preset(if night{4}else{2});
+        game.world.traffic.tick(game.car.pos,game.car.ride.height,game.clock,1./60.);
+        let (_view,s)=actors::live_snapshot(&game,Family::City,w,h,&live.parked);
+        assert!(s.buses.iter().any(|b|b.route==route&&b.pos.distance(pos)<21.));
+        println!("TRANSIT_VISIBLE {name} {:?}",s.buses.iter().map(|b|(b.route,b.pos,b.speed,b.doors)).collect::<Vec<_>>());
+        for enabled in [false,true,true,false]{
+            game.world.traffic.transit.diagnostic_hidden=!enabled;
+            for _ in 0..2{for _ in 0..240{if matches!(live.step(&mut game,0.)?,FrameOutcome::Presented{..}){break;}}}
+            live.suspend()?;live.resume();live.profile=ProfileWindow::default();let mut presents=0;
+            for _ in 0..5{
+                for _ in 0..240{if matches!(live.step(&mut game,0.)?,FrameOutcome::Presented{..}){presents+=1;break;}}
+            }
+            live.suspend()?;
+            println!("TRANSIT_GPU {name} enabled={enabled} presents={presents} {} CPU={:?}",live.profile.report(),live.last_cpu_ms);
+            if presents!=5{return Err("missing native transit frames".into());}
+            frames+=presents;live.resume();
+        }
+        game.world.traffic.transit.diagnostic_hidden=false;
+        let (view,s)=actors::live_snapshot(&game,Family::City,w,h,&live.parked);
+        let mut arena=gpu::CityArena::with_prefetch();
+        let frame=live.vk.stream_city(&mut arena,view.eye)?;
+        live.vk.set_city_glass(frame.glass.clone());
+        let mesh=arena.mesh()?;
+        let ranges=frame.visible_opaque(view);
+        let plan=FramePlan::for_car(&game.world,&live.prepared,&live.surfaces,view,&frame.ranges,&frame.distances,Some(&s.car));
+        live.vk.set_grass(&live.grass.frame(&plan))?;
+        live.vk.set_particles(&live.effects.frame(&plan))?;
+        live.vk.set_decals(&DecalFrame::from_game(&game,&plan))?;
+        live.vk.set_final(&FinalFrame::from_game(&game,&plan,w,h,true,true))?;
+        let mut without=s.clone();without.buses.clear();
+        let a=live.vk.render_actor_frame(mesh,&ranges,&frame.ranges,&plan,&ActorPasses::new(&plan,&without,&live.geometry),true)?;
+        let b=live.vk.render_actor_frame(mesh,&ranges,&frame.ranges,&plan,&ActorPasses::new(&plan,&s,&live.geometry),true)?;
+        let changed=a.chunks_exact(4).zip(b.chunks_exact(4)).filter(|(a,b)|a!=b).count();
+        println!("TRANSIT_PIXELS {name} changed={changed} camera={:?}",view.eye);
+        if changed<400{return Err(format!("no visible transit geometry in {name}"));}
+        write_ppm(&output.join(format!("{name}.ppm")),&b)?;
+        if (route==0&&front)||(route==1&&open){
+            // Native photo-QA view of the actual live world and source bus,
+            // without HUD obscuring the front optics or the opening doors.
+            let bus=s.buses.iter().find(|b|b.route==route).unwrap();
+            let f=crate::road::forward(bus.yaw);let right=crate::road::right(f);
+            let at=bus.pos+f*if open{9.0}else{7.6}+right*if open{6.4}else{-5.5};
+            let eye=crate::road::lift(at,8.2);
+            let look=crate::road::lift(bus.pos+f*0.35,7.45);
+            let mut photo=View::new(Family::City,"transit-photo",eye,look,w,h);
+            photo.live_climate=view.live_climate;photo.climate=view.climate;photo.clock=view.clock;photo.wet=view.wet;
+            let mut photo_arena=gpu::CityArena::with_prefetch();
+            let pf=live.vk.stream_city(&mut photo_arena,photo.eye)?;
+            live.vk.set_city_glass(pf.glass.clone());
+            let pm=photo_arena.mesh()?;let pr=pf.visible_opaque(photo);
+            let pp=FramePlan::for_car(&game.world,&live.prepared,&live.surfaces,photo,&pf.ranges,&pf.distances,Some(&s.car));
+            live.vk.set_grass(&live.grass.frame(&pp))?;
+            live.vk.set_particles(&live.effects.frame(&pp))?;
+            live.vk.set_decals(&DecalFrame::from_game(&game,&pp))?;
+            live.vk.set_final(&FinalFrame::from_game(&game,&pp,w,h,true,false))?;
+            let photo_image=live.vk.render_actor_frame(pm,&pr,&pf.ranges,&pp,&ActorPasses::new(&pp,&s,&live.geometry),true)?;
+            let name=if open{"route-12-photo-open"}else{"route-07-photo-front"};
+            write_ppm(&output.join(format!("{name}.ppm")),&photo_image)?;
+            if open{
+                let mut closed=s.clone();
+                for b in &mut closed.buses{if b.route==route{b.doors=0.;}}
+                let shut=live.vk.render_actor_frame(pm,&pr,&pf.ranges,&pp,&ActorPasses::new(&pp,&closed,&live.geometry),true)?;
+                write_ppm(&output.join("route-12-photo-closed.ppm"),&shut)?;
+                let changed=shut.chunks_exact(4).zip(photo_image.chunks_exact(4)).filter(|(a,b)|a!=b).count();
+                println!("TRANSIT_DOOR_PIXELS {changed}");
+                if changed<150{return Err("author door opening not visible in native photo view".into());}
+            }
+        }
+    }
+    println!("PASS real Vulkan transit {frames} presentations");
+    Ok(())
+}

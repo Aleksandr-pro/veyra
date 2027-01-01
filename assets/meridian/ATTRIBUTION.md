@@ -62,3 +62,18 @@ No external CAD, meshes, logos, brands or reference photographs are embedded.
 Deck and weathered steel reuse existing CC0 scanned material arrays; the
 containers on the cargo vessels are the existing original VEYRA models.
 The vessels are scenery, not certified engineering or navigational simulations.
+
+### Meridian public transit (experimental)
+- **Transit Bus | Two Service Doors (variant)** by KurtisMedia.
+  Original model: https://sketchfab.com/3d-models/transit-bus-two-service-doors-variant-80ccd0ba61af4c0cbc862db81b85a3e1
+  License: Creative Commons Attribution 4.0 International (CC BY 4.0),
+  https://creativecommons.org/licenses/by/4.0/
+  Original author modelling timelapse and demonstration:
+  https://www.youtube.com/watch?v=dxtysYm1FRU
+  Official Allen Institute for AI Objaverse archive copy:
+  https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-030/80ccd0ba61af4c0cbc862db81b85a3e1.glb
+  Modified for VEYRA: mobile mesh LODs, excluding source rig-only helper
+  objects, original pivot-based animated wheels and four doors, neutral
+  tinted glass and transit livery, PBR fixture adaptation, live destination
+  text rendered onto actual display surfaces. No endorsement implied.
+  Source manifest: assets/meridian/transit/source.json.

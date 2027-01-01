@@ -40,7 +40,7 @@ void main(){
     facadeUV=vec2((col.r-.5)*12.1,col.g*2.58);
     vehicleSignal.x=mod(floor(col.b*255.+.5),5.);
  }
- if(matID>=153&&matID<=155){
+ if((matID>=153&&matID<=155)||matID==228){
     vec3 e=floor(col.rgb*255.+.5);
     vehicleUV=(e.rg*16.+vec2(floor(e.b/16.),mod(e.b,16.)))/4095.;
  }
@@ -48,12 +48,24 @@ void main(){
  if(instance.x>1.5){
    vec4 pose=trafficPose[gl_InstanceID],motion=trafficMotion[gl_InstanceID];
    vehicleSignal=motion;
-   if(((matID>=145&&matID<=147)||matID==154)&&abs(motion.x)>.00001){
+   if(((matID>=145&&matID<=147)||matID==154||matID==235||matID==236)&&abs(motion.x)>.00001){
        float ax=pos.z>=0.?wheelGeom.x:wheelGeom.z;
        float hy=pos.z>=0.?wheelGeom.y:wheelGeom.w;
        float a=motion.x;mat2 roll=mat2(cos(a),sin(a),-sin(a),cos(a));
        xyz.yz=roll*(pos.yz-vec2(hy,ax))+vec2(hy,ax);
        n.yz=roll*n.yz;
+   }
+   // KurtisMedia's four actual source door leaves and glazing share their
+   // original pivots. Encoded in the otherwise unused bus normal byte.
+   if((matID==219||(matID>=225&&matID<=236))&&motion.w>.001){
+       int leaf=int(floor(norm.w*127.+.5));
+       if(leaf>=1&&leaf<=4){
+          vec2 h=vec2(1.223474,leaf==1?5.237533:leaf==2?4.425513:leaf==3?.768598:-.043422);
+          float a=(leaf==1||leaf==3?-1.:1.)*motion.w*1.48;
+          mat2 hinge=mat2(cos(a),sin(a),-sin(a),cos(a));
+          xyz.xz=hinge*(xyz.xz-h)+h-vec2(.10*motion.w,0.);
+          n.xz=hinge*n.xz;
+       }
    }
    float s=sin(pose.z),c=cos(pose.z);
    mat2 rot=mat2(c,s,s,-c);

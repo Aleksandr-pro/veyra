@@ -72,12 +72,16 @@ pub(crate) struct Traffic {
     circuits: Vec<Circuit>,
     pub local: Vec<Barrier>,
     pub visible: Vec<Visible>,
+    #[cfg(feature="meridian-transit")]
+    pub(crate) transit:super::transit::Transit,
 }
 impl Traffic {
     pub(crate) fn tick(&mut self, p: Vec2, h: f32, clock: f32, dt: f32) {
         self.local.clear();
         self.visible.clear();
         if p.y > -1200. {
+            #[cfg(feature="meridian-transit")]
+            self.transit.visible.clear();
             return;
         }
         if self.circuits.is_empty() {
@@ -105,6 +109,15 @@ impl Traffic {
                 let delta = p - pos;
                 if h < 9. && delta.dot(f) > -0.2 && delta.dot(right(f)).abs() < 2.42 {
                     gap = gap.min(delta.dot(f) - 5.8);
+                }
+                #[cfg(feature="meridian-transit")]
+                for bus in &self.transit.visible {
+                    let q=bus.pos-pos;let ahead=q.dot(f);
+                    if ahead>0.&&ahead<25.&&q.dot(right(f)).abs()<3.2 {
+                        let same_axis=crate::road::forward(bus.yaw).dot(f).abs();
+                        let rear=super::transit::HALF_LENGTH*same_axis+super::transit::HALF_WIDTH*(1.-same_axis);
+                        gap=gap.min(ahead-rear-3.5);
+                    }
                 }
                 let target = (gap.max(0.) * 5.6).sqrt().min(10.4 + (i % 4) as f32);
                 let driver = &mut c.cars[i];
@@ -134,6 +147,8 @@ impl Traffic {
                 }
             }
         }
+        #[cfg(feature="meridian-transit")]
+        self.transit.tick(p,h,clock,dt,&self.visible,&mut self.local);
     }
 }
 #[cfg(test)]

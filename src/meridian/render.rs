@@ -32,6 +32,10 @@ pub(crate) struct Metro {
     warehouse_relief:u32,
     studs: Buffer,
     vehicles: [[IndexedBuffer;3];3],
+    #[cfg(feature="meridian-transit")]
+    buses:[IndexedBuffer;3],
+    #[cfg(feature="meridian-transit")]
+    bus_glazing:[IndexedBuffer;3],
     traffic_atlas:u32,
     parked:Vec<street::Parked>,
     parked_grid:std::collections::HashMap<(i32,i32),Vec<usize>>,
@@ -221,6 +225,14 @@ impl Metro {
             let mut v=IndexedBuffer::new();let m=traffic_models::mesh(id,lod);
             v.set_compact(&crate::indexed::Geometry::single(&m.0),false);v
         }));
+        #[cfg(feature="meridian-transit")]
+        let buses=std::array::from_fn(|lod|{
+            let mut v=IndexedBuffer::new();v.set_compact(&crate::indexed::Geometry::single(&bus_model::mesh(0,lod).0),false);v
+        });
+        #[cfg(feature="meridian-transit")]
+        let bus_glazing=std::array::from_fn(|lod|{
+            let mut v=IndexedBuffer::new();v.set_compact(&crate::indexed::Geometry::single(&bus_model::glazing(lod).0),false);v
+        });
         let mut contact=Buffer::new(false);
         contact.set(&automobiles::contact_mesh().0,false);
         let parked:Vec<_>=(0..196).flat_map(|i|street::parking(&address(i))).collect();
@@ -235,6 +247,10 @@ impl Metro {
         let car_bytes=vehicles.iter().flatten().map(IndexedBuffer::bytes).sum::<usize>()+contact.count as usize*20;
         Self {
             vehicles,parked,parked_grid,parked_candidates:Vec::new(),
+            #[cfg(feature="meridian-transit")]
+            buses,
+            #[cfg(feature="meridian-transit")]
+            bus_glazing,
             traffic_groups:std::array::from_fn(|_|std::array::from_fn(|_|Vec::new())),
             contact_instances:Vec::new(),shadow_groups:std::array::from_fn(|_|Vec::new()),
             centers: std::array::from_fn(center),
@@ -724,6 +740,34 @@ impl Metro {
                 let(a,b)=draw_indexed_batch(p,&self.vehicles[id%3][lod],instances);
                 calls+=a;tris+=b;
             }
+        }
+        #[cfg(feature="meridian-transit")]
+        {
+            let w=transit::WHEEL;
+            vec(p.loc(c"wheelGeom"),vec4(w[0],w[1],w[2],w[3]));
+            let mut near=0;
+            let mut candidates=traffic.transit.visible.iter().collect::<Vec<_>>();
+            candidates.sort_by(|a,b|a.pos.distance_squared(eye.xz()).total_cmp(&b.pos.distance_squared(eye.xz())));
+            let mut glass=Vec::new();
+            for bus in candidates{
+                let d=bus.pos.distance(eye.xz());
+                if d>if pass==0{260.}else{38.}||!frustum.sphere(lift(bus.pos,7.65),6.5){continue;}
+                let lod=if pass==0&&d<31.&&near<1{near+=1;2}else if pass==0&&d<88.{1}else{0};
+                let pose=vec4(bus.pos.x,bus.pos.y,bus.yaw,0.);
+                let motion=vec4(if lod==0{0.}else{bus.wheel},bus.brake,1.,bus.doors);
+                let c=bus_model::color(bus.route);
+                let paint=vec4(((c>>16)&255)as f32/255.,((c>>8)&255)as f32/255.,(c&255)as f32/255.,bus.route as f32+2.);
+                vec(p.loc(c"carPaint"),paint);
+                let (a,b)=draw_indexed_batch(p,&self.buses[lod],&[(pose,motion)]);calls+=a;tris+=b;
+                glass.push((lod,pose,motion,paint));
+            }
+            glEnable(BLEND);glBlendFunc(0x0302,0x0303);glDepthMask(0);
+            for (lod,pose,motion,paint) in glass.into_iter().rev(){
+                vec(p.loc(c"carPaint"),paint);
+                let (a,b)=draw_indexed_batch(p,&self.bus_glazing[lod],&[(pose,motion)]);calls+=a;tris+=b;
+            }
+            glDepthMask(1);glDisable(BLEND);
+
         }
         vec(p.loc(c"instance"),Vec4::ZERO);
         (calls, tris)

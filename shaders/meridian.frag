@@ -116,6 +116,42 @@ float containerInk(vec2 p,int label,float fp){
     float ink=1.-smoothstep(.13-aa,.13+aa,dist);
     return ink*(1.-smoothstep(.09,.24,fp));
 }
+int transitGlyph(int ch,int row){
+  if(ch==48){const int a[7]=int[7](14,17,19,21,25,17,14);return a[row];}
+  if(ch==49){const int a[7]=int[7](4,12,4,4,4,4,14);return a[row];}
+  if(ch==50){const int a[7]=int[7](14,17,1,2,4,8,31);return a[row];}
+  if(ch==52){const int a[7]=int[7](2,6,10,18,31,2,2);return a[row];}
+  if(ch==55){const int a[7]=int[7](31,1,2,4,8,8,8);return a[row];}
+  if(ch==80){const int a[7]=int[7](30,17,17,30,16,16,16);return a[row];}
+  if(ch==79){const int a[7]=int[7](14,17,17,17,17,17,14);return a[row];}
+  if(ch==82){const int a[7]=int[7](30,17,17,30,20,18,17);return a[row];}
+  if(ch==84){const int a[7]=int[7](31,4,4,4,4,4,4);return a[row];}
+  if(ch==67){const int a[7]=int[7](14,17,16,16,16,17,14);return a[row];}
+  if(ch==69){const int a[7]=int[7](31,16,16,30,16,16,31);return a[row];}
+  if(ch==78){const int a[7]=int[7](17,25,25,21,19,19,17);return a[row];}
+  if(ch==65){const int a[7]=int[7](14,17,17,31,17,17,17);return a[row];}
+  if(ch==83){const int a[7]=int[7](14,17,16,14,1,17,14);return a[row];}
+  return 0;
+}
+float transitSign(vec2 uv,int route,bool rear){
+    int count=rear?2:(route==1?9:7);
+    vec2 q=(uv-vec2(.035,.12))/vec2(.93,.76);
+    if(any(lessThan(q,vec2(0.)))||any(greaterThan(q,vec2(1.))))return 0.;
+    q.x*=float(count);
+    int i=clamp(int(floor(q.x)),0,count-1);
+    const int w0[9]=int[9](48,55,32,80,79,82,84,32,32);
+    const int w1[9]=int[9](49,50,32,67,69,78,84,82,69);
+    const int w2[9]=int[9](50,52,32,69,65,83,84,32,32);
+    int ch=route==0?w0[i]:route==1?w1[i]:w2[i];
+    vec2 bit=vec2(fract(q.x)*6.,q.y*7.);
+    int x=clamp(int(bit.x),0,5),y=clamp(int(bit.y),0,6);
+    if(x>=5)return 0.;
+    int row=transitGlyph(ch,y);
+    float v=float((row>>(4-x))&1);
+    vec2 d=abs(fract(bit)-.5);
+    return v*(1.-smoothstep(.43,.52,max(d.x,d.y)));
+}
+
 void main(){
  int m=matID;
  if(dyn.w==1.&&dot(clipPlane,vec4(xyz,1.))<.015)discard;
@@ -127,6 +163,20 @@ void main(){
  float day=weather.x,gold=weather.y,over=weather.z;
  float dusk=clamp((1.-day)*1.6+gold*.42+over*.15,0.,1.);
  vec3 haze=horizon(day,gold,over),albedo=base,emission=vec3(0.);
+ if(m==219){
+    // Source glass is a real window over the real interior; only its
+    // front-facing skin contributes. CityContact does alpha blending
+    // and depth-tests without writing depth over the actual seats.
+    if(dot(normalize(n+vec3(.00001)),V)<0.)discard;
+    float face=clamp(abs(dot(N,V)),0.,1.);
+    float fres=pow(1.-face,3.);
+    vec3 R=reflect(-V,N);
+    vec3 reflection=env(R,day,gold,over);
+    reflection=mix(reflection,vec3(.045,.065,.085)*(.30+.70*day),smoothstep(.1,.65,-R.y));
+    float alpha=mix(.19+.54*fres,.95,smoothstep(77.,112.,dist));
+    vec3 coat=mix(vec3(.045,.072,.083),reflection*.78,.29+.63*fres);
+    pixel=vec4(coat,alpha);return;
+ }
  if(m==150){
     vec2 q=abs(base.rg-.5)*2.;
     float fall=(1.-smoothstep(.58,1.,q.x))*(1.-smoothstep(.82,1.,q.y));
@@ -770,6 +820,47 @@ void main(){
     coating=mix(coating,coating*vec3(.46,.51,.59),tower*.53);
     coatColor=coating;coatWeight=(.13+.46*fres)*(1.-dirt);
     rough=mix(.16,.10,wet);metal=.10;
+ }else if(m>=225&&m<=236){
+    // Original KurtisMedia hard-surface geometry and source PBR materials;
+    // plausible automotive coating, textured rubber, metal optics,
+    // upholstery and neutral transit livery adaptation.
+    rough=.55;metal=.025;
+    float fine=texture(grain,vehicleLocal.xz*8.3+vehicleLocal.yy*3.1).r;
+    if(m==225){
+        float lower=1.-smoothstep(1.10,1.135,vehicleLocal.y);
+        albedo=mix(base,carPaint.rgb*.91,lower*.95)*(.96+.065*fine);
+        vec3 R=reflect(-V,N);float fres=pow(1.-abs(dot(N,V)),3.5);
+        coatColor=mix(env(R,day,gold,over),vec3(.06,.075,.085)*(.4+.6*day),smoothstep(.1,.65,-R.y));
+        coatWeight=.07+.35*fres;rough=mix(.19,.11,wet);metal=.07;
+    }else if(m==226){
+        albedo*=.77+.25*fine;rough=.78;
+    }else if(m==227||m==236){
+        albedo*=.82+.22*fine;rough=m==236?.25:.32;metal=.58;
+        vec3 R=reflect(-V,N);coatColor=env(R,day,gold,over);coatWeight=.19+.24*pow(1.-abs(dot(N,V)),3.);
+    }else if(m==235){
+        albedo*=.73+.28*fine;rough=.92;metal=.0;
+    }else if(m==228){
+        float on=transitSign(vehicleUV,int(clamp(carPaint.w-2.,0.,2.)),vehicleLocal.z< -4.8);
+        albedo=mix(vec3(.009,.012,.013),vec3(.9,.53,.065),on);
+        emission=vec3(1.,.53,.055)*on*(.43+1.0*dusk);rough=.25;
+    }else if(m==229){
+        albedo*=.82+.18*fine;rough=.77;emission+=albedo*.075*dusk;
+    }else if(m==230||m==231||m==232){
+        vec3 R=reflect(-V,N);coatColor=env(R,day,gold,over);coatWeight=.1+.24*pow(1.-abs(dot(N,V)),3.);
+        rough=.12;metal=.045;
+        float run=min(1.,vehicleSignal.z);
+        if(m==230)emission+=base*run*(.13+.95*dusk)*step(4.5,vehicleLocal.z);
+        if(m==231)emission+=vec3(.82,.038,.016)*run*(.12+.50*dusk+1.12*vehicleSignal.y);
+        if(m==232)emission+=base*run*.18*dusk;
+    }else if(m==233){
+        rough=.48;emission+=vec3(.44,.41,.31)*dusk*.46;
+    }else if(m==234){
+        vec3 R=reflect(-V,N);albedo*=.25;coatColor=env(R,day,gold,over);coatWeight=.79;rough=.08;metal=.38;
+    }
+ }else if(m==220){
+    // Amber LED route matrix remains clearly legible under bright sun and
+    // never blooms into unreadable white lettering at night.
+    albedo=base*.75;emission=base*(.72+1.24*dusk);rough=.36;metal=0.;
  }else if(m==142){
     vec3 r=reflect(-V,N);
     float fres=pow(1.-abs(dot(N,V)),3.);

@@ -47,6 +47,30 @@ pub(super) fn parking(s:&Site)->Vec<Parked>{
     list
 }
 
+// A single source of truth for actual existing transit shelters.
+fn is_shelter(s:&Site,k:usize)->bool {
+    !matches!(s.district,District::Interchange|District::Parking)
+        && (k==1||k==2)
+        && (s.seed%3==0||matches!(s.district,District::Retail))
+}
+#[cfg(feature="meridian-transit")]
+pub(super) fn transit_stops()->Vec<super::transit::Stop>{
+    let mut out=Vec::new();
+    for i in -7..7{for j in -7..7{
+        let s=site(i,j);
+        for k in [1usize,2]{
+            if !is_shelter(&s,k){continue;}
+            // k==1 is the north edge of the south block, facing an
+            // eastbound bus. k==2 is the east edge of the west block,
+            // facing a southbound bus.
+            let (n,idx,radius,f)=if k==1{(-Vec2::Y,j,64.,Vec2::X)}else{(Vec2::X,i+1,72.,Vec2::Y)};
+            let curb=s.center+n*(radius-width(idx));
+            out.push(super::transit::Stop{curb,forward:f});
+        }
+    }}
+    out
+}
+
 // Half vectors, used for markings, mullions and grilles.
 fn panel(m: &mut Mesh, p: Vec3, a: Vec3, b: Vec3, c: u32) {
     m.quad(p - a - b, p + a - b, p + a + b, p - a + b, c);
@@ -176,9 +200,7 @@ impl Street<'_> {
                         panel(m, face + t * 0.158 + Y * 0.12, t * 0.047, Y * 0.19, LINE);
                     }
                 }
-            } else if (k == 1 || k == 2)
-                && (s.seed % 3 == 0 || matches!(s.district, District::Retail))
-            {
+            } else if is_shelter(s,k) {
                 self.shelter(edge - n * 2.45, n, t);
             } else if self.close {
                 self.bench(edge - n * 2.62 + t * 4., n, t);
@@ -440,6 +462,19 @@ impl Street<'_> {
         m.obb(flag,t*0.71,Y*0.71,n*0.11,IRON);
         sign_panel(m,flag+n*0.083,t*0.325,Y*0.325,13);
         sign_panel(m,flag-n*0.083,-t*0.325,Y*0.325,13);
+        #[cfg(feature="meridian-transit")]
+        if let Some(route)=super::transit::served_route((p+n*2.45).xz()){
+            // Number plate above the original timetable: the same route
+            // number as the vehicle's front, rear and side destination LED.
+            let plate=flag+t*0.80;
+            m.obb(plate,t*0.72,Y*0.48,n*0.12,IRON);
+            for sign in [-1.,1.]{
+                let face=plate+n*(sign*0.071);
+                panel(m,face,t*0.33,Y*0.21,0x12303a);
+                super::bus_model::ink(m,face+n*(sign*0.015),t*sign,Y,&format!("{:02}",super::transit::NUMBERS[route]),0.048,0xffd49c);
+            }
+            m.pipe(flag+n*0.02,plate+n*0.02,0.03,0.03,IRON,4);
+        }
         if self.close{
             // Safety stripes and support brackets on transparent panes.
             for j in -2..2{

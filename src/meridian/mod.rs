@@ -17,6 +17,10 @@ mod greenery;
 mod interchange;
 #[cfg(feature="meridian-greenway")]
 pub(crate) mod greenway;
+#[cfg(feature="meridian-transit")]
+pub(crate) mod transit;
+#[cfg(feature="meridian-transit")]
+pub(crate) mod bus_model;
 pub(crate) mod render;
 pub mod sky;
 mod street;

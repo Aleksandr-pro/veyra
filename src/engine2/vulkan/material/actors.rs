@@ -21,6 +21,9 @@ const CONTACT: usize = 19;
 const PEDESTRIAN:usize=20;
 #[cfg(feature="meridian-greenway")]
 const BICYCLE:usize=PEDESTRIAN+crate::pedestrians::MODELS*crate::pedestrians::FRAMES_PER_MODEL;
+#[cfg(feature="meridian-transit")]
+const BUS:usize=BICYCLE+crate::meridian::greenway::BIKE_GEOMETRIES;
+
 pub(super) struct ActorGeometry {
     pub meshes: Vec<Geometry>,
     pub bounds: Vec<Bounds>,
@@ -76,6 +79,15 @@ impl ActorGeometry {
                 meshes.push(Geometry::single(&m.0));
             }
         }
+        #[cfg(feature="meridian-transit")]
+        {
+            assert_eq!(meshes.len(),BUS);
+            for m in (0..3).map(|lod|crate::meridian::bus_model::mesh(0,lod)).chain((0..3).map(crate::meridian::bus_model::glazing)) {
+                let mut b=Bounds::empty();
+                for v in &m.0{b.add(Vec3::from(v.p));}
+                bounds.push(b);meshes.push(Geometry::single(&m.0));
+            }
+        }
         Self { meshes, bounds }
     }
 }
@@ -93,6 +105,8 @@ pub(super) struct ActorSnapshot {
     pub park_near: bool,
     pub parked: Vec<Visible>,
     pub moving: Vec<Visible>,
+    #[cfg(feature="meridian-transit")]
+    pub buses:Vec<crate::meridian::transit::Visible>,
     pub gate: f32,
     #[cfg(feature="npc-test")]
     pub pedestrians: Vec<crate::pedestrians::VisiblePedestrian>,
@@ -109,6 +123,8 @@ impl ActorSnapshot {
             park_near: g.car.pos.distance(crate::garage::CENTER) < 185.,
             parked: parked.to_vec(),
             moving: g.world.traffic.visible.clone(),
+            #[cfg(feature="meridian-transit")]
+            buses:g.world.traffic.transit.snapshot(),
             gate: g.world.garage_open,
             #[cfg(feature="npc-test")]
             pedestrians: Vec::new(),
@@ -324,6 +340,56 @@ fn traffic_params(
     }
     p
 }
+#[cfg(feature="meridian-transit")]
+fn transit_params(plan:&FramePlan,view:View,job:Option<&ReflectionJob>,family:Family,route:usize,pose:Vec4,motion:Vec4)->Params{
+    let mut p=traffic_params(plan,view,job,family,0,&[(pose,motion)]);
+    let w=crate::meridian::transit::WHEEL;
+    p.vec("wheelGeom",Vec4::new(w[0],w[1],w[2],w[3]));
+    if family!=Family::TrafficDepth{
+        let color=crate::meridian::bus_model::color(route);
+        p.vec("carPaint",Vec4::new(((color>>16)&255)as f32/255.,((color>>8)&255)as f32/255.,(color&255)as f32/255.,route as f32+2.));
+    }
+    p
+}
+#[cfg(feature="meridian-transit")]
+fn transit_draws(r:&mut ActorPasses,plan:&FramePlan,s:&ActorSnapshot,cam:&Frustum,light:&Frustum){
+    let mut candidates=s.buses.iter().collect::<Vec<_>>();
+    candidates.sort_by(|a,b|a.pos.distance_squared(plan.view.eye.xz()).total_cmp(&b.pos.distance_squared(plan.view.eye.xz())));
+    let mut near=0;let mut shadows=0;
+    let mut transparent:[Vec<ActorDraw>;4]=std::array::from_fn(|_|Vec::new());
+    for bus in candidates{
+        let distance=bus.pos.distance(plan.view.eye.xz());
+        let center=crate::road::lift(bus.pos,7.65);
+        let pose=Vec4::new(bus.pos.x,bus.pos.y,bus.yaw,0.);
+        let motion=Vec4::new(bus.wheel,bus.brake,1.,bus.doors);
+        // Use a low source hull for the dynamic shadow. No transparent
+        // window casters or heavyweight seat geometry in the shadow pass.
+        if distance<62.&&shadows<2&&light.sphere(center,6.5){
+            r.depth.push(ActorDraw{mesh:BUS,params:transit_params(plan,plan.view,None,Family::TrafficDepth,bus.route,pose,motion),instances:1});
+            r.shadow_instances+=1;shadows+=1;
+            if !cam.sphere(center,6.5){r.offscreen_shadow+=1;}
+        }
+        for i in 0..=3{
+            let job=if i==0{None}else{plan.job(ReflectionKind::ALL[i-1])};
+            if i>0&&(job.is_none()||distance>38.){continue;}
+            let pass=job.map_or(0,|j|j.kind.pass());if pass==3{continue;}
+            let view=job.map_or(plan.view,|j|j.view);
+            if !Frustum::from_matrix(view.vp).sphere(center,6.5){continue;}
+            let d=bus.pos.distance(view.eye.xz());
+            // High-detail source surface and true interior only for the
+            // closest bus; additional buses use decimated source LODs.
+            let lod=if i==0&&d<31.&&near<1{near+=1;2}else if i==0&&d<88.{1}else{0};
+            let motion=if lod==0{Vec4::new(0.,bus.brake,1.,bus.doors)}else{motion};
+            let out=if i==0{r.traffic_instances+=1;r.moving_visible+=usize::from(bus.speed>0.1);&mut r.main}else{&mut r.reflected[i-1]};
+            out.push(ActorDraw{mesh:BUS+lod,params:transit_params(plan,view,job,Family::City,bus.route,pose,motion),instances:1});
+            transparent[i].push(ActorDraw{mesh:BUS+3+lod,params:transit_params(plan,view,job,Family::CityContact,bus.route,pose,motion),instances:1});
+        }
+    }
+    // All opaque vehicles and source interiors precede their glass; blend
+    // far-to-near with the original shared city alpha pipeline.
+    for i in 0..4{let out=if i==0{&mut r.main}else{&mut r.reflected[i-1]};out.extend(transparent[i].drain(..).rev());}
+}
+
 fn shadow_draw(part: Part, light: Mat4) -> ActorDraw {
     let mut p = Params::new(Family::ActorDepth);
     p.mat("light", light);
@@ -611,6 +677,8 @@ impl ActorPasses {
                 }
             }
         }
+        #[cfg(feature="meridian-transit")]
+        transit_draws(&mut r,plan,s,&cam_frustum,&light_frustum);
         // All real shadow casters visible to the light, including cars behind
         // the camera. Moving traffic uses the same rotating wheel transform
         // as its color pass, not the old static-only parked shadow shortcut.

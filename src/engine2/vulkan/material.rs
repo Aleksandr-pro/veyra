@@ -1043,3 +1043,5 @@ pub extern "C" fn veyra_material_lab_probe(scene_index: u32) -> i32 {
         }
     }
 }
+#[cfg(all(target_os="linux",feature="meridian-transit"))]
+pub use live::verify_transit_runtime;

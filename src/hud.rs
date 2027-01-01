@@ -533,6 +533,8 @@ impl Hud {
         self.icon(vec2(b.left()+34.*s,b.top()+384.),0.66*s,Icon::Stats,CYAN);
         self.left_text("ПЕДАЛИ: НАЖМИ ДЛЯ 100%",b.left()+53.*s,b.top()+381.,15.*s,WHITE,false,0.2);
         self.left_text("ТЯНИ ВНИЗ ДЛЯ ДОЗИРОВАНИЯ",b.left()+53.*s,b.top()+401.,13.*s,MUTED,false,0.1);
+        #[cfg(feature="meridian-transit")]
+        self.text("АВТОБУС: KURTISMEDIA / CC BY 4.0",vec2(v.x*0.5,l.reset.center.y),12.*s,MUTED,false,0.15);
         self.glass(l.reset,10.,false);self.icon(l.reset.center-vec2(55.*s,0.),0.79*s,Icon::Reset,WHITE);
         self.text("СБРОСИТЬ",l.reset.center+vec2(10.*s,0.),16.*s,WHITE,false,0.4);
         self.rounded(l.back.center,l.back.size,10.,WHITE,0xffdbe9ed);
@@ -689,6 +691,8 @@ impl Hud {
         self.left_text("ТРАФИК: MIPA111 / ANSERKON / MK2DESIGN / CC BY",l.margin,183.,10.8*s,MUTED,false,0.15);
         #[cfg(feature="npc-test")]
         self.left_text("NPC: MAKEHUMAN / QUATERNIUS / CC0",l.margin,199.,9.8*s,MUTED,false,0.15);
+        #[cfg(feature="meridian-transit")]
+        self.left_text("АВТОБУС: KURTISMEDIA / CC BY 4.0",l.margin,216.,9.8*s,MUTED,false,0.15);
         for (b,icon,title) in [(l.updates,Icon::Download,"ОБНОВЛЕНИЯ"),(l.controls,Icon::Wheel,"УПРАВЛЕНИЕ")]{
             self.glass(b,10.,false);self.icon(vec2(b.left()+22.*s,b.center.y),0.79*s,icon,CYAN_SOFT);
             self.text(title,b.center+vec2(10.*s,0.),15.5*s,WHITE,false,0.35);

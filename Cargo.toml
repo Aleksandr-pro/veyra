@@ -17,6 +17,8 @@ npc-test = ["vulkan-lab"]
 city-life = ["npc-test"]
 # Experimental central viaduct greenway. Stable remains unchanged.
 meridian-greenway = ["city-life"]
+# Experimental route-based low-floor buses. Not enabled in stable.
+meridian-transit = ["meridian-greenway"]
 engine-probe = []
 opaque-early-z = []
 # Experimental native Vulkan laboratory; the shipped GLES path stays default.
