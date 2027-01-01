@@ -11,7 +11,7 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       LIBGL_ALWAYS_SOFTWARE: "1"
       EXPECTED_CERT: "a56ec36775d0e9c9b3a51f86f19436740a7b45bfaab544e876e6a1b510814d0c"
@@ -100,6 +100,29 @@ jobs:
           ffmpeg -version | sed -n '1p'
           "$bank_dir/venv/bin/python" -c 'import numpy, scipy; print("numpy", numpy.__version__, "scipy", scipy.__version__)'
           sha256sum "$bank_dir/bank.pcm"
+      - name: Bake and quality-gate the ASTC material bank
+        if: env.VERSION_NAME == '0.9.16'
+        working-directory: game
+        run: |
+          set -euo pipefail
+          astc_dir="$RUNNER_TEMP/veyra-astc"
+          mkdir -p "$astc_dir"
+          curl -fL --retry 3 https://github.com/ARM-software/astc-encoder/releases/download/5.7.1/astcenc-5.7.1-linux-x64.zip -o "$astc_dir/astc.zip"
+          echo "f1d576f0801e7701548da78d782f4bf70dfde3673a238d1a2ac0ebd3511b2f37  $astc_dir/astc.zip" | sha256sum -c -
+          unzip -q "$astc_dir/astc.zip" -d "$astc_dir"
+          python="$RUNNER_TEMP/veyra-recorded-v10/venv/bin/python"
+          "$python" -m pip install --no-cache-dir --only-binary=:all: Pillow==12.1.0
+          cargo run --locked --release --features astc-baker --example export_astc_sources -- "$astc_dir/raw"
+          "$python" tools/bake_astc_bank.py --sources "$astc_dir/raw" --output "$astc_dir/material.bank" --report "$astc_dir/report.json" --encoder "$astc_dir/bin/astcenc-avx2" --workers 4 --threads 2
+          "$python" - "$astc_dir/report.json" <<'PYREPORT'
+          import json,sys
+          entries=json.load(open(sys.argv[1]))
+          accepted={x["name"] for x in entries if x["accepted"]}
+          assert accepted=={"pavement","variation","ground","panorama","earthColor","earthNrm","earthRelief","ruralColor","ruralNrm","winterPanorama","winterSky","warehouseRelief"},accepted
+          print("Accepted layers:",sum(x["layers"] for x in entries if x["accepted"]))
+          PYREPORT
+          echo "VEYRA_ASTC_BANK=$astc_dir/material.bank" >> "$GITHUB_ENV"
+          echo "VEYRA_STABLE_FEATURES=recorded-v10,astc-dedup" >> "$GITHUB_ENV"
       - name: Verify game, updater policy and release manifest
         working-directory: game
         run: |
@@ -115,12 +138,12 @@ jobs:
           test -n "$icd"
           export VK_ICD_FILENAMES="$icd"
           vulkaninfo --summary
-          cargo test --locked --release --features recorded-v10 -- --test-threads=2 --nocapture
+          cargo test --locked --release --features "${VEYRA_STABLE_FEATURES:-recorded-v10}" -- --test-threads=2 --nocapture
           mkdir -p "$RUNNER_TEMP/update-test"
           javac -d "$RUNNER_TEMP/update-test" android/src/kz/veyra/app/UpdatePolicy.java android/tests/UpdatePolicyTest.java
           java -cp "$RUNNER_TEMP/update-test" kz.veyra.app.UpdatePolicyTest
           python3 tools/test_update_manifest.py
-          cargo build --locked --release --features recorded-v10 --example capture
+          cargo build --locked --release --features "${VEYRA_STABLE_FEATURES:-recorded-v10}" --example capture
           target/release/examples/capture 1040 520 pause
           target/release/examples/capture 1040 520 meridian-crane
           target/release/examples/capture 1040 520 meridian-crane-detail
@@ -162,7 +185,7 @@ jobs:
           fi
           export ANDROID_NDK_HOME="$ndk"
           export CARGO_TARGET_DIR="$PWD/target/android-build"
-          VEYRA_COMPRESSED_NATIVE=1 VEYRA_EXTRA_FEATURES=recorded-v10 bash tools/android.sh
+          VEYRA_COMPRESSED_NATIVE=1 VEYRA_EXTRA_FEATURES="${VEYRA_STABLE_FEATURES:-recorded-v10}" bash tools/android.sh
           out="$RUNNER_TEMP/veyra-release"
           mkdir -p "$out"
           cp "$CARGO_TARGET_DIR/android/veyra-arm64.apk" "$out/VEYRA-arm64.apk"
@@ -184,6 +207,9 @@ jobs:
               assert bank in apk.read("lib/arm64-v8a/libveyra.so"), "Recorded V10 bank missing from signed APK"
           print("Verified exact prepared Huracan recording bank within finished native APK.")
           PY
+          if [[ "$VERSION_NAME" == 0.9.16 ]]; then
+            python3 tools/verify_astc_dedup_apk.py --apk "$out/VEYRA-arm64.apk" --bank "$VEYRA_ASTC_BANK"
+          fi
           python3 tools/make_update_manifest.py --manifest android/AndroidManifest.xml --apk "$out/VEYRA-arm64.apk" --cert-sha256 "$EXPECTED_CERT" --output "$out/VEYRA-update.json"
           cd "$out"
           sha256sum VEYRA-arm64.apk > SHA256SUMS
@@ -202,7 +228,7 @@ jobs:
       - name: Remove private recording build inputs
         if: always()
         run: |
-          rm -rf "$RUNNER_TEMP/veyra-recorded-v10"
+          rm -rf "$RUNNER_TEMP/veyra-recorded-v10" "$RUNNER_TEMP/veyra-astc"
           # Native build intermediates contain the embedded bank. They are not
           # uploaded or cached, and are removed from this ephemeral CI runner.
           rm -rf game/target
