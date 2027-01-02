@@ -104,7 +104,7 @@ jobs:
         env:
           CARGO_PROFILE_RELEASE_LTO: "off"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "8"
-        if: env.VERSION_NAME == '0.9.16' || env.VERSION_NAME == '0.9.17' || env.VERSION_NAME == '0.9.18' || env.VERSION_NAME == '0.9.19'
+        if: env.VERSION_NAME == '0.9.16' || env.VERSION_NAME == '0.9.17' || env.VERSION_NAME == '0.9.18' || env.VERSION_NAME == '0.9.19' || env.VERSION_NAME == '0.9.20'
         working-directory: game
         run: |
           set -euo pipefail
@@ -125,21 +125,21 @@ jobs:
           accepted={x["name"] for x in entries if x["accepted"]}
           assert accepted=={"pavement","variation","ground","panorama","earthColor","earthNrm","earthRelief","ruralColor","ruralNrm","winterPanorama","winterSky","warehouseRelief"},accepted
           count=sum(x["layers"] for x in entries if x["accepted"])
-          assert count==(94 if os.environ["VERSION_NAME"]=="0.9.19" else 90),count
+          assert count==(94 if os.environ["VERSION_NAME"] in ("0.9.19","0.9.20") else 90),count
           print("Accepted layers:",count)
           PYREPORT
           echo "VEYRA_ASTC_BANK=$astc_dir/material.bank" >> "$GITHUB_ENV"
-          if [[ "$VERSION_NAME" == 0.9.17 || "$VERSION_NAME" == 0.9.18 || "$VERSION_NAME" == 0.9.19 ]]; then
+          if [[ "$VERSION_NAME" == 0.9.17 || "$VERSION_NAME" == 0.9.18 || "$VERSION_NAME" == 0.9.19 || "$VERSION_NAME" == 0.9.20 ]]; then
             python3 - "$astc_dir/material.bank" <<'PYBANK'
           import hashlib,sys,os
           from pathlib import Path
           bank=Path(sys.argv[1]).read_bytes()
           assert bank[:8]==b"VEYAST01"
-          expected="5d41032cfa78b191d5581486fb1f31925edbabc034e1550141c3d5cd7220b0b7" if os.environ["VERSION_NAME"]=="0.9.19" else "ea64111fedf8390dfa88e5593bb08e915bb3d1619630c97157d13abc32d56548"
+          expected="42f26acd4ad21d3f348d6902f57c2d1ff6d15069550e03d4504f8252c78bd0c9" if os.environ["VERSION_NAME"]=="0.9.20" else "5d41032cfa78b191d5581486fb1f31925edbabc034e1550141c3d5cd7220b0b7" if os.environ["VERSION_NAME"]=="0.9.19" else "ea64111fedf8390dfa88e5593bb08e915bb3d1619630c97157d13abc32d56548"
           assert hashlib.sha256(bank[16:]).hexdigest()==expected, "ASTC payload differs from quality-gated baseline"
           print("Exact quality-gated ASTC payload verified.")
           PYBANK
-            if [[ "$VERSION_NAME" == 0.9.18 || "$VERSION_NAME" == 0.9.19 ]]; then
+            if [[ "$VERSION_NAME" == 0.9.18 || "$VERSION_NAME" == 0.9.19 || "$VERSION_NAME" == 0.9.20 ]]; then
               "$python" tools/verify_vnr_detail.py --raw "$astc_dir/raw"
               echo "VEYRA_STABLE_FEATURES=recorded-v10,astc-dedup,software-hiz,vnr-detail" >> "$GITHUB_ENV"
             else
@@ -167,11 +167,11 @@ jobs:
           export VK_ICD_FILENAMES="$icd"
           vulkaninfo --summary
           cargo test --locked --release --lib --tests --features "android-vulkan-live,${VEYRA_STABLE_FEATURES:-recorded-v10}" -- --test-threads=2 --nocapture
-          if [[ "$VERSION_NAME" == 0.9.17 || "$VERSION_NAME" == 0.9.18 || "$VERSION_NAME" == 0.9.19 ]]; then
+          if [[ "$VERSION_NAME" == 0.9.17 || "$VERSION_NAME" == 0.9.18 || "$VERSION_NAME" == 0.9.19 || "$VERSION_NAME" == 0.9.20 ]]; then
             cargo run --locked --release --features "${VEYRA_STABLE_FEATURES}" --example hiz_probe
           fi
-          if [[ "$VERSION_NAME" == 0.9.18 || "$VERSION_NAME" == 0.9.19 ]]; then
-            if [[ "$VERSION_NAME" == 0.9.19 ]]; then
+          if [[ "$VERSION_NAME" == 0.9.18 || "$VERSION_NAME" == 0.9.19 || "$VERSION_NAME" == 0.9.20 ]]; then
+            if [[ "$VERSION_NAME" == 0.9.19 || "$VERSION_NAME" == 0.9.20 ]]; then
               cargo run --locked --release --features "${VEYRA_STABLE_FEATURES}" --example vnr_road_probe -- "$RUNNER_TEMP/veyra-vnr-sample" 0 3 5 6 8
               for scene in 0 3 5 6 8; do test "$(stat -c %s "$RUNNER_TEMP/veyra-vnr-sample/scene-$scene.rgba")" = 2073600; done
             else
@@ -248,10 +248,10 @@ jobs:
               assert bank in apk.read("lib/arm64-v8a/libveyra.so"), "Recorded V10 bank missing from signed APK"
           print("Verified exact prepared Huracan recording bank within finished native APK.")
           PY
-          if [[ "$VERSION_NAME" == 0.9.16 || "$VERSION_NAME" == 0.9.17 || "$VERSION_NAME" == 0.9.18 || "$VERSION_NAME" == 0.9.19 ]]; then
+          if [[ "$VERSION_NAME" == 0.9.16 || "$VERSION_NAME" == 0.9.17 || "$VERSION_NAME" == 0.9.18 || "$VERSION_NAME" == 0.9.19 || "$VERSION_NAME" == 0.9.20 ]]; then
             python3 tools/verify_astc_dedup_apk.py --apk "$out/VEYRA-arm64.apk" --bank "$VEYRA_ASTC_BANK"
           fi
-          if [[ "$VERSION_NAME" == 0.9.17 || "$VERSION_NAME" == 0.9.18 || "$VERSION_NAME" == 0.9.19 ]]; then
+          if [[ "$VERSION_NAME" == 0.9.17 || "$VERSION_NAME" == 0.9.18 || "$VERSION_NAME" == 0.9.19 || "$VERSION_NAME" == 0.9.20 ]]; then
             python3 - "$out/VEYRA-arm64.apk" <<'PYHIZ'
           import sys,zipfile
           with zipfile.ZipFile(sys.argv[1]) as apk:
@@ -260,7 +260,7 @@ jobs:
           print("Hi-Z and GPU-driven runtime linked in the signed native APK.")
           PYHIZ
           fi
-          if [[ "$VERSION_NAME" == 0.9.18 || "$VERSION_NAME" == 0.9.19 ]]; then
+          if [[ "$VERSION_NAME" == 0.9.18 || "$VERSION_NAME" == 0.9.19 || "$VERSION_NAME" == 0.9.20 ]]; then
             "$RUNNER_TEMP/veyra-recorded-v10/venv/bin/python" tools/verify_vnr_detail.py --raw "$RUNNER_TEMP/veyra-astc/raw" --apk "$out/VEYRA-arm64.apk"
             python3 - "$out/VEYRA-arm64.apk" "$RUNNER_TEMP/old-manifest.json" <<'PYVNR'
           import json, sys, os
@@ -290,6 +290,8 @@ jobs:
             notes="First VNR 0.6 integration: precomputed, world-locked signed neural material detail on asphalt, sidewalks and two opaque facade materials in Meridian. Original ASTC bank and mip levels retained exactly; no per-frame neural inference. Existing geometry, lighting, game locations, physics, Hi-Z and sound retained. APK size growth bounded by 1 MiB. Stable Android 8+ ARM64, permanent signing and in-app update checks verified. Physical Galaxy A15 FPS is not measured by CI."
           elif [[ "$VERSION_NAME" == 0.9.19 ]]; then
             notes="Owner-approved material refresh: Meridian facades, paving and park grass; gravel roads, timber, garden soil, grass with soil and two rock variants with normal-derived relief. No geometry, physics, lighting or sound replacements. Rebuilt and quality-gated ASTC bank (94 accepted layers, two original JPEG fallback layers); Hi-Z verified and original asphalt VNR retained; three incompatible refreshed residuals are neutral until model re-evaluation, with negligible visual differences in paired real software-rendered frames. Permanent signing and in-app update verified; physical Galaxy A15 FPS is not measured by CI."
+          elif [[ "$VERSION_NAME" == 0.9.20 ]]; then
+            notes="Owner-approved metal and warehouse material update: new corrugated iron, rust, garage floor and vertical warehouse siding scans, real surface normals and source colors; unchanged geometry, lighting, vehicles, physics and sound. Full quality-gated ASTC bank (94 accepted layers; two existing JPEG fallbacks), VNR source compatibility and Hi-Z verified. Permanent signing and in-app update checks. Physical Galaxy A15 FPS not measured by CI."
           fi
           gh release create "$tag" VEYRA-arm64.apk VEYRA-update.json SHA256SUMS --repo Aleksandr-pro/veyra --target "$SOURCE_SHA" --draft --title "VEYRA $VERSION_NAME — Stable update" --notes "$notes"
           gh release edit "$tag" --repo Aleksandr-pro/veyra --draft=false --latest
