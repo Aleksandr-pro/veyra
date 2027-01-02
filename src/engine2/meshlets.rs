@@ -104,6 +104,22 @@ impl MeshletIndex{
         let i=self.groups.partition_point(|g|g.end<=first);
         self.groups.get(i).filter(|g|g.base<=first&&g.end>=end)
     }
+    #[cfg(feature="software-hiz")]
+    pub(crate) fn static_range_bounds(&self,first:u32,count:u32)->Option<Bounds>{
+        let end=first.checked_add(count)?;
+        if count==0{return None;}
+        let g=self.group(first,end)?;
+        let start=first-g.base;let stop=end-g.base;
+        let i=g.blocks.partition_point(|m|m.end()<=start);
+        let mut cursor=start;let mut bounds=Bounds::empty();
+        for m in &g.blocks[i..]{
+            if cursor>=stop{break;}
+            if m.first>cursor||m.end()<=cursor||!m.static_bounds{return None;}
+            bounds.add(m.bounds.lo);bounds.add(m.bounds.hi);
+            cursor=m.end().min(stop);
+        }
+        (cursor==stop).then_some(bounds)
+    }
     #[cfg(target_os="linux")]
     pub(crate) fn diagnostics(&self)->Vec<Candidate>{
         self.groups.iter().flat_map(|g|g.blocks.iter().filter(|m|m.static_bounds).map(move|m|Candidate::new(m.bounds.lo,m.bounds.hi,m.count as u32,g.base+m.first))).collect()
@@ -201,6 +217,34 @@ pub(crate) fn trim_draw(index:&MeshletIndex,planes:&PlaneSet,mut draw:DrawComman
     stats.rejected+=removed;stats.removed_triangles+=u64::from(lost/3);stats.refined_ranges+=1;
     if a==b{return None;}
     draw.first_index=g.base+a;draw.index_count=b-a;Some(draw)
+}
+/// Trim only consecutive, proven-hidden end clusters. Keep interior holes to
+/// avoid increasing the number of commands or changing material order.
+#[cfg(feature="software-hiz")]
+pub(crate) fn trim_hiz(index:&MeshletIndex,vp:glam::Mat4,mut d:DrawCommand,h:&mut super::hiz::Pyramid)->Option<DrawCommand>{
+    if d.index_count<96||d.first_instance!=0||d.instance_count!=1{return Some(d);}
+    let Some(stop)=d.first_index.checked_add(d.index_count)else{return Some(d)};
+    let Some(g)=index.group(d.first_index,stop)else{return Some(d)};
+    let (start,stop)=(d.first_index-g.base,stop-g.base);
+    let (mut a,mut b)=(start,stop);
+    let mut lo=g.blocks.partition_point(|m|m.end()<=a);
+    let mut hi=g.blocks.partition_point(|m|m.first<b);
+    let mut rejected=0;
+    let mut hidden=|m:&Meshlet|{
+        h.stats.tested+=1;
+        m.static_bounds&&super::hiz::query(m.bounds,vp).is_some_and(|q|h.occluded(q))
+    };
+    while a<b&&lo<hi{
+        let m=&g.blocks[lo];if m.first>a||m.end()<=a{return Some(d);}
+        if !hidden(m){break;}a=m.end().min(b);lo+=1;rejected+=1;
+    }
+    while a<b&&lo<hi{
+        let m=&g.blocks[hi-1];if m.first>=b||m.end()<b{return Some(d);}
+        if !hidden(m){break;}b=m.first.max(a);hi-=1;rejected+=1;
+    }
+    if a>b||(a-start)%3!=0||(stop-b)%3!=0{return Some(d);}
+    h.stats.rejected+=rejected;h.stats.triangles+=u64::from(((a-start)+(stop-b))/3);
+    if a==b{return None;}d.first_index=g.base+a;d.index_count=b-a;Some(d)
 }
 pub(crate) fn active()->bool{!disabled()}
 

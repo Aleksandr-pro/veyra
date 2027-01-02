@@ -13,6 +13,7 @@ pub(super) use mixed_layer::MixedInput;
 mod final_gpu;
 mod surfaces;
 mod timing;
+#[cfg(feature="software-hiz")] mod hiz_gpu;
 use super::super::wsi::{FrameOutcome, Presenter};
 use actors_gpu::ActorGpu;
 pub(super) use final_gpu::DisplayGpu;
@@ -200,6 +201,7 @@ pub(super) struct GpuMesh<'a> {
     vertex: LocalBuffer<'a>,
     index: LocalBuffer<'a>,
     pages: Option<Vec<indexed::IndexPage>>,
+    #[cfg(feature="software-hiz")] occluders: crate::engine2::hiz::FaceTable,
     cutout_runs: Vec<std::ops::Range<u32>>,
     material_runs: Vec<MaterialRun>,
     #[cfg(feature="software-meshlets")] meshlet_index: crate::engine2::meshlets::MeshletIndex,
@@ -334,6 +336,7 @@ impl<'a> GpuMesh<'a> {
             vertex,
             index,
             pages,
+            #[cfg(feature="software-hiz")] occluders:Default::default(),
             cutout_runs: mesh_cutouts(geometry,0),
             material_runs: mesh_material_runs(geometry,0,true),
             #[cfg(feature="software-meshlets")] meshlet_index:Default::default(),
@@ -1957,6 +1960,7 @@ struct LivePresent<'b, 'a> {
 }
 #[derive(Default,Copy,Clone,Debug)]
 pub(super) struct DrawSummary {
+    #[cfg(feature="software-hiz")] pub hiz:crate::engine2::hiz::Stats,
     pub source_commands:usize,
     pub emitted_commands:usize,
     pub triangles:u64,
@@ -1990,6 +1994,7 @@ pub(super) struct MaterialRenderer<'a> {
     solid_pipelines: Vec<Pipeline<'a>>,
     material_pipelines: Vec<BTreeMap<u8,Pipeline<'a>>>,
     terrain_depth: Option<Pipeline<'a>>,
+    #[cfg(feature="software-hiz")] hiz_gpu:Option<hiz_gpu::Gpu<'a>>,
     pub draw_summary:DrawSummary,
     readback: Buffer<'a>,
     upload: Upload<'a>,
@@ -2150,6 +2155,7 @@ impl<'a> MaterialRenderer<'a> {
             solid_pipelines,
             material_pipelines,
             terrain_depth,
+            #[cfg(feature="software-hiz")] hiz_gpu:if crate::engine2::hiz::active(){hiz_gpu::Gpu::new(ctx).ok()}else{None},
             draw_summary:DrawSummary::default(),
             readback,
             upload,
@@ -2542,6 +2548,10 @@ impl<'a> MaterialRenderer<'a> {
             mesh.meshlet_index=crate::engine2::meshlets::MeshletIndex::from_geometry(g);
             eprintln!("MESHLETS_BUILD count={} bytes={} ms={:.2}",mesh.meshlet_index.count(),mesh.meshlet_index.bytes(),start.elapsed().as_secs_f64()*1000.);
         }
+        #[cfg(feature="software-hiz")] if crate::engine2::hiz::active(){
+            mesh.occluders=crate::engine2::hiz::FaceTable::new(crate::engine2::hiz::faces(g,g.indices.len(),false));
+            eprintln!("HIZ_OCCLUDERS count={}",mesh.occluders.len());
+        }
         self.mesh_generation = self
             .mesh_generation
             .checked_add(1)
@@ -2720,10 +2730,50 @@ impl<'a> MaterialRenderer<'a> {
         let solid=&self.solid_pipelines[family_index];
         let specials=&self.material_pipelines[family_index];
         let source_commands=candidates.len();
+        #[cfg(feature="software-hiz")]
+        let (mut hiz,filtered)={
+            use crate::engine2::hiz;
+            let mut h=if hiz::active()&&!mesh.occluders.is_empty(){hiz::Pyramid::build(&mesh.occluders,candidates,view.vp,view.eye)}else{hiz::Pyramid::empty()};
+            let mut filtered=Vec::new();
+            if h.stats.cells>=24{
+                let start=std::time::Instant::now();
+                let planes=PlaneSet::from_matrix(view.vp,ClipDepth::GlMinusOneToOne);
+                filtered.extend(candidates.iter().copied().filter(|c|{
+                    if c.first_instance!=0||!planes.visible(c){return true;}
+                    let broad=crate::visibility::Bounds{lo:Vec3::from_array(c.min[..3].try_into().unwrap()),hi:Vec3::from_array(c.max[..3].try_into().unwrap())};
+                    h.stats.tested+=1;
+                    if !hiz::query(broad,view.vp).is_some_and(|q|h.occluded(q)){return true;}
+                    if let Some(b)=mesh.meshlet_index.static_range_bounds(c.first_index,c.index_count){
+                        if let Some(q)=hiz::query(b,view.vp){
+                            if h.occluded(q){h.stats.rejected+=1;h.stats.triangles+=u64::from(c.index_count/3);return false;}
+                        }
+                    }true
+                }));
+                h.stats.prep_us+=start.elapsed().as_micros() as u64;
+            }
+            (h,filtered)
+        };
+        #[cfg(feature="software-hiz")]
+        let candidates=if hiz.stats.cells>=24{filtered.as_slice()}else{candidates};
         #[cfg(feature="software-meshlets")]
         let (mut meshlet_stats,draw_start)=(crate::engine2::meshlets::Stats::default(),std::time::Instant::now());
         let candidates=material_draws(mesh,candidates,view.vp,specials,#[cfg(feature="software-meshlets")] &mut meshlet_stats);
-        self.draw_summary=DrawSummary{source_commands,emitted_commands:candidates.len(),
+        #[cfg(feature="software-hiz")]
+        let candidates={
+            let mut v=candidates;
+            if hiz.stats.cells>=24{
+                let start=std::time::Instant::now();
+                v.retain_mut(|(_,d)|match crate::engine2::meshlets::trim_hiz(&mesh.meshlet_index,view.vp,*d,&mut hiz){
+                    Some(x)=>{*d=x;true},None=>false
+                });
+                hiz.stats.prep_us+=start.elapsed().as_micros() as u64;
+            }
+            v
+        };
+        #[cfg(feature="software-hiz")]
+        let indirect=self.hiz_gpu.as_ref().and_then(|gpu|gpu.prepare(mesh,&candidates,view.vp,&mut hiz).ok().flatten());
+        self.draw_summary=DrawSummary{source_commands,
+            #[cfg(feature="software-hiz")] hiz:hiz.stats,emitted_commands:candidates.len(),
             triangles:candidates.iter().map(|(_,r)|u64::from(r.index_count)/3).sum(),
             solid_triangles:candidates.iter().filter(|(id,_)|*id!=0).map(|(_,r)|u64::from(r.index_count)/3).sum(),
             specialized_triangles:candidates.iter().filter(|(id,_)|*id!=0&&*id!=255).map(|(_,r)|u64::from(r.index_count)/3).sum(),
@@ -2944,6 +2994,8 @@ impl<'a> MaterialRenderer<'a> {
                 if let Some(t) = timer {
                     t.mark(cmd, 3);
                 }
+                #[cfg(feature="software-hiz")]
+                if let (Some(gpu),Some(_))=(&self.hiz_gpu,&indirect){gpu.record(cmd,candidates.len());}
                 let clears = [
                     vk::ClearValue {
                         color: vk::ClearColorValue {
@@ -2999,6 +3051,11 @@ impl<'a> MaterialRenderer<'a> {
                     &[pipeline.set],
                     &[],
                 );
+                #[cfg(feature="software-hiz")]
+                if let (Some(gpu),Some(runs))=(&self.hiz_gpu,&indirect){
+                    gpu.draw(cmd,mesh,runs,pipeline,solid,specials);
+                }else{draw_material(d,cmd,mesh,&candidates,pipeline,solid,specials);}
+                #[cfg(not(feature="software-hiz"))]
                 draw_material(d,cmd,mesh,&candidates,pipeline,solid,specials);
                 if let (Some(gpu), Some(layer)) = (&self.mixed, mixed) {
                     if layer.plan.view.family == Family::City {
@@ -3430,3 +3487,6 @@ impl<'a> DecalGpu<'a> {
         pipeline.d.cmd_draw(cmd, self.count, 1, 0, 0);
     }
 }
+
+#[cfg(all(feature="software-hiz",target_os="linux"))]
+pub(super) fn verify_hiz_indirect(ctx:&Context)->LabResult<()>{hiz_gpu::verify(ctx)}

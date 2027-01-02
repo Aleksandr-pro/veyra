@@ -61,6 +61,7 @@ struct Resident {
     glass: Vec<Candidate>,
     bounds: crate::visibility::Bounds,
     walls: Vec<[Vec3;4]>,
+    #[cfg(feature="software-hiz")] faces:Vec<crate::engine2::hiz::Face>,
     cutouts: Vec<Range<u32>>,
     materials:Vec<MaterialRun>,
     #[cfg(feature="software-meshlets")]
@@ -329,6 +330,7 @@ impl<'a> CityArena<'a> {
                 if meshlet_bytes.saturating_add(g.bytes())>crate::engine2::meshlets::MAX_TABLE_BYTES{return false;}
                 meshlet_bytes+=g.bytes();true
             });
+            #[cfg(feature="software-hiz")] let faces=data.faces.into_iter().filter_map(|f|f.shifted(inds.start.try_into().ok()?)).collect();
             let cutouts=mesh_cutouts(&g,inds.start.try_into().map_err(err)?);
             let materials=mesh_material_runs(&g,inds.start.try_into().map_err(err)?,false);
             // Packed indices are page-local; retain exactly the original triangle order.
@@ -378,6 +380,7 @@ impl<'a> CityArena<'a> {
                     glass,
                     bounds,
                     walls,
+                    #[cfg(feature="software-hiz")] faces,
                     cutouts,
                     materials,
                     #[cfg(feature="software-meshlets")] meshlets,
@@ -402,6 +405,7 @@ impl<'a> CityArena<'a> {
                 vertex,
                 index,
                 pages: Some(vec![]),
+                #[cfg(feature="software-hiz")] occluders:Default::default(),
                 cutout_runs: vec![],
                 material_runs: vec![],
                 #[cfg(feature="software-meshlets")] meshlet_index: Default::default(),
@@ -511,6 +515,7 @@ impl<'a> CityArena<'a> {
             m.material_runs.sort_unstable_by_key(|r|r.range.start);
             #[cfg(feature="software-meshlets")]
             {m.meshlet_index=crate::engine2::meshlets::MeshletIndex::new(self.residents.values().filter_map(|r|r.meshlets.clone()).collect());}
+            #[cfg(feature="software-hiz")] {m.occluders=crate::engine2::hiz::FaceTable::new(self.residents.values().flat_map(|r|r.faces.iter().copied()).take(24_000).collect());}
             m.index_bytes = self.residents.values().map(|r| r.indices.len() * 2).sum();
             m.bytes = m.index_bytes
                 + self

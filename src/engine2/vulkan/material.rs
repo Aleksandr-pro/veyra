@@ -1114,3 +1114,6 @@ pub fn verify_software_meshlets()->LabResult<()>{
     println!("MESHLET_TOTAL before_tris={total_before} after_tris={total_after}");
     Ok(())
 }
+
+#[cfg(all(feature="software-hiz",target_os="linux"))]
+pub fn verify_hiz_indirect()->LabResult<()>{gpu::verify_hiz_indirect(&Context::new()?)}

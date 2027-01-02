@@ -3,6 +3,8 @@
 pub mod culling;
 #[cfg(feature="software-meshlets")]
 pub(crate) mod meshlets;
+#[cfg(feature="software-hiz")]
+pub(crate) mod hiz;
 pub mod graph;
 #[cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
 pub mod vulkan;

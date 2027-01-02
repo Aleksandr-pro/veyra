@@ -524,6 +524,7 @@ impl<'a> LiveRenderer<'a> {
         report+=&format!(" main_source_commands={} main_draws={} main_triangles={} solid_triangles={} specialized_triangles={}",d.source_commands,d.emitted_commands,d.triangles,d.solid_triangles,d.specialized_triangles);
         #[cfg(feature="software-meshlets")]
         {report+=&format!(" meshlet_count={} meshlet_bytes={} meshlet_tested={} meshlet_rejected={} meshlet_removed_triangles={} meshlet_extra_ranges={} material_draw_us={}",d.meshlet_count,d.meshlet_bytes,d.meshlets.tested,d.meshlets.rejected,d.meshlets.removed_triangles,d.meshlets.extra_ranges,d.material_draw_us);}
+        #[cfg(feature="software-hiz")] {report+=&format!(" hiz_faces={} hiz_cells={} hiz_tested={} hiz_rejected={} hiz_triangles={} hiz_cpu_us={} hiz_indirect_calls={}",d.hiz.faces,d.hiz.cells,d.hiz.tested,d.hiz.rejected,d.hiz.triangles,d.hiz.prep_us,d.hiz.indirect_calls);}
         if let Some(city) = &self.city {
             let s = city.stats();
             report+=&format!(" city_batches={} city_added={} city_evicted={} city_upload_bytes={} city_growths={} city_resident={} city_resident_bytes={} city_capacity_bytes={} prefetch_hits={} sync_builds={} prefetch_requested={} prefetch_ready_bytes={}",s.batches,s.added,s.evicted,s.uploaded_bytes,s.growths,s.resident_sectors,s.resident_bytes,s.capacity_bytes,s.prefetch_hits,s.sync_builds,s.prefetch_requested,s.prefetch_ready_bytes);

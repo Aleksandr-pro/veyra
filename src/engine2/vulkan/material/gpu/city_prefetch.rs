@@ -11,6 +11,7 @@ pub(super) type Key = (usize, u8);
 pub(super) type RawData = (Geometry, Vec<Candidate>, Vec<Candidate>, crate::visibility::Bounds, Vec<[Vec3;4]>);
 pub(super) struct Data {
     pub raw:RawData,
+    #[cfg(feature="software-hiz")] pub faces:Vec<crate::engine2::hiz::Face>,
     #[cfg(feature="software-meshlets")]
     pub meshlets:Option<Arc<[crate::engine2::meshlets::Meshlet]>>,
 }
@@ -21,7 +22,8 @@ pub(super) fn prepare_data(id:usize,tier:u8)->Data{
         let end=raw.1.last().map_or(0,|r|(r.first_index+r.index_count) as usize);
         crate::engine2::meshlets::build(&raw.0,end)
     }else{None};
-    Data{raw,#[cfg(feature="software-meshlets")]meshlets}
+    #[cfg(feature="software-hiz")] let faces=if crate::engine2::hiz::active(){crate::engine2::hiz::faces(&raw.0,raw.1.last().map_or(0,|r|(r.first_index+r.index_count)as usize),true)}else{vec![]};
+    Data{raw,#[cfg(feature="software-meshlets")]meshlets,#[cfg(feature="software-hiz")]faces}
 }
 const REQUESTS: usize = 6;
 const READY_BYTES: usize = 24 * 1024 * 1024;
@@ -34,6 +36,7 @@ fn bytes(data: &Data) -> usize {
         + d.4.capacity()*size_of::<[Vec3;4]>();
     #[cfg(feature="software-meshlets")]
     let bytes=bytes+data.meshlets.as_ref().map_or(0,|b|b.len()*size_of::<crate::engine2::meshlets::Meshlet>());
+    #[cfg(feature="software-hiz")] let bytes=bytes+data.faces.capacity()*size_of::<crate::engine2::hiz::Face>();
     bytes
 }
 pub(super) struct CityPrefetch {

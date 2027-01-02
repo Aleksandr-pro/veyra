@@ -1,0 +1,31 @@
+#version 450
+// Current-view conservative depth pyramid is uploaded to this input buffer.
+// GPU consumes exact ordered indexed draws; no previous-frame depth/readback.
+layout(local_size_x=64) in;
+layout(std430,set=0,binding=0) readonly buffer Input { uint words[]; } src;
+struct Command {uint indexCount;uint instanceCount;uint firstIndex;int vertexOffset;uint firstInstance;};
+layout(std430,set=0,binding=1) writeonly buffer Output {Command commands[];} dst;
+layout(push_constant) uniform Params {uint count;} params;
+void main(){
+    uint i=gl_GlobalInvocationID.x;
+    if(i>=params.count)return;
+    uint p=5461u+i*10u;
+    uint count=src.words[p];uint instances=src.words[p+1u];uint first=src.words[p+2u];
+    int vertex=int(src.words[p+3u]);uint instance=src.words[p+4u];
+    uvec4 r=uvec4(src.words[p+5u],src.words[p+6u],src.words[p+7u],src.words[p+8u]);
+    float nearDepth=uintBitsToFloat(src.words[p+9u]);
+    bool hidden=false;
+    if(all(lessThan(r,uvec4(64)))&&r.x<=r.z&&r.y<=r.w&&nearDepth>0.&&!isnan(nearDepth)&&!isinf(nearDepth)){
+        uint n=64u,off=0u;
+        for(int level=0;level<6;++level){
+            if(r.z-r.x<=1u&&r.w-r.y<=1u)break;
+            off+=n*n;n/=2u;r/=2u;
+        }
+        hidden=true;
+        for(uint y=r.y;y<=r.w;++y)for(uint x=r.x;x<=r.z;++x){
+            float d=uintBitsToFloat(src.words[off+y*n+x]);
+            if(isnan(d)||d>=nearDepth)hidden=false;
+        }
+    }
+    dst.commands[i]=Command(hidden?0u:count,instances,first,vertex,instance);
+}
