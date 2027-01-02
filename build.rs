@@ -30,8 +30,8 @@ fn dedup_cfgs(bytes:Option<&[u8]>){
         ("pavement",1024,1024,1,6),("variation",768,768,1,6),
         ("ground",640,640,1,6),("panorama",1536,768,1,2),
         ("masonry",768,768,1,6),("biome",768,768,1,6),
-        ("earthColor",768,768,18,7),("earthNrm",768,768,18,7),
-        ("earthRelief",512,512,13,7),("ruralColor",640,640,19,7),("ruralNrm",640,640,19,7),
+        ("earthColor",768,768,19,7),("earthNrm",768,768,19,7),
+        ("earthRelief",512,512,14,7),("ruralColor",640,640,19,7),("ruralNrm",640,640,19,7),
         ("winterPanorama",1024,512,1,2),("winterSky",1024,512,1,2),("warehouseRelief",640,640,1,6)];
     for (name,_,_,_,_) in specs {println!("cargo:rustc-check-cfg=cfg(veyra_astc_{})",name.to_ascii_lowercase());}
     let Some(bytes)=bytes else{return;};
