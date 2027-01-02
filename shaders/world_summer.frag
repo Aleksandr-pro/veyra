@@ -84,7 +84,8 @@ GroundSample scanGround(vec2 p,float layer,float scale,float angle,vec3 V,vec3 N
     vec2 slope=transpose(rot)*(nr.rg*2.-1.);
     // Neutral daylight material colors, not baked illumination; retain the
     // scan's pebble highlights and dark pores, with bounded mineral contrast.
-    color*=mix(.91,1.14,detail.r);
+    // Layer 0 is the user-approved gravel road base color.
+    if(layer>.5)color*=mix(.91,1.14,detail.r);
     return GroundSample(color,slope,nr.b,detail.r,detail.g);
 }
 vec3 terrainField(vec2 p){
@@ -406,6 +407,10 @@ void main(){
         // remains lighter and drier. Macro changes have no repeating stripe.
         float aggregate=clamp(.62+.55*loose+.17*pit-.19*wheelTrack,.35,.99);
         dirt=mixGround(pack,grit,aggregate);
+        // Keep the original normal/roughness blend, but take the road's
+        // color from the approved layer 0. Only real exposed stone banks
+        // add a bounded contribution from the other scanned aggregate.
+        dirt.color=mix(pack.color,grit.color,rockBank*.50);
         float fineMask=smoothstep(.31,.72,fld.b)*(.17+.37*(1.-wheelTrack))*(1.-.70*pit);
         if(fineMask>.01)dirt=mixGround(dirt,scanGround(st,7.,1.,.91,V,N,dist),fineMask);
         if(wet){
@@ -413,9 +418,9 @@ void main(){
             mud.color=mix(mud.color,vec3(dot(mud.color,vec3(.299,.587,.114)))*vec3(1.10,1.02,.92),.48);
             dirt=mixGround(dirt,mud,muddy*.78);
         }
-        // Mineral dust and larger gravel banks create a mottled, not striped surface.
-        dirt.color*=mix(.76,1.32,fld.r)*(1.-.105*wheelTrack);
-        dirt.color=pow(max(dirt.color,vec3(.001)),vec3(.91));
+        // Preserve actual wheel-wear darkening, but not a global gamma
+        // adjustment or random multiplier over the approved scan RGB.
+        dirt.color*=1.-.105*wheelTrack;
         if(pit>.001)dirt=mixGround(dirt,quarryFloor(uv,st,fld,V,N,dist,wheelTrack,edge),pit);
         }
         GroundSample verge=dirt;

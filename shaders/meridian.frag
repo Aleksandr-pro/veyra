@@ -401,15 +401,10 @@ void main(){
     if(glassMask<.05&&(layer==13.||layer==14.)){
         vnr=vnrMicro(coord,layer==13.?2.:3.,dist,fp,layer==13.?1./1.8:1./2.06)*(1.-opening);
     }
-    float value=dot(stone,vec3(.22,.68,.10));
-    vec3 masonryColor;
-    if(m==157)masonryColor=mix(vec3(.20,.31,.36),vec3(.37,.45,.48),bseed)*(0.79+.34*value);
-    else if(m==159)masonryColor=stone*vec3(.82,.94,1.07)*(.89+.21*bseed);
-    else if(m==160)masonryColor=stone*mix(vec3(1.19,1.02,.92),vec3(.82,.82,.86),bseed*.58);
-    else if(m==158)masonryColor=stone*mix(vec3(1.31,1.15,.88),vec3(.89,.99,1.13),bseed);
-    else if(m==161)masonryColor=stone*mix(vec3(1.22,1.08,.89),vec3(1.03,1.08,1.12),bseed);
-    else if(m==162)masonryColor=stone*mix(vec3(1.25,1.24,1.18),vec3(.86,.97,1.14),bseed);
-    else masonryColor=stone*mix(vec3(1.05,1.03,.95),vec3(.72,.83,.89),bseed);
+    // The approved color maps define the masonry, not a building seed.
+    // Only the unrelated original brick family keeps its authored tint.
+    vec3 masonryColor=stone;
+    if(m==160)masonryColor=stone*mix(vec3(1.19,1.02,.92),vec3(.82,.82,.86),bseed*.58);
     float joint=mark(r.x+.49,.013,aa)+mark(r.y+.49,.013,aa);
     // Stone sill, header and deeper reveals; concrete rain streaks descend
     // under every opening and course. Subtle at speed, legible close.
@@ -420,9 +415,12 @@ void main(){
     masonryColor*=1.-.12*clamp(joint,0.,1.)-.15*below*mark(r.x,hw.x+.04,aa)*weathering;
     masonryColor=mix(masonryColor,masonryColor*1.19,clamp(lintel+sill,0.,1.));
     float fin=mark(r.x+.5,.045,aa)*float(m==158||m==161||m==162)*(1.-glassMask);
-    masonryColor*=.94+fin*.13;
+    masonryColor*=(m==160?.94:1.)+fin*.13;
     vec3 frameColor=curtain?mix(vec3(.105,.143,.167),vec3(.38,.41,.43),bseed*.74):mix(vec3(.11,.122,.13),vec3(.37,.38,.38),seed*.38);
-    albedo=mix(masonryColor,frameColor,frame)*(1.+vnr.z);
+    // Preserve source albedo; the old VNR luma atlas is not valid for
+    // the newly approved maps. Keep its existing signed normal detail
+    // until these layers can be re-evaluated from the new scans.
+    albedo=mix(masonryColor,frameColor,frame);
     albedo*=1.-opening*.30*(1.-recess);
     vec2 relief=(bump.xy*2.-1.)*.36*(1.-opening)+vnr.xy;
     N=normalize(N+vec3(-N.z*relief.x,relief.y,N.x*relief.x));
@@ -814,9 +812,7 @@ void main(){
     vec2 coord=wall/(m==165?1.80:2.06);
     vec3 stone=texture(scans,vec3(coord,layer)).rgb;
     vec3 bump=texture(normalMap,vec3(coord,layer)).rgb;
-    float value=dot(stone,vec3(.22,.68,.10));
-    albedo=mix(base*(.74+.39*value),stone,.68)*(.92+.14*texture(variation,wall*.11).r);
-    if(m==167)albedo=stone*.83+base*.12;
+    albedo=stone;
     vec2 grad=(bump.xy*2.-1.)*.46;
     N=normalize(N+(up?vec3(grad.x,0.,grad.y):vec3(-N.z*grad.x,grad.y,N.x*grad.x)));
     rough=mix(clamp(bump.b,.43,.96),.55,wet*.32);
@@ -1007,7 +1003,9 @@ void main(){
     vec3 vnr=vnrMicro(coord,1.,dist,fp,1./1.8);
     vec2 relief=(pbr.xy*2.-1.)*.49;
     float slabTone=texture(variation,uv*.033).r;
-    albedo=stone*mix(.94,1.11,slabTone)*vec3(1.13,1.14,1.17)*(1.+vnr.z);
+    // Approved scanned paving RGB; pooling still uses the slab field,
+    // but neither a vertex color nor the old VNR luma recolors the scan.
+    albedo=stone;
     film=wet*.39*smoothstep(.18,.68,slabTone);
     rough=mix(clamp(pbr.b,.43,.97),.14,film);
     relief+=vnr.xy*(1.-.82*film);
@@ -1051,7 +1049,7 @@ void main(){
     float relief=.35;
     if(m==209){
         float seam=1.-smoothstep(.005,.024+fp,min(abs(fract(wall.x/.95)-.5),abs(fract(wall.y/.55)-.5)));
-        albedo=base*(.77+.39*luminance)*(.92+.14*macro)*(1.-.24*seam);
+        albedo=scan*(1.-.24*seam);
         rough=clamp(pbr.b,.53,.85);ao=.88+.12*macro;
     }else if(m==210){
         vec2 oak=vec2(coord.x*.42,coord.y*2.6);
@@ -1073,7 +1071,7 @@ void main(){
         emission=albedo*(.055+.61*dusk)*vec3(1.,.76,.49);relief=.14;
     }else{
         vec2 v=wall/vec2(.80,.62);float seam=1.-smoothstep(.009,.023+fp,min(abs(fract(v.x)-.5),abs(fract(v.y)-.5)));
-        albedo=base*(.72+.50*luminance)*(.91+.15*macro)*(1.-.31*seam);
+        albedo=scan*(1.-.31*seam);
         film=wet*.29;rough=mix(clamp(pbr.b,.42,.88),.19,film);relief=.46;
     }
     vec2 nrm=(pbr.xy*2.-1.)*relief;
@@ -1181,11 +1179,9 @@ void main(){
     vec3 lawn=texture(scans,vec3(coord,11.)).rgb;
     vec3 pbr=texture(normalMap,vec3(coord,11.)).rgb;
     float field=texture(variation,uv*.037).r;
-    float dry=texture(variation,uv*.12).b;
-    float stripes=sin((uv.x+uv.y*.18)*1.52)*.029;
-    // Varied organic colour, not a uniform synthetic bright green.
-    vec3 grassColor=mix(lawn,lawn*vec3(1.16,.84,.68),smoothstep(.36,.76,dry)*.42);
-    albedo=grassColor*vec3(.72,.73,.76)*(.71+.48*field+stripes);
+    // The approved grass color already contains organic variation.
+    // Do not multiply by an artificial green/brown tint or mowing stripe.
+    albedo=lawn;
     vec2 bump=(pbr.xy*2.-1.)*.63;
     N=normalize(N+vec3(bump.x,0.,bump.y));
     rough=mix(pbr.b,.69,wet*.35);ao=.83+.17*field;
