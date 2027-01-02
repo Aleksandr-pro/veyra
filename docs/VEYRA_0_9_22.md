@@ -1,0 +1,9 @@
+# VEYRA 0.9.22 — coastal and forest materials, real loose limestone relief
+
+Based on owner-approved quarry test source `167c5ec7ce0a80ff999a8607f81ff4b52a432a77` (previous completed pack 7 `fc61efb25c1da709daa5aa49c318eacdd5598176`).
+
+- Pack 7: two forest-floor and two coast color/normal scans; exact source colors, physically scaled fine beach pebbles, matching normal-derived height/AO, no unrelated texture, lighting or geometry replacements.
+- Fine dense limestone retains the corrected heightfield, outward-facing normal convention and bounded material parallax/local occlusion. New separate loose limestone photograph with exposed dust, irregular stone sizes, matching normal and derived relief, alternating naturally with previously approved dense limestone. Coarse quarry rock/bench materials unchanged.
+- 24 large stone contour templates extracted from the owner-supplied new height field. Actual 8,248 source-aligned shallow angular visual fragments, bevels/side faces and source-mapped color, in 140 small spatial tiles. Height 2.5–6.4 cm; smooth vertex height fade 11–17 m and near-only tile range 22 m; no collision, suspension or road height changes. Real software-rendered example: +10,220 visible triangles (~2.6%), +1 draw on the compared quarry frame; static geometry GPU buffer growth ~14 MB. Not a physical A15 FPS claim.
+- Entire ASTC bank rebuilt and mip-quality-gated: 97 accepted / 99 total layers, two existing original fallback JPEGs; prior VNR atlas/source identities unchanged. Exact Meridian control frame remains bit-identical. Native capture comparisons and low diagnostic camera used only for QA, not present in the release source.
+- Permanent signing, updater and package identity unchanged; 0.9.21 retained for rollback. No pack 8 materials or other changes included.
