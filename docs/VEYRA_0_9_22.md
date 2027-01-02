@@ -1,0 +1,9 @@
+# VEYRA 0.9.22 — coastal and forest materials, streamed real limestone relief
+
+Based on owner-approved quarry appearance with verified streamed source `22fb32f128579807f44bf7373e314cb76e506ab6` (pack 7 `fc61efb25c1da709daa5aa49c318eacdd5598176`).
+
+- Pack 7: two forest-floor and two coastal color/normal scans; exact source colors, physically scaled fine beach pebbles, matching normal-derived height/AO, no unrelated texture, lighting or geometry replacements.
+- Dense limestone retains the corrected heightfield, outward normal convention and bounded parallax/local occlusion. Separate loose limestone photo with exposed dust and irregular stones, matching normal and derived relief; natural alternating quarry patches, unchanged coarse quarry rock.
+- 24 source-derived stone contour templates; real 2.5–6.4 cm angular stone geometry near the eye. Persistent 23 m ready window, recentered only after 4 m of motion, overlapping tiles retained; smooth 11–17 m vertex height fade. On-demand max 90,000 vertices/30,000 triangles (1.8 MB vertex buffer), one draw for the local batch. Static map returns to 12,585,603 vertices and 111,483,826 geometry bytes, 13,979,440 fewer bytes than the initial approved dense static implementation. No collision, suspension, terrain shape or road height changes.
+- Real matching 960×540 software gameplay comparisons vs approved dense static design: ordinary 99.42% exactly identical pixels, hood 99.57%, low diagnostic angle 98.82%; old dense rim and unrelated Meridian 100% identical. 48 moving 360° dry/wet EGL frames and 263 Rust tests, including unchanged whole-map geometry gate. Diagnostic camera is not shipped. Physical A15 FPS not measured.
+- Full quality-gated ASTC 97 accepted / 99 total layers, two prior original JPEG fallback layers, matching source VNR bank. No pack 8. Permanent signing and update package unchanged, 0.9.21 retained for rollback.
