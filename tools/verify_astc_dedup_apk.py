@@ -32,5 +32,5 @@ with zipfile.ZipFile(a.apk) as z:
         else:
             assert data in elf, f'missing fallback {name}: {file}'
             kept+=1
-    assert gone==90 and kept==2,(gone,kept)
+    assert gone==94 and kept==2,(gone,kept)
     print(f'PASS: {gone} JPEG duplicate layers absent ({saved} bytes); {kept} original JPEG layers retained')

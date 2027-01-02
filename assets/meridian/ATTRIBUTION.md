@@ -77,3 +77,5 @@ The vessels are scenery, not certified engineering or navigational simulations.
   tinted glass and transit livery, PBR fixture adaptation, live destination
   text rendered onto actual display surfaces. No endorsement implied.
   Source manifest: assets/meridian/transit/source.json.
+
+0.9.19: project-owner-provided replacement pavement, park grass, facade cast concrete, cladding and dark facade tile color/normal imagery, with pre-existing roughness retained. The historical material credits above are retained for provenance.
