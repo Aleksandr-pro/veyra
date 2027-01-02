@@ -85,7 +85,7 @@ GroundSample scanGround(vec2 p,float layer,float scale,float angle,vec3 V,vec3 N
     // Neutral daylight material colors, not baked illumination; retain the
     // scan's pebble highlights and dark pores, with bounded mineral contrast.
     // Layer 0 is the user-approved gravel road base color.
-    if(layer>.5 && abs(layer-7.)>.1)color*=mix(.91,1.14,detail.r);
+    if(layer>.5 && abs(layer-7.)>.1 && (layer<7.9||layer>10.1) && abs(layer-2.)>.1)color*=mix(.91,1.14,detail.r);
     return GroundSample(color,slope,nr.b,detail.r,detail.g);
 }
 vec3 terrainField(vec2 p){
@@ -137,13 +137,12 @@ GroundSample quarryFloor(vec2 p,vec2 st,vec3 field,vec3 V,vec3 N,float dist,floa
     float coarse=roadWear>=0.?laneMix:naturalMix;
     float seam=soilNoise(p*.37+vec2(71.,13.));
     coarse=clamp(coarse+(seam-.5)*.30,0.,1.);
-    vec3 lime=vec3(1.035,1.015,.96);
-    dust.color=mix(dust.color,vec3(dot(dust.color,vec3(.299,.587,.114)))*lime,.18);
-    chips.color=mix(chips.color,vec3(dot(chips.color,vec3(.299,.587,.114)))*lime,.27);
+    // Preserve the two approved limestone photographs. Sharpen actual
+    // deposition coverage instead of averaging light gravel into brown rock.
+    // Keep mixed transitions and existing compacted tyre marks.
+    coarse=smoothstep(.28,.72,coarse);
     GroundSample ground=mixGround(dust,chips,coarse);
-    float dusty=soilNoise(p*.052+vec2(8.,41.));
-    ground.color*=mix(.70,1.22,dusty)*mix(.90,1.13,field.b);
-    if(roadWear>=0.)ground.color*=1.-.22*roadWear;
+    if(roadWear>=0.)ground.color*=1.-.12*roadWear;
     vec2 marks=machineTracks(p);
     ground.color*=1.-marks.x*.15-marks.y*.17;
     ground.roughness=mix(ground.roughness,.72,marks.x*.45);
@@ -157,11 +156,7 @@ CliffSample sampleCliff(vec2 st,vec2 dx,vec2 dy, vec2 view,float dist){
     if(clos>.005){st+=clamp(view,vec2(-2.),vec2(2.))*(detail.r-.50)*.042*clos;detail=textureGrad(earthRelief,vec3(st,5.),dx,dy).rg;}
     vec3 color=textureGrad(earthColor,vec3(st,10.),dx,dy).rgb;
     vec3 nr=textureGrad(earthNrm,vec3(st,10.),dx,dy).rgb;
-    // Neutral mineral cast, brighter freshly fractured stone rather than
-    // dark organic dirt. Retain the photographed crevices and layering.
-    float lum=dot(color,vec3(.299,.587,.114));
-    color=mix(color,vec3(lum)*vec3(1.03,1.01,.98),.57);
-    color=clamp((pow(max(color,vec3(.001)),vec3(.72))-.36)*1.45+.43,0.,1.);
+    // Exact supplied quarry-wall RGB; relief/lighting provide depth.
     return CliffSample(color,nr.rg*2.-1.,detail.g,nr.b);
 }
 // Moss remains in flatter/moister patches; exposed rock dominates steep cut
@@ -222,8 +217,8 @@ void approvedRock(inout vec3 N,inout vec3 albedo,inout float ao,inout float roug
     N=normalize(N+bump/total*amount*.87);
 }
 void quarryCliff(inout vec3 N,inout vec3 albedo,inout float ao,inout float rough,vec3 V,float dist,float amount){
-    float legacy=1.-smoothstep(.23,.40,soilNoise(xyz.xz*.043+xyz.y*vec2(.081,.066)));
-    if(legacy<.998)approvedRock(N,albedo,ao,rough,V,dist,amount*(1.-legacy),1.);
+    float legacy=1.-smoothstep(.30,.45,soilNoise(xyz.xz*.043+xyz.y*vec2(.081,.066)));
+    if(legacy<.998)approvedRock(N,albedo,ao,rough,V,dist,amount*(1.-legacy)/max(1.-amount*legacy,.002),1.);
     if(legacy<=.002)return;
     amount*=legacy;
     // The actual side scan has near-horizontal strata. Triplanar projection
@@ -468,8 +463,10 @@ void main(){
         if(fineMask>.01)dirt=mixGround(dirt,scanGround(st,7.,1.,.91,V,N,dist),fineMask);
         if(wet){
             GroundSample mud=scanGround(st,2.,.6667,-.48,V,N,dist);
-            mud.color=mix(mud.color,vec3(dot(mud.color,vec3(.299,.587,.114)))*vec3(1.10,1.02,.92),.48);
-            dirt=mixGround(dirt,mud,muddy*.78);
+            // Actual wet clay dominates the most saturated soil, without
+            // greying its red/brown source or painting dry ground red.
+            float clayCoverage=max(muddy*.78,.92*smoothstep(.20,.68,muddy));
+            dirt=mixGround(dirt,mud,clayCoverage);
         }
         // Preserve actual wheel-wear darkening, but not a global gamma
         // adjustment or random multiplier over the approved scan RGB.
@@ -789,8 +786,7 @@ void main(){
         albedo*=mix(.70,1.,smoothstep(.15,8.,xyz.y));rough=.89;soilAO=.92;
     }else if(m==95){
         albedo=base.rgb;rough=.87;soilAO=.9;
-        quarryCliff(N,albedo,soilAO,rough,V,dist,.60);
-        albedo*=.92+.30*base.r;
+        quarryCliff(N,albedo,soilAO,rough,V,dist,.88);
         if(wet)albedo*=.76;
     }else if(m==10){
         float mountain=smoothstep(520.,600.,length(xyz.xz));
