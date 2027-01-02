@@ -71,12 +71,44 @@ GroundSample scanGround(vec2 p,float layer,float scale,float angle,vec3 V,vec3 N
         // kept independent of sub-centimetre shading.
         float near=terrainQuality>0?(1.-smoothstep(terrainQuality==2?9.:5.,terrainQuality==2?25.:13.,dist))*smoothstep(.43,.86,N.y):0.;
         if(near>.005){
-            vec2 view=rot*V.xz/max(.34,abs(dot(V,N)));
-            vec2 shift=view*scale*.027*near;
-            st+=shift*(detail.r-.5);
-            vec2 second=textureGrad(earthRelief,vec3(st,relLayer),dx,dy).rg;
-            st+=shift*(second.r-detail.r)*.6;
-            detail=second;
+            if(abs(layer-8.)<.1){
+                // Fine limestone stones: ray intersection through the
+                // corrected, normal-derived heightfield. 5 bounded steps,
+                // interpolated hit, two optional local sun-occlusion taps.
+                // Fades by distance; Eco retains original normal/AO cost.
+                vec2 origin=st;
+                vec2 ray=rot*V.xz/max(.22,abs(dot(V,N)))*scale*.065*near;
+                ray*=min(1.,.065/max(length(ray),.0001));
+                float last=textureGrad(earthRelief,vec3(origin+ray*.5,relLayer),dx,dy).r-1.;
+                float tHit=1.;
+                for(int stepIndex=1;stepIndex<=5;stepIndex++){
+                    float t=float(stepIndex)*.2;
+                    vec2 q=origin+ray*(.5-t);
+                    float delta=textureGrad(earthRelief,vec3(q,relLayer),dx,dy).r-(1.-t);
+                    if(delta>=0.){
+                        tHit=t-.2+.2*clamp(-last/max(delta-last,.0001),0.,1.);
+                        break;
+                    }
+                    last=delta;
+                }
+                st=origin+ray*(.5-tHit);
+                detail=textureGrad(earthRelief,vec3(st,relLayer),dx,dy).rg;
+                if(dot(sun.xyz,N)>.10){
+                    vec2 lightRay=rot*sun.xz/max(.22,dot(sun.xyz,N))*scale*.065;
+                    lightRay*=min(1.,.06/max(length(lightRay),.0001));
+                    float h1=textureGrad(earthRelief,vec3(st+lightRay*.25,relLayer),dx,dy).r;
+                    float h2=textureGrad(earthRelief,vec3(st+lightRay*.50,relLayer),dx,dy).r;
+                    float obstruction=max(h1-detail.r-.25,h2-detail.r-.50);
+                    detail.g*=1.-near*min(.55,max(obstruction,0.)*1.75);
+                }
+            }else{
+                vec2 view=rot*V.xz/max(.34,abs(dot(V,N)));
+                vec2 shift=view*scale*.027*near;
+                st+=shift*(detail.r-.5);
+                vec2 second=textureGrad(earthRelief,vec3(st,relLayer),dx,dy).rg;
+                st+=shift*(second.r-detail.r)*.6;
+                detail=second;
+            }
         }
     }
     vec3 color=textureGrad(earthColor,vec3(st,layer),dx,dy).rgb;
@@ -85,7 +117,7 @@ GroundSample scanGround(vec2 p,float layer,float scale,float angle,vec3 V,vec3 N
     // Neutral daylight material colors, not baked illumination; retain the
     // scan's pebble highlights and dark pores, with bounded mineral contrast.
     // Layer 0 is the user-approved gravel road base color.
-    if(layer>.5 && abs(layer-7.)>.1 && (layer<7.9||layer>10.1) && abs(layer-2.)>.1)color*=mix(.91,1.14,detail.r);
+    if(layer>.5 && abs(layer-7.)>.1 && (layer<7.9||layer>10.1) && abs(layer-2.)>.1 && abs(layer-3.)>.1 && abs(layer-4.)>.1)color*=mix(.91,1.14,detail.r);
     return GroundSample(color,slope,nr.b,detail.r,detail.g);
 }
 vec3 terrainField(vec2 p){
@@ -127,8 +159,6 @@ vec2 machineTracks(vec2 p){
     return vec2(width,width*pads);
 }
 GroundSample quarryFloor(vec2 p,vec2 st,vec3 field,vec3 V,vec3 N,float dist,float roadWear,float roadEdge){
-    GroundSample dust=scanGround(st,8.,.50,.14,V,N,dist);
-    GroundSample chips=scanGround(st,9.,.43,-.71,V,N,dist);
     // Coarse debris is concentrated at the foot of the benches and in
     // stockpiles. Haul lanes expose fine stone dust, not organic brown mud.
     float talus=quarryTalus(p),pile=quarryPile(p);
@@ -141,7 +171,10 @@ GroundSample quarryFloor(vec2 p,vec2 st,vec3 field,vec3 V,vec3 N,float dist,floa
     // deposition coverage instead of averaging light gravel into brown rock.
     // Keep mixed transitions and existing compacted tyre marks.
     coarse=smoothstep(.28,.72,coarse);
-    GroundSample ground=mixGround(dust,chips,coarse);
+    GroundSample ground;
+    if(coarse>=.999)ground=scanGround(st,9.,.43,-.71,V,N,dist);
+    else if(coarse<=.001)ground=scanGround(st,8.,.50,.14,V,N,dist);
+    else ground=mixGround(scanGround(st,8.,.50,.14,V,N,dist),scanGround(st,9.,.43,-.71,V,N,dist),coarse);
     if(roadWear>=0.)ground.color*=1.-.12*roadWear;
     vec2 marks=machineTracks(p);
     ground.color*=1.-marks.x*.15-marks.y*.17;
@@ -252,13 +285,8 @@ GroundSample naturalGround(vec2 p,vec2 st,vec3 field,vec3 V,vec3 N,float dist){
     float patchiness=smoothstep(.29,.76,field.g);
     GroundSample litter=scanGround(st,3.,.56,.38,V,N,dist);
     GroundSample turf=scanGround(st,7.,1.,-.63,V,N,dist);
-    if(forest>0.&&pit<.4&&field.r<.36)litter=mixGround(litter,scanGround(st,4.,.51,-.77,V,N,dist),1.-smoothstep(.12,.36,field.r));
-    // The forest floor has needle/leaf litter; greener soil gathers under
-    // vegetation. The real photographed earth remains visible between blades.
-    float greenness=(1.-pit)*smoothstep(.25,.81,field.b)*(forest>0.? .53:.86);
-    vec3 leaf=litter.color*vec3(.87,1.15,.69);
-    litter.color=mix(litter.color,leaf,greenness)*(.85+.30*field.r);
-    litter.color=pow(max(litter.color,vec3(.001)),vec3(.87))*mix(.92,1.12,field.b);
+    if(forest>0.&&pit<.4&&field.r<.44)litter=mixGround(litter,scanGround(st,4.,.51,-.77,V,N,dist),1.-smoothstep(.18,.44,field.r));
+    // Forest litter uses the approved source RGB, without green paint or gamma.
     // Previously grass was only 18–56% of even meadow surfaces, so the
     // much brighter beige litter dominated its green and brown regions.
     // A meadow is chiefly the supplied grass+soil photograph. In forest
@@ -321,7 +349,7 @@ CoastPbr coastPlane(vec2 p,vec2 dx,vec2 dy,vec2 view,vec3 N,vec3 V,float dist,fl
     }
     vec3 col=textureGrad(earthColor,vec3(uv,layer),dx,dy).rgb;
     vec3 nrm=textureGrad(earthNrm,vec3(uv,layer),dx,dy).rgb;
-    col*=mix(.91,1.10,heightAo.r);
+
     return CoastPbr(col,nrm.rg*2.-1.,nrm.b,heightAo.g);
 }
 struct CoastStone {vec3 color;vec3 normal;float roughness;float ao;};
@@ -353,7 +381,7 @@ CoastStone coastRock(vec3 N,vec3 V,float dist){
     // Existing scanned fractured rock provides broad weathered faces;
     // new seaside scan retains its coarse mineral pores at physical scale.
     vec3 rockN=N;
-    approvedRock(rockN,color,ao,rough,V,dist,dist<75.?(.35+.27*broad):.40,0.);
+    approvedRock(rockN,color,ao,rough,V,dist,dist<75.?(.16+.20*broad):.28,0.);
     d+=rockN-N;
     return CoastStone(color,normalize(N+d*.57),rough,ao);
 }
@@ -730,21 +758,18 @@ void main(){
         CoastStone rock=coastRock(N,V,dist);
         vec3 shoreColor=rock.color;vec3 shoreN=rock.normal;float shoreR=rock.roughness,shoreAO=rock.ao;
         if(m==206){
-            // Real mixed sand, weathered pebbles and vegetation, 15m scan
-            // scale, plus the 2m rock scan on stone ledges and slopes.
-            CoastPbr sand=coastPlane(uv,geoDx.xz,geoDy.xz,V.xz,N,V,dist,16.,10.,1./15.);
+            // New source shows centimetre-scale pebbles, not metre rocks.
+            // 1.67m tile; 2m rock scan remains on ledges and slopes.
+            CoastPbr sand=coastPlane(uv,geoDx.xz,geoDy.xz,V.xz,N,V,dist,16.,10.,.60);
             float rocky=clamp((1.-smoothstep(.33,.86,abs(N.y)))*.85+smoothstep(.52,.82,field)*.34,0.,1.);
-            vec3 fine=textureGrad(earthColor,vec3(uv*.63,15.),geoDx.xz*.63,geoDy.xz*.63).rgb;
-            vec3 sandColor=sand.color*(.94+.12*dot(fine,vec3(.22,.68,.10)));
-            shoreColor=mix(sandColor,rock.color,rocky);
-            shoreN=normalize(mix(normalize(N+vec3(sand.normal.x,0.,sand.normal.y)*.28),rock.normal,rocky));
+            shoreColor=mix(sand.color,rock.color,rocky);
+            shoreN=normalize(mix(normalize(N+vec3(sand.normal.x,0.,sand.normal.y)*.48),rock.normal,rocky));
             shoreR=mix(sand.roughness,rock.roughness,rocky);shoreAO=mix(sand.ao,rock.ao,rocky);
         }
         // Wet sand, barnacle/algae patina in the splash band, darker pores
         // in the scanned displacement. Existing ocean height never changes.
         float tide=1.-smoothstep(.13,1.85,xyz.y+(.5-field)*.55);
-        float moss=(1.-smoothstep(.75,2.7,xyz.y))*smoothstep(.29,.78,field)*(.26+.45*(1.-abs(N.y)));
-        shoreColor=mix(shoreColor,shoreColor*vec3(.66,.76,.49),moss);
+        // Source rock/sand carries its own mineral color; tide changes wetness, not hue.
         shoreColor*=1.-.25*tide;
         if(wet)shoreColor*=.84;
         shoreR=mix(clamp(shoreR,.41,.97),.40,clamp(tide*.72+(wet?.35:0.),0.,1.));
@@ -780,10 +805,9 @@ void main(){
         float macro=texture(variation,uv*.0086).r;
         float cliff=(1.-smoothstep(.25,.78,abs(N.y)));
         float bare=clamp(cliff*.92+smoothstep(74.,162.,xyz.y)*.29+smoothstep(.60,.84,macro)*.25,0.,1.);
-        vec3 green=mix(groundScan*vec3(.63,.76,.48),vec3(.28,.34,.24),.46);
-        float strata=1.-.13*(1.-smoothstep(.025,.11,abs(fract((xyz.y+xyz.x*.13+xyz.z*.09)/12.5)-.5)))*cliff;
-        albedo=mix(green,rock*vec3(.81,.83,.84),bare)*(.86+.26*macro)*strata;
-        albedo*=mix(.70,1.,smoothstep(.15,8.,xyz.y));rough=.89;soilAO=.92;
+        // Keep the existing terrain distribution, but use the real new
+        // sandstone/rock source colors without arbitrary tint/strata paint.
+        albedo=mix(groundScan,rock,bare);rough=.89;soilAO=.92;
     }else if(m==95){
         albedo=base.rgb;rough=.87;soilAO=.9;
         quarryCliff(N,albedo,soilAO,rough,V,dist,.88);
