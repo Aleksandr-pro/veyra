@@ -204,7 +204,7 @@ void approvedRock(inout vec3 N,inout vec3 albedo,inout float ao,inout float roug
     vec3 c=vec3(0.),bump=vec3(0.);float occ=0.,r=0.,total=0.;
     float exposure=exposedRock(N,pit),sc=.50;
     if(wt.x>.015){
-        CliffSample a=rockPlane(xyz.zy*sc+vec2(.18,.62),geoDx.zy*sc,geoDy.zy*sc,V.zy/max(.30,abs(N.x)),dist,exposure);
+        CliffSample a=rockPlane(terrainWarp(xyz.zy)*sc+vec2(.18,.62),geoDx.zy*sc,geoDy.zy*sc,V.zy/max(.30,abs(N.x)),dist,exposure);
         c+=a.c*wt.x;bump+=vec3(0.,a.nr.y,a.nr.x*sign(N.x))*wt.x;occ+=a.ao*wt.x;r+=a.roughness*wt.x;total+=wt.x;
     }
     if(wt.y>.015){
@@ -212,7 +212,7 @@ void approvedRock(inout vec3 N,inout vec3 albedo,inout float ao,inout float roug
         c+=a.c*wt.y;bump+=vec3(a.nr.x,0.,a.nr.y)*wt.y;occ+=a.ao*wt.y;r+=a.roughness*wt.y;total+=wt.y;
     }
     if(wt.z>.015){
-        CliffSample a=rockPlane(xyz.xy*sc+vec2(.76,.21),geoDx.xy*sc,geoDy.xy*sc,V.xy/max(.30,abs(N.z)),dist,exposure);
+        CliffSample a=rockPlane(terrainWarp(xyz.xy+vec2(43.,17.))*sc+vec2(.76,.21),geoDx.xy*sc,geoDy.xy*sc,V.xy/max(.30,abs(N.z)),dist,exposure);
         c+=a.c*wt.z;bump+=vec3(a.nr.x*sign(N.z),a.nr.y,0.)*wt.z;occ+=a.ao*wt.z;r+=a.roughness*wt.z;total+=wt.z;
     }
     total=max(total,.015);
@@ -582,11 +582,13 @@ void main(){
         vec3 photo=texture(ruralColor,vec3(st*scale,layer)).rgb;
         vec3 detail=texture(ruralNrm,vec3(st*scale,layer)).rgb;
         float luminance=dot(photo,vec3(.299,.587,.114));
-        float grain=clamp(luminance/(m==45?.34:(m==46||m==54)?.54:m==47?.48:m==48?.34:(m==49||m==60)?.43:.31),.27,1.55);
+        float grain=clamp(luminance/(m==45?.34:(m==46||m==54)?.425:m==47?.48:m==48?.34:(m==49||m==60)?.43:.31),.27,1.55);
         // User-approved weathered and painted plank scans define their own
         // base RGB; leave the original brick, rust and dirt branches intact.
         if(m==45)albedo=photo;
-        else if(m==46||m==54)albedo=mix(albedo*grain,photo*.82,.22);
+        // Preserve the old paint palette even though the approved new scan has
+        // lower average luminance; compensate only this source material.
+        else if(m==46||m==54)albedo=mix(albedo*grain,photo*1.04,.22);
         else if(m==47)albedo=mix(albedo*grain,photo*.77,.38);
         else if(m==48)albedo=mix(albedo*grain,photo*.88,.42);
         else if(m==49)albedo=mix(albedo*grain,photo,.55);
