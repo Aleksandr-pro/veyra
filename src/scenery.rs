@@ -314,17 +314,16 @@ fn limestone_fragment(m:&mut Mesh,w:&World,tile:Vec2,template:&([f32;2],f32,[[f3
         (lift(p,near_road_height(w,p)+h),h)
     };
     let foot=polygon.map(|p|point(tile+Vec2::from_array(p),-0.009));
-    let shoulder=polygon.map(|p|point(center+(tile+Vec2::from_array(p)-center)*0.87,height*0.53));
-    let crown=polygon.map(|p|point(center+(tile+Vec2::from_array(p)-center)*0.56,height*0.90));
-    let top=point(center,height);
+    // A compact irregular cap with three support points from the real
+    // footprint: nine fractured side faces, one slanted top. Centimetre
+    // stones do not need a thirty-triangle bevel at mobile viewing distance.
+    let crown=[0usize,2,4].map(|j|point(center+(tile+Vec2::from_array(polygon[j])-center)*0.56,
+        height*(if j==2{0.83}else if j==4{0.94}else{1.})));
     for j in 0..6 {let k=(j+1)%6;
-        // Correct outward winding; buried feet, fractured bevels, true cap.
-        limestone_face(m,foot[k],foot[j],shoulder[j]);
-        limestone_face(m,foot[k],shoulder[j],shoulder[k]);
-        limestone_face(m,shoulder[k],shoulder[j],crown[j]);
-        limestone_face(m,shoulder[k],crown[j],crown[k]);
-        limestone_face(m,top,crown[k],crown[j]);
+        limestone_face(m,foot[k],foot[j],crown[j/2]);
+        if j/2!=k/2{limestone_face(m,foot[k],crown[j/2],crown[k/2]);}
     }
+    limestone_face(m,crown[0],crown[2],crown[1]);
 }
 fn limestone_details(b:&mut Builder,w:&World){
     use std::collections::{BTreeMap,BTreeSet};
@@ -347,23 +346,36 @@ fn limestone_details(b:&mut Builder,w:&World){
         crate::taiga::lake_radius(p)>1.18&&w.road_distance(p)<4.0&&
         w.gravel_at(p)>0.80&&crate::taiga::slope(w,p)<0.42
     }).collect();
-    const MAX_STONES:usize=9000;
-    let per_tile=(MAX_STONES/candidates.len().max(1)).clamp(3,12);
-    let mut chunks=BTreeMap::<(i32,i32),Mesh>::new();let mut stones=0;
+    // The existing world raw-vertex budget has only ~14k spare vertices.
+    // Use real source-contour relief in several actual deposition areas
+    // rather than filling the entire quarry with expensive geometry. The
+    // new photo/normal/height remains across every alternate material patch.
+    const MAX_STONES:usize=420;
+    let anchors=[(vec2(1479.,201.),205usize),(vec2(1465.,202.),120usize),(vec2(1570.,183.),70usize),(vec2(1507.,267.),25usize)];
+    let mut buckets:Vec<Vec<(i32,i32,f32)>>=vec![Vec::new();anchors.len()];
     for (x,z) in candidates{
-        let uv=vec2(x as f32,z as f32);
-        // Stable subset of real contour templates, not random replacement
-        // rocks. The full source photo continues at all distances.
-        let offset=((x as u32).wrapping_mul(73856093)^(z as u32).wrapping_mul(19349663))as usize;
-        for i in 0..per_tile{
-            if stones>=MAX_STONES{break;}
-            let template=&limestone_template::STONES[(offset+i*7)%limestone_template::STONES.len()];
-            let p=limestone_world(uv+Vec2::from_array(template.0));
-            if w.gravel_at(p)<0.82||w.road_distance(p)>4.0||limestone_patch(p)<0.63||
-                crate::taiga::lake_radius(p)<1.18||crate::taiga::slope(w,p)>0.45{continue;}
-            let key=((p.x/8.).floor()as i32,(p.y/8.).floor()as i32);
-            limestone_fragment(chunks.entry(key).or_default(),w,uv,template);
-            stones+=1;
+        let p=limestone_world(vec2(x as f32+0.5,z as f32+0.5));
+        let (i,d)=anchors.iter().enumerate().map(|(i,(a,_))|(i,p.distance(*a))).min_by(|a,b|a.1.total_cmp(&b.1)).unwrap();
+        if d<15.{buckets[i].push((x,z,d));}
+    }
+    let mut chunks=BTreeMap::<(i32,i32),Mesh>::new();let mut stones=0;
+    for (i,bucket) in buckets.iter_mut().enumerate(){
+        bucket.sort_by(|a,b|a.2.total_cmp(&b.2));
+        let mut patch_count=0;
+        for &(x,z,_) in bucket.iter(){
+            if patch_count>=anchors[i].1||stones>=MAX_STONES{break;}
+            let uv=vec2(x as f32,z as f32);
+            let offset=((x as u32).wrapping_mul(73856093)^(z as u32).wrapping_mul(19349663))as usize;
+            for j in 0..12{
+                if patch_count>=anchors[i].1||stones>=MAX_STONES{break;}
+                let template=&limestone_template::STONES[(offset+j*7)%limestone_template::STONES.len()];
+                let p=limestone_world(uv+Vec2::from_array(template.0));
+                if w.gravel_at(p)<0.82||w.road_distance(p)>4.0||limestone_patch(p)<0.63||
+                    crate::taiga::lake_radius(p)<1.18||crate::taiga::slope(w,p)>0.45{continue;}
+                let key=((p.x/8.).floor()as i32,(p.y/8.).floor()as i32);
+                limestone_fragment(chunks.entry(key).or_default(),w,uv,template);
+                patch_count+=1;stones+=1;
+            }
         }
     }
     eprintln!("Quarry limestone visual detail: {stones} source-aligned angular stones in {} small tiles",chunks.len());

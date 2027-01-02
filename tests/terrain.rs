@@ -171,7 +171,7 @@ fn loose_limestone_real_geometry_is_bounded_visual_detail(){
             vertices+=1;
         }
     }
-    assert!(tiles>20&&tiles<400);
-    assert!(vertices>30_000&&vertices<=9_000*30*3);
+    assert!(tiles>5&&tiles<100);
+    assert!(vertices>6_000&&vertices<=420*10*3);
     assert!(raised>vertices/3&&max_h>0.025&&max_h<0.17);
 }
