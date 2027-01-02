@@ -1022,6 +1022,7 @@ pub fn render_offscreen_material_scene(scene_index: usize) -> LabResult<Vec<u8>>
     } else {
         world_candidates(&prepared, view, true)
     };
+    vk.set_quarry_detail(&world,view.eye)?;
     let pixels = vk.render(&mesh, &candidates, &shadows, view)?;
     #[cfg(feature="software-meshlets")] println!("MESHLET_RASTER {} {:?}",view.name,vk.draw_summary);
     if pixels.len() != (WIDTH * HEIGHT * 4) as usize

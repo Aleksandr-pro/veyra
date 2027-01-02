@@ -459,6 +459,7 @@ impl<'a> LiveRenderer<'a> {
             vec![]
         });
         self.vk.set_garage_doors(game.world.garage_open, view.eye)?;
+        self.vk.set_quarry_detail(&game.world,view.eye)?;
         self.vk.set_grass(&self.grass.frame(&plan))?;
         self.vk.set_particles(&self.effects.frame(&plan))?;
         self.vk.set_decals(&DecalFrame::from_game(game, &plan))?;

@@ -2003,6 +2003,8 @@ pub(super) struct MaterialRenderer<'a> {
     city_glass_ranges: Vec<Candidate>,
     doors: Option<DoorGpu<'a>>,
     mixed: Option<LayerGpu<'a>>,
+    quarry_detail:crate::scenery::LimestoneCache,
+    quarry_detail_buffer:Option<Buffer<'a>>,
 }
 impl<'a> MaterialRenderer<'a> {
     #[cfg(feature="astc-textures")]
@@ -2164,6 +2166,8 @@ impl<'a> MaterialRenderer<'a> {
             city_glass_ranges: vec![],
             doors: None,
             mixed: None,
+            quarry_detail:crate::scenery::LimestoneCache::default(),
+            quarry_detail_buffer:None,
         })
     }
     /// Reconfigure only quality-dependent render attachments, after the
@@ -2503,6 +2507,15 @@ impl<'a> MaterialRenderer<'a> {
         self.particles = Some(ParticleGpu::new(self.ctx, &self.bank, &self.target)?);
         Ok(())
     }
+    pub(super) fn set_quarry_detail(&mut self,world:&World,eye:Vec3)->LabResult<()>{
+        if self.quarry_detail.update(world,eye.xz())&&!self.quarry_detail.vertices.is_empty(){
+            if self.quarry_detail_buffer.is_none(){
+                self.quarry_detail_buffer=Some(Buffer::new(self.ctx,(crate::scenery::LIMESTONE_MAX_VERTICES*20)as u64,vk::BufferUsageFlags::VERTEX_BUFFER)?);
+            }
+            self.quarry_detail_buffer.as_ref().unwrap().write_bytes(vertex_bytes(&self.quarry_detail.vertices))?;
+        }
+        Ok(())
+    }
     pub(super) fn set_particles(&mut self, frame: &particles::ParticleFrame) -> LabResult<()> {
         self.particles
             .as_mut()
@@ -2783,6 +2796,10 @@ impl<'a> MaterialRenderer<'a> {
             #[cfg(feature="software-meshlets")] material_draw_us:draw_start.elapsed().as_micros() as u64,
         };
 
+        if view.family==Family::Summer&&!self.quarry_detail.vertices.is_empty(){
+            self.draw_summary.triangles+=(self.quarry_detail.vertices.len()/3)as u64;
+            self.draw_summary.emitted_commands+=1;
+        }
         let shade = if actor_frame.is_some_and(|(_, dynamic)| dynamic) {
             self.actors
                 .as_ref()
@@ -3057,6 +3074,13 @@ impl<'a> MaterialRenderer<'a> {
                 }else{draw_material(d,cmd,mesh,&candidates,pipeline,solid,specials);}
                 #[cfg(not(feature="software-hiz"))]
                 draw_material(d,cmd,mesh,&candidates,pipeline,solid,specials);
+                if view.family==Family::Summer&&!self.quarry_detail.vertices.is_empty(){
+                    if let Some(buffer)=&self.quarry_detail_buffer{
+                        pipeline.bind(cmd);
+                        d.cmd_bind_vertex_buffers(cmd,0,&[buffer.handle],&[0]);
+                        d.cmd_draw(cmd,self.quarry_detail.vertices.len() as u32,1,0,0);
+                    }
+                }
                 if let (Some(gpu), Some(layer)) = (&self.mixed, mixed) {
                     if layer.plan.view.family == Family::City {
                         gpu.draw(self.ctx, cmd, layer.mesh);

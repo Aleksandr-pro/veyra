@@ -99,6 +99,9 @@ pub struct Renderer {
     depth: Program,
     depth_solid:Program,
     map: WorldIndexed,
+    quarry_detail:scenery::LimestoneCache,
+    quarry_detail_gpu:Buffer,
+    quarry_detail_ready:bool,
     garage_doors:Buffer,
     garage_door_draw:f32,
     garage_door_shadow:f32,
@@ -394,6 +397,9 @@ impl Renderer {
                 ui,
                 depth,depth_solid,
                 map: WorldIndexed::new(),
+                quarry_detail:scenery::LimestoneCache::default(),
+                quarry_detail_gpu:Buffer::new(false),
+                quarry_detail_ready:false,
                 garage_doors:Buffer::new(false),
                 garage_door_draw:-1.,
                 garage_door_shadow:-1.,
@@ -741,6 +747,18 @@ impl Renderer {
             self.view.resize(w, h);
             self.res = (w, h);
             let cam = Camera::from(g, aspect);
+            if self.quarry_detail.update(&g.world,cam.pos.xz()){
+                let verts=&self.quarry_detail.vertices;
+                self.quarry_detail_gpu.count=verts.len() as i32;
+                if !verts.is_empty(){
+                    glBindBuffer(0x8892,self.quarry_detail_gpu.vbo);
+                    if !self.quarry_detail_ready{
+                        glBufferData(0x8892,(scenery::LIMESTONE_MAX_VERTICES*20)as isize,std::ptr::null(),0x88e8);
+                        self.quarry_detail_ready=true;
+                    }
+                    glBufferSubData(0x8892,0,(verts.len()*20)as isize,verts.as_ptr().cast());
+                }
+            }
             // Compile both regions at startup, swap precompiled programs
             // before the bridge, never compile shaders during a drive.
             let winter=if self.winter_active {g.car.pos.x>1620.}else{g.car.pos.x>1690.};
@@ -1060,6 +1078,12 @@ impl Renderer {
 
                 if pass==0{self.setup_terrain_programs(camera,eye,l,car,dyns,&lamps,mirrored.vp,garage_info,quarry,weather,vec4(urban,city_light.x,city_light.y,city_light.z));}
                 self.draw_map(camera, aspect, false, pass,if pass==3{window_clip}else{plane});
+                if pass==0&&self.quarry_detail_gpu.count>0{
+                    self.scene.p.bind();mat(self.scene.model,Mat4::IDENTITY);
+                    self.quarry_detail_gpu.all();self.draws+=1;
+                    let tris=self.quarry_detail_gpu.count as usize/3;
+                    self.triangles+=tris;self.map_triangles+=tris;
+                }
                 if door_in_view && self.garage_doors.count>0 {
                     self.garage_doors.all();self.draws+=1;self.triangles+=self.garage_doors.count as usize/3;
                 }
