@@ -567,7 +567,7 @@ void main(){
         vec2 st=(abs(N.y)>.6?xyz.xz:vec2(abs(N.x)>abs(N.z)?xyz.z:xyz.x,xyz.y))*.5301;
         vec3 scan=texture(ruralColor,vec3(st,6.)).rgb;
         vec3 norm=texture(ruralNrm,vec3(st,6.)).rgb;
-        albedo=mix(albedo,scan*.96,.69)*(.87+.22*texture(variation,xyz.xz*.08).r);
+        albedo=scan; // approved concrete RGB; physical contact shadow is retained below
         vec3 T=normalize(abs(N.x)<.65?vec3(1.,0.,0.)-N*N.x:vec3(0.,0.,1.)-N*N.z);
         N=normalize(N+(T*(norm.r*2.-1.)+cross(N,T)*(norm.g*2.-1.))*.28);
         rough=clamp(norm.b,.48,.96);
@@ -586,7 +586,16 @@ void main(){
         vec3 B=normalize(cross(N,T));
         vec2 st=horizontal?xyz.xz:vec2(dot(xyz,U),xyz.y);
         if(m==45||m==54){st=vec2(st.y,st.x);}
-        if(m==47&&horizontal)st=abs(N.x)>abs(N.z)?xyz.zx:xyz.xz;
+        if(m==47){
+            // The supplied corrugations run along texture V. On sloped
+            // sheets choose U across the ridge and V down the actual roof
+            // plane, with matching normal-map tangent orientation.
+            vec3 across=horizontal?(abs(N.x)>abs(N.z)?vec3(0.,0.,1.):vec3(1.,0.,0.)):U;
+            vec3 down=horizontal?(abs(N.x)>abs(N.z)?vec3(1.,0.,0.):vec3(0.,0.,1.)):vec3(0.,1.,0.);
+            T=normalize(across-N*dot(across,N));
+            B=normalize(cross(N,T));if(dot(B,down)<0.)B=-B;
+            st=vec2(dot(xyz,T),dot(xyz,B));
+        }
         if(m==50&&lateral>0.)st=st.yx;
         if(m==46 && horizontal)st=st.yx;
         float scale=m==45?.5:(m==46||m==54)?.625:m==47?.91:m==48?.6667:(m==49||m==60)?.5:.476;
@@ -600,8 +609,15 @@ void main(){
         // Preserve the old paint palette even though the approved new scan has
         // lower average luminance; compensate only this source material.
         else if(m==46||m==54)albedo=mix(albedo*grain,photo*1.04,.22);
-        else if(m==47)albedo=mix(albedo*grain,photo*.77,.38);
-        else if(m==48)albedo=mix(albedo*grain,photo*.88,.42);
+        else if(m==47)albedo=photo;
+        else if(m==48){
+            // Exposed steel uses the approved rust photo. The excavator's
+            // deliberately yellow protective paint is a separate finish,
+            // not a tint applied to rust; retain it with minor real corrosion.
+            bool paintedMachine=base.r>.70&&base.g>.48&&base.b<.36;
+            float corrosion=smoothstep(.15,.54,photo.r-photo.b);
+            albedo=paintedMachine?mix(base.rgb,photo,corrosion*.16):photo;
+        }
         else if(m==49)albedo=mix(albedo*grain,photo,.55);
         else if(m==60){
             // Garage-specific muted masonry, with dark damp-proof base
@@ -707,7 +723,7 @@ void main(){
         float grain=clamp(dot(photo,vec3(.299,.587,.114))/.40,.4,1.35);
         float seam=(1.-smoothstep(.015,.036,abs(fract(faceUV.y/1.65)-.5)))*(.45+.55*runoff);
         float tide=1.-smoothstep(.05,1.4,abs(xyz.y));
-        albedo=mix(albedo*grain,photo*.88,.52)*(.84+.27*runoff)*(1.-.20*seam-.19*tide);
+        albedo=photo*(1.-.20*seam-.19*tide); // actual concrete color, physical joints and wet deposit only
         if(wet)albedo*=.75;
         vec3 T=normalize(abs(N.x)<.65?vec3(1.,0.,0.)-N*N.x:vec3(0.,0.,1.)-N*N.z);
         N=normalize(N+(T*(details.r*2.-1.)+cross(N,T)*(details.g*2.-1.))*.31);

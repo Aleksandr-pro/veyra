@@ -513,7 +513,10 @@ void main(){
     // Short two-step parallax only at useful viewing distances. Geometry
     // still provides the real recesses and folded sheet joint silhouette.
     float detailed=1.-smoothstep(22.,58.,dist);
-    if(m!=175&&m!=181&&detailed>.001){
+    // The new siding scan has unrelated ridge phase; retain the original
+    // shutter/concrete height atlas and use the supplied siding normals
+    // without the stale height offset. Actual panel gaps remain geometry.
+    if(m!=173&&m!=175&&m!=181&&detailed>.001){
         float facing=max(.20,abs(dot(N,V)));
         vec2 slope=vec2(dot(V,tangent),dot(V,bitangent))/facing;
         float amp=(m==173?.020:(m==174?.013:.007))*detailed/scale;
@@ -530,10 +533,9 @@ void main(){
     float stain=texture(variation,vec2(facadeUV.x*.075,facadeUV.y*.13)).r;
     float weathering=texture(variation,vec2(facadeUV.x*.41,facadeUV.y*.038)).b;
     if(m==176||m==181){
-        albedo=mix(sampleC,m==181?vec3(.60,.61,.59):base,.28)*(.88+.22*stain);
+        albedo=m==181?sampleC:mix(sampleC,base,.28)*(.88+.22*stain);
         if(m==176)albedo*=1.-.21*(1.-smoothstep(.12,1.12,xyz.y-6.18))*(.45+.55*weathering);
         else{
-            albedo*=.80+.20*texture(variation,facadeUV*.14).r;
             vec2 joint=abs(fract(facadeUV/vec2(5.2,4.8))-.5);
             float seam=max(mark(joint.x,.006,.004+fp/5.2),mark(joint.y,.006,.004+fp/4.8));
             albedo*=1.-seam*.17;
@@ -555,14 +557,17 @@ void main(){
         }
         metal=.015;rough=clamp(bump.b,.51,.97);
     }else{
-        albedo=base*(.47+1.03*luminance)*(.85+.30*stain);
-        albedo+=.30*(sampleC-vec3(luminance));
-        if(m==174)albedo=mix(albedo,sampleC*.83,.22);
-        if(m==175)albedo=mix(albedo,sampleC*.72,.24);
-        // Oxidation and dusty rain runs vary across the actual panels;
-        // colors remain mostly intact, not a uniformly rusty building.
-        float rust=smoothstep(.64,.9,weathering)*smoothstep(.2,.72,stain);
-        albedo=mix(albedo,vec3(.37,.21,.12),rust*(m==174?.27:.14));
+        if(m==173||m==175){
+            // Approved siding and roof metal base colors, not building seeds.
+            albedo=sampleC;
+        }else{
+            // Original shutter is an unrelated material; retain its finish.
+            albedo=base*(.47+1.03*luminance)*(.85+.30*stain);
+            albedo+=.30*(sampleC-vec3(luminance));
+            if(m==174)albedo=mix(albedo,sampleC*.83,.22);
+            float rust=smoothstep(.64,.9,weathering)*smoothstep(.2,.72,stain);
+            albedo=mix(albedo,vec3(.37,.21,.12),rust*.27);
+        }
         rough=clamp(bump.b,.24,.89);
         metal=m==175?.58:(m==174?.28:.12);
     }
@@ -591,13 +596,14 @@ void main(){
     float height=fract((xyz.y-6.+.001)/2.6)*2.6;
     float edge=1.-smoothstep(.07,.53,min(height,2.6-height));
     float rust=smoothstep(.52,.73,grainValue*.62+field*.46+streak*.20)*(.32+.68*edge);
-    float fading=.88+.32*field;
-    albedo=base*fading*(.78+.45*grainValue);
-    albedo=mix(albedo,vec3(.31,.16,.086),rust*(m==182?.55:.64));
+    // Preserve the actual container paint and labels; only rust patches
+    // reveal the user-supplied rust pigment. No procedural brown recolor.
+    albedo=base;
+    albedo=mix(albedo,scan,rust*(m==182?.55:.64));
     float streakDirt=smoothstep(.53,.85,streak)*(.24+.76*edge);
     albedo*=1.-streakDirt*.29;
     float oxidation=smoothstep(.55,.80,field*.52+streak*.48);
-    albedo=mix(albedo,vec3(.45,.28,.16),oxidation*.16);
+    albedo=mix(albedo,scan,oxidation*.16);
     vec3 tangent=up?(facadeSeed==6.?vec3(0.,0.,1.):vec3(1.,0.,0.)):
         (m==182?(mod(facadeSeed,2.)==1.?vec3(1.,0.,0.):vec3(0.,0.,1.)):vec3(-N.z,0.,N.x));
     tangent=normalize(tangent-N*dot(tangent,N)+vec3(.00001));
@@ -638,8 +644,7 @@ void main(){
     if(m==198){
       vec3 scan=texture(scans,vec3(metric/1.5,3.)).rgb;
       float corro=smoothstep(.53,.82,run*.62+field*.46)*(.28+.72*(1.-smoothstep(.2,4.,xyz.y)));
-      albedo=mix(albedo,vec3(.31,.17,.095),corro*.27);
-      albedo*=.82+.36*dot(scan,vec3(.22,.68,.10));
+      albedo=mix(albedo,scan,corro*.27); // real exposed corrosion pigment; preserve hull coating
     }
     float hull=step(abs(N.y),.84)*step(xyz.y,m==195?1.65:5.65);
     float stripe=(1.-smoothstep(.26,.40,xyz.y))*smoothstep(.09,.22,xyz.y)*hull;
@@ -1023,9 +1028,11 @@ void main(){
     float along=grid.x*144.<grid.y*128.?uv.y:uv.x;
     float seam=1.-smoothstep(.012,.026+fp,abs(fract((up?along:wall.x)/.82)-.5));
     // At horizontal edges use dominant curb axis from projected tile seams.
-    float variation=.90+.13*hash(floor(wall*1.21));
-    albedo*=variation*(.73+.32*dot(stone,vec3(.22,.66,.12)))*(1.-.30*seam);
-    N=normalize(N+vec3((bump.x-.5)*.23,(bump.z-.5)*.12,(bump.y-.5)*.23));
+    albedo=stone*(1.-.30*seam);
+    vec3 T=up?vec3(1.,0.,0.):normalize(vec3(-N.z,0.,N.x)+vec3(.00001));
+    T=normalize(T-N*dot(T,N)+vec3(.00001));
+    vec3 B=normalize(cross(N,T));if(dot(B,up?vec3(0.,0.,1.):vec3(0.,1.,0.))<0.)B=-B;
+    N=normalize(N+(T*(bump.x-.5)+B*(bump.y-.5))*.46);
     rough=.87;ao=1.-seam*.21;
  }else if(m==133){
     // Tactile raised domes are represented by a filtered high-frequency
@@ -1083,7 +1090,7 @@ void main(){
     vec3 scan=texture(scans,vec3(uv*.57,6.)).rgb;
     vec3 bump=texture(normalMap,vec3(uv*.57,6.)).rgb;
     float patches=texture(variation,uv*.18).b;
-    albedo=base*(.52+.67*dot(scan,vec3(.25,.65,.10)));
+    albedo=scan; // approved concrete base, wash-bay wetness separate
     film=.25+.33*smoothstep(.32,.68,patches);rough=.17;metal=.02;
     N=normalize(N+vec3((bump.x-.5)*.16,0.,(bump.y-.5)*.16));
  }else if(m==216||m==217){
