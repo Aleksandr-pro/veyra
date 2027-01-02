@@ -118,6 +118,11 @@ GroundSample scanGround(vec2 p,float layer,float scale,float angle,vec3 V,vec3 N
     vec3 color=textureGrad(earthColor,vec3(st,layer),dx,dy).rgb;
     vec3 nr=textureGrad(earthNrm,vec3(st,layer),dx,dy).rgb;
     vec2 slope=transpose(rot)*(nr.rg*2.-1.);
+    // This particular approved scan encodes the height gradient rather
+    // than the outward surface normal: both XY channels correlate +0.89
+    // with the corrected rock height derivatives. The outward-facing
+    // normal must oppose that gradient; only the fine limestone layer.
+    if(abs(layer-8.)<.1)slope=-slope;
     // Neutral daylight material colors, not baked illumination; retain the
     // scan's pebble highlights and dark pores, with bounded mineral contrast.
     // Layer 0 is the user-approved gravel road base color.
@@ -362,7 +367,9 @@ CoastPbr coastPlane(vec2 p,vec2 dx,vec2 dy,vec2 view,vec3 N,vec3 V,float dist,fl
     vec3 col=textureGrad(earthColor,vec3(uv,layer),dx,dy).rgb;
     vec3 nrm=textureGrad(earthNrm,vec3(uv,layer),dx,dy).rgb;
 
-    return CoastPbr(col,nrm.rg*2.-1.,nrm.b,heightAo.g);
+    // The two supplied coast normal maps use the same height-gradient
+    // convention (matching derived height derivatives). Decode outward normals.
+    return CoastPbr(col,-(nrm.rg*2.-1.),nrm.b,heightAo.g);
 }
 struct CoastStone {vec3 color;vec3 normal;float roughness;float ao;};
 CoastStone coastRock(vec3 N,vec3 V,float dist){
