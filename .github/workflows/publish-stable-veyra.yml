@@ -101,7 +101,10 @@ jobs:
           "$bank_dir/venv/bin/python" -c 'import numpy, scipy; print("numpy", numpy.__version__, "scipy", scipy.__version__)'
           sha256sum "$bank_dir/bank.pcm"
       - name: Bake and quality-gate the ASTC material bank
-        if: env.VERSION_NAME == '0.9.16'
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "8"
+        if: env.VERSION_NAME == '0.9.16' || env.VERSION_NAME == '0.9.17'
         working-directory: game
         run: |
           set -euo pipefail
@@ -124,8 +127,23 @@ jobs:
           print("Accepted layers:",sum(x["layers"] for x in entries if x["accepted"]))
           PYREPORT
           echo "VEYRA_ASTC_BANK=$astc_dir/material.bank" >> "$GITHUB_ENV"
-          echo "VEYRA_STABLE_FEATURES=recorded-v10,astc-dedup" >> "$GITHUB_ENV"
+          if [[ "$VERSION_NAME" == 0.9.17 ]]; then
+            python3 - "$astc_dir/material.bank" <<'PYBANK'
+          import hashlib,sys
+          from pathlib import Path
+          bank=Path(sys.argv[1]).read_bytes()
+          assert bank[:8]==b"VEYAST01"
+          assert hashlib.sha256(bank[16:]).hexdigest()=="ea64111fedf8390dfa88e5593bb08e915bb3d1619630c97157d13abc32d56548", "ASTC payload differs from approved 0.9.16"
+          print("Exact accepted ASTC payload retained.")
+          PYBANK
+            echo "VEYRA_STABLE_FEATURES=recorded-v10,astc-dedup,software-hiz" >> "$GITHUB_ENV"
+          else
+            echo "VEYRA_STABLE_FEATURES=recorded-v10,astc-dedup" >> "$GITHUB_ENV"
+          fi
       - name: Verify game, updater policy and release manifest
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "8"
         working-directory: game
         run: |
           set -euo pipefail
@@ -140,10 +158,14 @@ jobs:
           test -n "$icd"
           export VK_ICD_FILENAMES="$icd"
           vulkaninfo --summary
-          cargo test --locked --release --features "${VEYRA_STABLE_FEATURES:-recorded-v10}" -- --test-threads=2 --nocapture
+          cargo test --locked --release --lib --tests --features "android-vulkan-live,${VEYRA_STABLE_FEATURES:-recorded-v10}" -- --test-threads=2 --nocapture
+          if [[ "$VERSION_NAME" == 0.9.17 ]]; then
+            cargo run --locked --release --features "${VEYRA_STABLE_FEATURES}" --example hiz_probe
+          fi
           mkdir -p "$RUNNER_TEMP/update-test"
-          javac -d "$RUNNER_TEMP/update-test" android/src/kz/veyra/app/UpdatePolicy.java android/tests/UpdatePolicyTest.java
+          javac -d "$RUNNER_TEMP/update-test" android/src/kz/veyra/app/UpdatePolicy.java android/src/kz/veyra/app/LoadingLayout.java android/tests/UpdatePolicyTest.java android/tests/LoadingLayoutTest.java
           java -cp "$RUNNER_TEMP/update-test" kz.veyra.app.UpdatePolicyTest
+          java -cp "$RUNNER_TEMP/update-test" kz.veyra.app.LoadingLayoutTest
           python3 tools/test_update_manifest.py
           cargo build --locked --release --features "${VEYRA_STABLE_FEATURES:-recorded-v10}" --example capture
           target/release/examples/capture 1040 520 pause
@@ -209,8 +231,17 @@ jobs:
               assert bank in apk.read("lib/arm64-v8a/libveyra.so"), "Recorded V10 bank missing from signed APK"
           print("Verified exact prepared Huracan recording bank within finished native APK.")
           PY
-          if [[ "$VERSION_NAME" == 0.9.16 ]]; then
+          if [[ "$VERSION_NAME" == 0.9.16 || "$VERSION_NAME" == 0.9.17 ]]; then
             python3 tools/verify_astc_dedup_apk.py --apk "$out/VEYRA-arm64.apk" --bank "$VEYRA_ASTC_BANK"
+          fi
+          if [[ "$VERSION_NAME" == 0.9.17 ]]; then
+            python3 - "$out/VEYRA-arm64.apk" <<'PYHIZ'
+          import sys,zipfile
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              elf=apk.read("lib/arm64-v8a/libveyra.so")
+              assert b"HIZ_GPU enabled" in elf and b"HIZ_OCCLUDERS count=" in elf, "Hi-Z feature missing"
+          print("Hi-Z and GPU-driven runtime linked in the signed native APK.")
+          PYHIZ
           fi
           python3 tools/make_update_manifest.py --manifest android/AndroidManifest.xml --apk "$out/VEYRA-arm64.apk" --cert-sha256 "$EXPECTED_CERT" --output "$out/VEYRA-update.json"
           cd "$out"
