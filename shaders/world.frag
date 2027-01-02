@@ -34,7 +34,7 @@ float quarryMask(vec2 p){
 // VEYRA terrain material engine: photo-scanned materials are combined at metre,
 // patch and grain scale. Shared natural ground is used on both sides of the
 // road boundary, rather than painting an opaque brown strip over the terrain.
-struct GroundSample { vec3 color; vec2 slope; float roughness; float height; float ao; };
+struct GroundSample { vec3 color; vec2 slope; float roughness; float height; float ao; float sunVis; };
 vec2 soilDx,soilDy;
 vec3 geoDx,geoDy;
 GroundSample mixGround(GroundSample a,GroundSample b,float w) {
@@ -42,7 +42,7 @@ GroundSample mixGround(GroundSample a,GroundSample b,float w) {
     // Height-aware mixing retains stones/vegetation above the soil instead of
     // averaging two contrasting photographs into a blurry flat color.
     float t=clamp(w+(b.height-a.height)*min(w,1.-w)*1.75,0.,1.);
-    return GroundSample(mix(a.color,b.color,t),mix(a.slope,b.slope,t),mix(a.roughness,b.roughness,t),mix(a.height,b.height,t),mix(a.ao,b.ao,t));
+    return GroundSample(mix(a.color,b.color,t),mix(a.slope,b.slope,t),mix(a.roughness,b.roughness,t),mix(a.height,b.height,t),mix(a.ao,b.ao,t),mix(a.sunVis,b.sunVis,t));
 }
 float soilHash(vec2 p){vec3 p3=fract(vec3(p.xyx)*.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
 float soilNoise(vec2 p){
@@ -63,6 +63,7 @@ GroundSample scanGround(vec2 p,float layer,float scale,float angle,vec3 V,vec3 N
     vec2 st=rot*p*scale+vec2(.17,.43)*layer;
     vec2 dx=rot*soilDx*scale,dy=rot*soilDy*scale;
     vec2 detail=vec2(.5,1.);
+    float sunVis=1.;
     if((layer>=5.9||abs(layer-1.)<.1) && dist<125.){
         float relLayer=abs(layer-1.)<.1?2.:layer>=8.?layer-5.:layer-6.;
         detail=mix(textureGrad(earthRelief,vec3(st,relLayer),dx,dy).rg,vec2(.5,1.),smoothstep(85.,125.,dist));
@@ -77,8 +78,8 @@ GroundSample scanGround(vec2 p,float layer,float scale,float angle,vec3 V,vec3 N
                 // interpolated hit, two optional local sun-occlusion taps.
                 // Fades by distance; Eco retains original normal/AO cost.
                 vec2 origin=st;
-                vec2 ray=rot*V.xz/max(.22,abs(dot(V,N)))*scale*.065*near;
-                ray*=min(1.,.065/max(length(ray),.0001));
+                vec2 ray=rot*V.xz/max(.22,abs(dot(V,N)))*scale*.045*near;
+                ray*=min(1.,.045/max(length(ray),.0001));
                 float last=textureGrad(earthRelief,vec3(origin+ray*.5,relLayer),dx,dy).r-1.;
                 float tHit=1.;
                 for(int stepIndex=1;stepIndex<=5;stepIndex++){
@@ -96,10 +97,13 @@ GroundSample scanGround(vec2 p,float layer,float scale,float angle,vec3 V,vec3 N
                 if(dot(sun.xyz,N)>.10){
                     vec2 lightRay=rot*sun.xz/max(.22,dot(sun.xyz,N))*scale*.065;
                     lightRay*=min(1.,.06/max(length(lightRay),.0001));
-                    float h1=textureGrad(earthRelief,vec3(st+lightRay*.25,relLayer),dx,dy).r;
-                    float h2=textureGrad(earthRelief,vec3(st+lightRay*.50,relLayer),dx,dy).r;
-                    float obstruction=max(h1-detail.r-.25,h2-detail.r-.50);
-                    detail.g*=1.-near*min(.55,max(obstruction,0.)*1.75);
+                    float h1=textureGrad(earthRelief,vec3(st+lightRay*.12,relLayer),dx,dy).r;
+                    float h2=textureGrad(earthRelief,vec3(st+lightRay*.28,relLayer),dx,dy).r;
+                    float obstruction=max(h1-detail.r-.12,h2-detail.r-.28);
+                    // Separate direct-light visibility from ambient
+                    // occlusion. A nearby higher stone can block the sun,
+                    // without modifying the approved RGB or global light.
+                    sunVis=1.-near*min(.75,max(obstruction,0.)*3.2);
                 }
             }else{
                 vec2 view=rot*V.xz/max(.34,abs(dot(V,N)));
@@ -118,7 +122,7 @@ GroundSample scanGround(vec2 p,float layer,float scale,float angle,vec3 V,vec3 N
     // scan's pebble highlights and dark pores, with bounded mineral contrast.
     // Layer 0 is the user-approved gravel road base color.
     if(layer>.5 && abs(layer-7.)>.1 && (layer<7.9||layer>10.1) && abs(layer-2.)>.1 && abs(layer-3.)>.1 && abs(layer-4.)>.1)color*=mix(.91,1.14,detail.r);
-    return GroundSample(color,slope,nr.b,detail.r,detail.g);
+    return GroundSample(color,slope,nr.b,detail.r,detail.g,sunVis);
 }
 vec3 terrainField(vec2 p){
     vec3 a=vec3(soilNoise(p*.063+vec2(11.,-8.)),soilNoise(p*.109+vec2(26.,57.)),soilNoise(p*.19+vec2(91.,19.)));
@@ -415,7 +419,7 @@ void main(){
  // Capture gradients before any conditional material sampling. This avoids
  // undefined derivatives at height-dependent blends or parallax branches.
  soilDx=dFdx(uv);soilDy=dFdy(uv);geoDx=dFdx(xyz);geoDy=dFdy(xyz);
- float shadeVal=1.;
+ float shadeVal=1.,localStoneSun=1.;
  float stone=.35, rough=.76, film=0., track=0., soilAO=1.;
  vec2 bump=vec2(0.);
  vec3 c=albedo;
@@ -535,6 +539,7 @@ void main(){
         albedo=g.color;rough=clamp(g.roughness,.24,.98);soilAO=mix(.57,1.,g.ao);
         // Puddles fill depressions irregularly, not the whole double track.
         film=wet?smoothstep(.38,.76,base.g+(fld.b-.5)*.19)*(1.-edge)*(1.-centerGrowth):0.;
+        localStoneSun=mix(g.sunVis,1.,film);
         bump=g.slope;N=groundNormal(N,bump,mix(1.30,.15,film));
         if(wet){albedo*=mix(.94,.65,muddy);rough=mix(rough,.085,film);}
     }else if(m>=61&&m<=63){
@@ -903,6 +908,7 @@ void main(){
         if(m==2)cliff*=1.-.65*grassSlopeRetention(uv,N);
         cliff=clamp(cliff,0.,1.);
         albedo=g.color;rough=g.roughness;soilAO=mix(.57,1.,g.ao);
+        localStoneSun=mix(g.sunVis,1.,cliff);
         if(pit>.001&&cliff>.045){quarryCliff(N,albedo,soilAO,rough,V,dist,cliff*pit);}
         if(cliff>.045&&pit<.999)approvedRock(N,albedo,soilAO,rough,V,dist,cliff*(1.-pit),0.);
         N=groundNormal(N,g.slope,1.0-cliff*.73);
