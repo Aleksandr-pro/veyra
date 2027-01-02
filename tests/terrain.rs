@@ -150,3 +150,28 @@ fn quarry_lod_pairs_preserve_high_resolution_and_coarse_efficiency(){
     eprintln!("quarry terrain: high {} triangles, distant {} triangles",hi/3,lo/3);
     assert!(hi>200000&&lo>0&&lo<hi/2);
 }
+
+#[test]
+fn loose_limestone_real_geometry_is_bounded_visual_detail(){
+    let mut w=World::new();
+    let map=scenery::build(&mut w);
+    let(mut vertices,mut tiles,mut raised,mut max_h)=(0usize,0usize,0usize,0f32);
+    for (tile,block) in map.tiles.iter().zip(&map.blocks){
+        if (tile.range-22.).abs()>0.001{continue;}
+        tiles+=1;
+        assert_eq!(tile.lod,0);
+        assert!(tile.radius<6.5,"micro detail escaped 8 m tile: {}",tile.radius);
+        for v in &block.0{
+            assert_eq!(v.c[3],96);
+            let p=Vec3::from(v.p);
+            let h=p.y-w.dirt_mesh_height(p.xz());
+            assert!(w.gravel_at(p.xz())>0.74 && h.abs()<0.17,"fragment outside gravel surface {p}");
+            if v.n[3]>0{raised+=1;}
+            max_h=max_h.max(h);
+            vertices+=1;
+        }
+    }
+    assert!(tiles>20&&tiles<400);
+    assert!(vertices>30_000&&vertices<=9_000*30*3);
+    assert!(raised>vertices/3&&max_h>0.025&&max_h<0.17);
+}
