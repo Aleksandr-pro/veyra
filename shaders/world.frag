@@ -85,7 +85,7 @@ GroundSample scanGround(vec2 p,float layer,float scale,float angle,vec3 V,vec3 N
     // Neutral daylight material colors, not baked illumination; retain the
     // scan's pebble highlights and dark pores, with bounded mineral contrast.
     // Layer 0 is the user-approved gravel road base color.
-    if(layer>.5)color*=mix(.91,1.14,detail.r);
+    if(layer>.5 && abs(layer-7.)>.1)color*=mix(.91,1.14,detail.r);
     return GroundSample(color,slope,nr.b,detail.r,detail.g);
 }
 vec3 terrainField(vec2 p){
@@ -164,7 +164,68 @@ CliffSample sampleCliff(vec2 st,vec2 dx,vec2 dy, vec2 view,float dist){
     color=clamp((pow(max(color,vec3(.001)),vec3(.72))-.36)*1.45+.43,0.,1.);
     return CliffSample(color,nr.rg*2.-1.,detail.g,nr.b);
 }
+// Moss remains in flatter/moister patches; exposed rock dominates steep cut
+// faces. Selection is continuous in world-space, not tied to camera or LOD.
+float exposedRock(vec3 N,float pit){
+    float moisture=soilNoise(xyz.xz*.055+xyz.y*vec2(.021,.093));
+    float cover=soilNoise(xyz.xz*.17+xyz.y*vec2(.067,-.081));
+    float steep=1.-abs(N.y);
+    return smoothstep(.39,.71,.38*steep+.43*moisture+.19*cover+.14*pit);
+}
+CliffSample approvedRockPlane(vec2 st,vec2 dx,vec2 dy,vec2 view,float dist,float layer,float rel){
+    float close=terrainQuality>0?(1.-smoothstep(terrainQuality==2?10.:5.,terrainQuality==2?30.:17.,dist)):0.;
+    vec2 hvec=vec2(.5,1.);
+    if(dist<125.){
+        vec2 v=clamp(view,vec2(-2.),vec2(2.));
+        hvec=textureGrad(earthRelief,vec3(st,rel),dx,dy).rg;
+        if(close>.005){
+            vec2 shift=v*.045*close;
+            st+=shift*(hvec.r-.5);
+            vec2 h2=textureGrad(earthRelief,vec3(st,rel),dx,dy).rg;
+            st+=shift*(h2.r-hvec.r)*.5;
+            hvec=h2;
+        }
+        hvec=mix(hvec,vec2(.5,1.),smoothstep(85.,125.,dist));
+    }
+    vec3 c=textureGrad(earthColor,vec3(st,layer),dx,dy).rgb;
+    vec3 nr=textureGrad(earthNrm,vec3(st,layer),dx,dy).rgb;
+    return CliffSample(c,nr.rg*2.-1.,hvec.g,nr.b);
+}
+CliffSample rockPlane(vec2 st,vec2 dx,vec2 dy,vec2 view,float dist,float exposure){
+    // Only sample both variants in the transition zone (no new samplers).
+    if(exposure<=.002)return approvedRockPlane(st,dx,dy,view,dist,5.,11.);
+    if(exposure>=.998)return approvedRockPlane(st,dx,dy,view,dist,17.,12.);
+    CliffSample a=approvedRockPlane(st,dx,dy,view,dist,5.,11.);
+    CliffSample b=approvedRockPlane(st,dx,dy,view,dist,17.,12.);
+    return CliffSample(mix(a.c,b.c,exposure),mix(a.nr,b.nr,exposure),mix(a.ao,b.ao,exposure),mix(a.roughness,b.roughness,exposure));
+}
+void approvedRock(inout vec3 N,inout vec3 albedo,inout float ao,inout float rough,vec3 V,float dist,float amount,float pit){
+    vec3 wt=pow(abs(N)+.001,vec3(6.));wt/=dot(wt,vec3(1.));
+    vec3 c=vec3(0.),bump=vec3(0.);float occ=0.,r=0.,total=0.;
+    float exposure=exposedRock(N,pit),sc=.50;
+    if(wt.x>.015){
+        CliffSample a=rockPlane(xyz.zy*sc+vec2(.18,.62),geoDx.zy*sc,geoDy.zy*sc,V.zy/max(.30,abs(N.x)),dist,exposure);
+        c+=a.c*wt.x;bump+=vec3(0.,a.nr.y,a.nr.x*sign(N.x))*wt.x;occ+=a.ao*wt.x;r+=a.roughness*wt.x;total+=wt.x;
+    }
+    if(wt.y>.015){
+        CliffSample a=rockPlane(terrainWarp(xyz.xz)*sc,geoDx.xz*sc,geoDy.xz*sc,V.xz/max(.30,abs(N.y)),dist,exposure);
+        c+=a.c*wt.y;bump+=vec3(a.nr.x,0.,a.nr.y)*wt.y;occ+=a.ao*wt.y;r+=a.roughness*wt.y;total+=wt.y;
+    }
+    if(wt.z>.015){
+        CliffSample a=rockPlane(xyz.xy*sc+vec2(.76,.21),geoDx.xy*sc,geoDy.xy*sc,V.xy/max(.30,abs(N.z)),dist,exposure);
+        c+=a.c*wt.z;bump+=vec3(a.nr.x*sign(N.z),a.nr.y,0.)*wt.z;occ+=a.ao*wt.z;r+=a.roughness*wt.z;total+=wt.z;
+    }
+    total=max(total,.015);
+    albedo=mix(albedo,c/total,amount);
+    ao=mix(ao,occ/total,amount);
+    rough=mix(rough,r/total,amount);
+    N=normalize(N+bump/total*amount*.87);
+}
 void quarryCliff(inout vec3 N,inout vec3 albedo,inout float ao,inout float rough,vec3 V,float dist,float amount){
+    float legacy=1.-smoothstep(.23,.40,soilNoise(xyz.xz*.043+xyz.y*vec2(.081,.066)));
+    if(legacy<.998)approvedRock(N,albedo,ao,rough,V,dist,amount*(1.-legacy),1.);
+    if(legacy<=.002)return;
+    amount*=legacy;
     // The actual side scan has near-horizontal strata. Triplanar projection
     // follows physical world metres; a slow phase variation breaks the grid.
     vec3 wt=pow(abs(N)+.001,vec3(6.));wt/=dot(wt,vec3(1.));
@@ -175,28 +236,12 @@ void quarryCliff(inout vec3 N,inout vec3 albedo,inout float ao,inout float rough
     CliffSample b=sampleCliff(sty,geoDx.xz*.56,geoDy.xz*.56,V.xz/max(.28,abs(N.y)),dist);
     CliffSample c=sampleCliff(stz,geoDx.xy*.56,geoDy.xy*.56,V.xy/max(.28,abs(N.z)),dist);
     vec3 rock=a.c*wt.x+b.c*wt.y+c.c*wt.z;
-    // A second actual fractured-rock scan is mapped at the several-metre
-    // scale, so distant walls retain visible breccia, joints and rock color
-    // variation instead of losing all contrast at a fine-texture mip level.
-    vec3 macX=textureGrad(earthColor,vec3(stx*.29+vec2(.32,.18),5.),geoDx.zy*.1624,geoDy.zy*.1624).rgb;
-    vec3 macY=textureGrad(earthColor,vec3(sty*.29+vec2(.74,.06),5.),geoDx.xz*.1624,geoDy.xz*.1624).rgb;
-    vec3 macZ=textureGrad(earthColor,vec3(stz*.31+vec2(.19,.56),5.),geoDx.xy*.1736,geoDy.xy*.1736).rgb;
-    float fracture=dot(macX*wt.x+macY*wt.y+macZ*wt.z,vec3(.299,.587,.114));
-    float joint=smoothstep(.16,.54,fracture);
-    rock*=mix(.59,1.29,joint);
-    // Uneven bedding and fracture channels vary in thickness and terminate
-    // across the quarry; remove the old perfectly concentric painted bands.
-    float bed=xyz.y+.82*soilNoise(xyz.xz*.039)+.017*xyz.x+.010*xyz.z;
-    float bedding=soilNoise(vec2(bed*.67,xyz.x*.042+xyz.z*.051));
-    float rib=soilNoise(vec2(xyz.x*.32-xyz.z*.27,xyz.y*.092));
-    float fractured=soilNoise(xyz.xz*.19+vec2(xyz.y*.12,-xyz.y*.16));
-    float seams=smoothstep(.56,.89,soilNoise(vec2(bed*1.13,xyz.x*.026-xyz.z*.037)))*smoothstep(.31,.75,rib);
-    rock*=mix(.66,1.32,bedding)*mix(.79,1.22,fractured)*(1.-.25*seams)*mix(.83,1.15,rib);
     vec3 bump=(vec3(0.,a.nr.y,a.nr.x)*wt.x+vec3(b.nr.x,0.,b.nr.y)*wt.y+vec3(c.nr.x,c.nr.y,0.)*wt.z);
     albedo=mix(albedo,rock,amount);
     ao=mix(ao,mix(.43,1.,dot(vec3(a.ao,b.ao,c.ao),wt)),amount);
     rough=mix(rough,dot(vec3(a.roughness,b.roughness,c.roughness),wt),amount);
     N=normalize(N+bump*amount*.81);
+
 }
 GroundSample naturalGround(vec2 p,vec2 st,vec3 field,vec3 V,vec3 N,float dist){
     float pit=p.x>1060.?quarryMask(p):0.;
@@ -209,15 +254,16 @@ GroundSample naturalGround(vec2 p,vec2 st,vec3 field,vec3 V,vec3 N,float dist){
     if(forest>0.&&pit<.4&&field.r<.36)litter=mixGround(litter,scanGround(st,4.,.51,-.77,V,N,dist),1.-smoothstep(.12,.36,field.r));
     // The forest floor has needle/leaf litter; greener soil gathers under
     // vegetation. The real photographed earth remains visible between blades.
-    GroundSample veg=mixGround(litter,turf,forest>0.?patchiness*.61:.18+.38*patchiness);
     float greenness=(1.-pit)*smoothstep(.25,.81,field.b)*(forest>0.? .53:.86);
-    vec3 leaf=veg.color*vec3(.87,1.15,.69);
-    veg.color=mix(veg.color,leaf,greenness)*(.85+.30*field.r);
+    vec3 leaf=litter.color*vec3(.87,1.15,.69);
+    litter.color=mix(litter.color,leaf,greenness)*(.85+.30*field.r);
+    litter.color=pow(max(litter.color,vec3(.001)),vec3(.87))*mix(.92,1.12,field.b);
+    GroundSample veg=mixGround(litter,turf,forest>0.?patchiness*.61:.18+.38*patchiness);
     GroundSample rocky=scanGround(st,6.,.54,.254,V,N,dist);
+    rocky.color=mix(rocky.color,rocky.color*vec3(1.08,1.06,1.02),pit*.45);
+    rocky.color=pow(max(rocky.color,vec3(.001)),vec3(.87))*mix(.92,1.12,field.b);
     float stones=max(pit*(.76+.24*patchiness),exposed*.68);
     GroundSample outp=mixGround(veg,rocky,stones);
-    outp.color=mix(outp.color,outp.color*vec3(1.08,1.06,1.02),pit*.45);
-    outp.color=pow(max(outp.color,vec3(.001)),vec3(.87)) * mix(.92,1.12,field.b);
     if(pit>.001)outp=mixGround(outp,quarryFloor(p,st,field,V,N,dist,-1.,0.),pit);
     return outp;
 }
@@ -306,15 +352,11 @@ CoastStone coastRock(vec3 N,vec3 V,float dist){
     // Independent broad mineral variation and angled strata; the actual
     // scanned color supplies cracks and mineral grain at close distances.
     float broad=texture(variation,xyz.xz*.047+xyz.y*vec2(.024,.019)).r;
-    float seam=abs(fract((xyz.y+xyz.x*.11+xyz.z*.075)/1.83)-.5);
-    float bedding=(1.-smoothstep(.024,.081,seam))*(.22+.78*broad);
     // Existing scanned fractured rock provides broad weathered faces;
     // new seaside scan retains its coarse mineral pores at physical scale.
-    vec3 strataColor=weights.x*textureGrad(earthColor,vec3(xyz.zy*.27,5.),geoDx.zy*.27,geoDy.zy*.27).rgb+
-        weights.y*textureGrad(earthColor,vec3(xyz.xz*.27,5.),geoDx.xz*.27,geoDy.xz*.27).rgb+
-        weights.z*textureGrad(earthColor,vec3(xyz.xy*.27,5.),geoDx.xy*.27,geoDy.xy*.27).rgb;
-    color=mix(color,strataColor,dist<75.?(.35+.27*broad):.40);
-    color*=(.90+.26*broad)*(1.-.24*bedding*(1.-smoothstep(.45,.84,abs(N.y))));
+    vec3 rockN=N;
+    approvedRock(rockN,color,ao,rough,V,dist,dist<75.?(.35+.27*broad):.40,0.);
+    d+=rockN-N;
     return CoastStone(color,normalize(N+d*.57),rough,ao);
 }
 
@@ -543,7 +585,8 @@ void main(){
         float grain=clamp(luminance/(m==45?.34:(m==46||m==54)?.54:m==47?.48:m==48?.34:(m==49||m==60)?.43:.31),.27,1.55);
         // User-approved weathered and painted plank scans define their own
         // base RGB; leave the original brick, rust and dirt branches intact.
-        if(m==45||m==46||m==54)albedo=photo;
+        if(m==45)albedo=photo;
+        else if(m==46||m==54)albedo=mix(albedo*grain,photo*.82,.22);
         else if(m==47)albedo=mix(albedo*grain,photo*.77,.38);
         else if(m==48)albedo=mix(albedo*grain,photo*.88,.42);
         else if(m==49)albedo=mix(albedo*grain,photo,.55);
@@ -561,7 +604,7 @@ void main(){
             }
             albedo*=mix(.76,1.,wick)*(1.-streak);
         }
-        else albedo=photo*mix(.65,1.20,dot(base.rgb,vec3(.299,.587,.114))*2.4);
+        else albedo=photo;
         vec2 perturb=detail.rg*2.-1.;
         if(m==45||m==54)perturb=perturb.yx;
         N=normalize(N+(T*perturb.x+B*perturb.y)*(m==45?.31:(m==46||m==54)?.43:m==47?.65:(m==49||m==60)?.60:.48));
@@ -805,19 +848,7 @@ void main(){
         float cliff=face*mix(.45,1.55,pit);cliff=clamp(cliff,0.,1.);
         albedo=g.color;rough=g.roughness;soilAO=mix(.57,1.,g.ao);
         if(pit>.001&&cliff>.045){quarryCliff(N,albedo,soilAO,rough,V,dist,cliff*pit);}
-        if(cliff>.045&&pit<.999){
-            // Steep faces use actual side projections and gradual normal-
-            // weighted blending to avoid vertically stretched soil.
-            vec3 wt=pow(abs(N)+.001,vec3(5.));wt/=dot(wt,vec3(1.));
-            vec2 ax=xyz.zy*.49+vec2(.18,.62),az=xyz.xy*.49+vec2(.76,.21),ay=uv*.48;
-            vec3 cx=texture(earthColor,vec3(ax,5.)).rgb;
-            vec3 cy=texture(earthColor,vec3(ay,5.)).rgb;
-            vec3 cz=texture(earthColor,vec3(az,5.)).rgb;
-            vec3 crag=cx*wt.x+cy*wt.y+cz*wt.z;
-            albedo=mix(albedo,crag*1.12,cliff*(1.-pit));
-            vec3 nx=texture(earthNrm,vec3(ax,5.)).rgb,nz=texture(earthNrm,vec3(az,5.)).rgb;
-            N=normalize(N+vec3(0.,nx.g-.5,nx.r-.5)*wt.x*cliff*(1.-pit)+vec3(nz.r-.5,nz.g-.5,0.)*wt.z*cliff*(1.-pit));
-        }
+        if(cliff>.045&&pit<.999)approvedRock(N,albedo,soilAO,rough,V,dist,cliff*(1.-pit),0.);
         N=groundNormal(N,g.slope,1.0-cliff*.73);
         if(wet){albedo*=mix(.83,.72,pit);rough*=.85;}
         albedo*=.58+.42*smoothstep(.12,2.1,xyz.y);
@@ -854,22 +885,14 @@ void main(){
             vec3 old=g.color;
             vec3 oldN=N;
             float face=1.-smoothstep(.31,.89,abs(N.y));
-            if(face>.045){
-              vec3 wt=pow(abs(N)+.001,vec3(5.));wt/=dot(wt,vec3(1.));
-              vec2 ax=xyz.zy*.49+vec2(.18,.62),az=xyz.xy*.49+vec2(.76,.21),ay=uv*.48;
-              vec3 cx=texture(earthColor,vec3(ax,5.)).rgb;
-              vec3 cy=texture(earthColor,vec3(ay,5.)).rgb;
-              vec3 cz=texture(earthColor,vec3(az,5.)).rgb;
-              old=mix(old,(cx*wt.x+cy*wt.y+cz*wt.z)*1.12,face);
-              vec3 nx=texture(earthNrm,vec3(ax,5.)).rgb,nz=texture(earthNrm,vec3(az,5.)).rgb;
-              oldN=normalize(N+vec3(0.,nx.g-.5,nx.r-.5)*wt.x*face+vec3(nz.r-.5,nz.g-.5,0.)*wt.z*face);
-            }
+            float oldAO=mix(.57,1.,g.ao),oldR=g.roughness;
+            if(face>.045)approvedRock(oldN,old,oldAO,oldR,V,dist,face,0.);
             oldN=groundNormal(oldN,g.slope,1.0-face*.73);
             if(wet)old*=.83;
             old*=.58+.42*smoothstep(.12,2.1,xyz.y);
             albedo=mix(old,shoreColor,edge);N=normalize(mix(oldN,shoreN,edge));
-            rough=mix(g.roughness*(wet?.85:1.),shoreR,edge);
-            soilAO=mix(mix(.57,1.,g.ao),mix(.67,1.,shoreAO),edge);
+            rough=mix(oldR*(wet?.85:1.),shoreR,edge);
+            soilAO=mix(oldAO,mix(.67,1.,shoreAO),edge);
         }else{
            albedo=shoreColor;N=shoreN;rough=shoreR;soilAO=mix(.65,1.,shoreAO);
         }

@@ -39,7 +39,7 @@ fn rgb(map: &Map) -> Vec<u8> {
     assert_eq!(bytes.len(), map.w as usize * map.h as usize * 3);
     bytes
 }
-const EARTH:[Map;34]=[
+const EARTH:[Map;36]=[
     source_map!("../assets/terrain/gravel_road_color.jpg",768,768,veyra_astc_earthcolor,"earthColor",0),
     source_map!("../assets/terrain/gravel_road_nrm.jpg",768,768,veyra_astc_earthnrm,"earthNrm",0),
     source_map!("../assets/earth/gravel_color.jpg",768,768,veyra_astc_earthcolor,"earthColor",1),
@@ -75,6 +75,8 @@ const EARTH:[Map;34]=[
     source_map!("../assets/coast/seaside_rock_nrm.jpg",768,768,veyra_astc_earthnrm,"earthNrm",15),
     source_map!("../assets/coast/coast_sand_rocks_02_color.jpg",768,768,veyra_astc_earthcolor,"earthColor",16),
     source_map!("../assets/coast/coast_sand_rocks_02_nrm.jpg",768,768,veyra_astc_earthnrm,"earthNrm",16),
+    source_map!("../assets/taiga/rock_face_exposed_color.jpg",768,768,veyra_astc_earthcolor,"earthColor",17),
+    source_map!("../assets/taiga/rock_face_exposed_nrm.jpg",768,768,veyra_astc_earthnrm,"earthNrm",17),
 ];
 const RURAL:[Map;38]=[
     source_map!("../assets/rural/weathered_planks_color.jpg",640,640,veyra_astc_ruralcolor,"ruralColor",0),
@@ -170,7 +172,7 @@ unsafe fn upload_panorama(map:&Map)->u32{
 #[test]
 fn winter_env_map_decodes(){assert_eq!(rgb(&WINTER_ENV).len(),1024*512*3);assert_eq!(rgb(&WINTER_SKY).len(),1024*512*3);}
 
-const SOIL_RELIEF:[Map;11]=[
+const SOIL_RELIEF:[Map;13]=[
     source_map!("../assets/earth/rocks_ground_02_relief.jpg",512,512,veyra_astc_earthrelief,"earthRelief",0),
     source_map!("../assets/earth/grass_path_3_relief.jpg",512,512,veyra_astc_earthrelief,"earthRelief",1),
     source_map!("../assets/earth/gravel_relief.jpg",512,512,veyra_astc_earthrelief,"earthRelief",2),
@@ -182,6 +184,8 @@ const SOIL_RELIEF:[Map;11]=[
     source_map!("../assets/winter/snow_03_relief.jpg",512,512,veyra_astc_earthrelief,"earthRelief",8),
     source_map!("../assets/coast/seaside_rock_relief.jpg",512,512,veyra_astc_earthrelief,"earthRelief",9),
     source_map!("../assets/coast/coast_sand_rocks_02_relief.jpg",512,512,veyra_astc_earthrelief,"earthRelief",10),
+    source_map!("../assets/taiga/rock_face_04_relief.jpg",512,512,veyra_astc_earthrelief,"earthRelief",11),
+    source_map!("../assets/taiga/rock_face_exposed_relief.jpg",512,512,veyra_astc_earthrelief,"earthRelief",12),
 ];
 pub(super) unsafe fn upload_earth()->[u32;3]{
     let [color,normal]=paired_array(&EARTH);
