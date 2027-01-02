@@ -15,8 +15,18 @@ uniform vec4 eye,sun,car,clipPlane,lamps[4],dyn,weather;
 uniform vec4 dockLamps[8],craneLamps[4],restaurantLamps[6];
 uniform mat4 light,mirroredVP;
 uniform sampler2D grain,mirror,pavement,variation,groundMap,panorama,masonry,foliage,streetSigns,canopyAtlas,warehouseRelief;
-uniform sampler2DArray scans,normalMap,trafficAtlas;
+uniform sampler2DArray scans,normalMap,trafficAtlas,vnrDetail;
 uniform sampler2DShadow shade;
+// VNR 0.6 baked signed detail, world-locked. Exact neutral at mip 2
+// and higher, with explicit footprint-based LOD and distance fade.
+vec3 vnrMicro(vec2 coord,float layer,float dist,float fp,float scale){
+    float lod=log2(max(1.,fp*128.*scale*.55));
+    if(lod>=2.||dist>=60.)return vec3(0.);
+    vec3 signal=(textureLod(vnrDetail,vec3(coord,layer),lod).rgb*255.-128.)/127.;
+    signal*=1.-smoothstep(1.4,2.,lod);
+    signal*=1.-smoothstep(36.,60.,dist);
+    return signal*vec3(.055,.055,.16);
+}
 float hash(vec2 p){
  vec3 q=fract(vec3(p.xyx)*vec3(.1031,.11369,.13787));
  q+=dot(q,q.yzx+19.19);
@@ -275,12 +285,13 @@ void main(){
     float pool=smoothstep(.29,.75,field.b*.72+.34*patches+.19*dust-.081*wear);
     film=wet*(.29+.71*pool);
     float grit=clamp(1.+1.6*(micro.b-.35)+1.03*dust-.135*wear,.39,1.48);
-    albedo=vec3(.31,.318,.333)*grit*mix(.96,1.04,patches);
+    vec3 vnr=vnrMicro(scan,0.,dist,fp,.152);
+    albedo=vec3(.31,.318,.333)*grit*mix(.96,1.04,patches)*(1.+vnr.z);
     float fleck=.68+.32*smoothstep(.15,.38,micro.b+dust*.29);
     albedo=mix(albedo,vec3(.92,.913,.849)*fleck,paint.x);
     albedo=mix(albedo,vec3(.996,.686,.159)*fleck,paint.y);
     rough=mix(clamp(.69+1.55*(texture(variation,scan).g-.77)+dust,.36,.98),.067,film);
-    vec2 relief=(micro.rg-.5)*(.38-.31*film)+.018*(field.gb-.5);
+    vec2 relief=(micro.rg-.5)*(.38-.31*film)+.018*(field.gb-.5)+vnr.xy*(1.-.82*film);
     if(weather.w>.01&&dist<45.&&tunnel<.5){
         vec2 ripple=uv*1.28;
         float t=fract(eye.w*2.3+hash(floor(ripple)));
@@ -386,6 +397,10 @@ void main(){
         stone=textureGrad(scans,vec3(coord,layer),dx,dy).rgb;
         bump=textureGrad(normalMap,vec3(coord,layer),dx,dy).rgb;
     }
+    vec3 vnr=vec3(0.);
+    if(glassMask<.05&&(layer==13.||layer==14.)){
+        vnr=vnrMicro(coord,layer==13.?2.:3.,dist,fp,layer==13.?1./1.8:1./2.06)*(1.-opening);
+    }
     float value=dot(stone,vec3(.22,.68,.10));
     vec3 masonryColor;
     if(m==157)masonryColor=mix(vec3(.20,.31,.36),vec3(.37,.45,.48),bseed)*(0.79+.34*value);
@@ -407,9 +422,9 @@ void main(){
     float fin=mark(r.x+.5,.045,aa)*float(m==158||m==161||m==162)*(1.-glassMask);
     masonryColor*=.94+fin*.13;
     vec3 frameColor=curtain?mix(vec3(.105,.143,.167),vec3(.38,.41,.43),bseed*.74):mix(vec3(.11,.122,.13),vec3(.37,.38,.38),seed*.38);
-    albedo=mix(masonryColor,frameColor,frame);
+    albedo=mix(masonryColor,frameColor,frame)*(1.+vnr.z);
     albedo*=1.-opening*.30*(1.-recess);
-    vec2 relief=(bump.xy*2.-1.)*.36*(1.-opening);
+    vec2 relief=(bump.xy*2.-1.)*.36*(1.-opening)+vnr.xy;
     N=normalize(N+vec3(-N.z*relief.x,relief.y,N.x*relief.x));
     rough=mix(clamp(bump.b,.49,.91),.26,frame);
     metal=0.;ao=windowAO;
@@ -989,11 +1004,13 @@ void main(){
     vec2 coord=uv/1.8;
     vec3 stone=texture(scans,vec3(coord,10.)).rgb;
     vec3 pbr=texture(normalMap,vec3(coord,10.)).rgb;
+    vec3 vnr=vnrMicro(coord,1.,dist,fp,1./1.8);
     vec2 relief=(pbr.xy*2.-1.)*.49;
     float slabTone=texture(variation,uv*.033).r;
-    albedo=stone*mix(.94,1.11,slabTone)*vec3(1.13,1.14,1.17);
+    albedo=stone*mix(.94,1.11,slabTone)*vec3(1.13,1.14,1.17)*(1.+vnr.z);
     film=wet*.39*smoothstep(.18,.68,slabTone);
     rough=mix(clamp(pbr.b,.43,.97),.14,film);
+    relief+=vnr.xy*(1.-.82*film);
     N=normalize(N+vec3(relief.x,0.,relief.y));
     ao=.87+.13*texture(variation,uv*.58).g;
     albedo*=1.-.17*film;

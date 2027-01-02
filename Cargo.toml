@@ -1,6 +1,6 @@
 [package]
 name = "veyra"
-version = "0.9.17"
+version = "0.9.18"
 edition = "2021"
 rust-version = "1.85"
 publish = false
@@ -16,6 +16,8 @@ astc-baker = ["vulkan-lab"]
 astc-textures = ["vulkan-lab"]
 # Release: strip original JPEGs for quality-approved ASTC entries.
 astc-dedup = ["astc-textures", "dep:astc-decode"]
+# VNR 0.6 precomputed adaptive signed material detail; no per-frame inference.
+vnr-detail = []
 software-meshlets = ["vulkan-lab"]
 software-hiz = ["software-meshlets"]
 # Optional licensed game-only bank; strictly local generated asset, never in source.

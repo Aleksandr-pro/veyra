@@ -65,7 +65,7 @@ pub(super) const CITY_FIELDS:&[Field]=&[
     Field{name:"mirroredVP",kind:FieldKind::Mat4,offset:1392,count:1},
 ];
 pub(super) const CITY_BYTES:usize=1456;
-pub(super) const CITY_SAMPLERS:&[&str]=&["grain", "shade", "mirror", "pavement", "variation", "groundMap", "panorama", "masonry", "trafficAtlas", "foliage", "warehouseRelief", "scans", "normalMap", "streetSigns", "canopyAtlas"];
+pub(super) const CITY_SAMPLERS:&[&str]=&["grain", "shade", "mirror", "pavement", "variation", "groundMap", "panorama", "masonry", "trafficAtlas", "foliage", "warehouseRelief", "scans", "normalMap", "streetSigns", "canopyAtlas", "vnrDetail"];
 pub(super) const DEPTH_FIELDS:&[Field]=&[
     Field{name:"light",kind:FieldKind::Mat4,offset:0,count:1},
     Field{name:"trafficBatch",kind:FieldKind::Int,offset:64,count:1},

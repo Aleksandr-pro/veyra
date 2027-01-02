@@ -1083,6 +1083,8 @@ impl Renderer {
                     let (calls,tris)=self.metro.glazing(camera.vp);
                     self.draws+=calls;self.triangles+=tris;
                 }
+                // City detail uses array unit 11; restore the original earth normal array before the next pass.
+                bind_array(11,self.earth_materials[1]);
                 if pass==1 {self.draw_glass(camera,eye,l,wet,None);}
                 if pass!=0{glInvalidateFramebuffer(FB,1,&0x8d00);}
             }

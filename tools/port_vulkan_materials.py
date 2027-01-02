@@ -11,7 +11,7 @@ GEN=ROOT/'target/vulkan-material-generated'
 GEN.mkdir(parents=True,exist_ok=True)
 OUT.mkdir(exist_ok=True)
 WORLD_SAMPLERS=['grain','shade','mirror','pavement','variation','ground','panorama','masonry','biome','foliage','earthColor','earthNrm','ruralColor','ruralNrm','earthRelief','winterPanorama']
-CITY_SAMPLERS=['grain','shade','mirror','pavement','variation','groundMap','panorama','masonry','trafficAtlas','foliage','warehouseRelief','scans','normalMap','streetSigns','canopyAtlas']
+CITY_SAMPLERS=['grain','shade','mirror','pavement','variation','groundMap','panorama','masonry','trafficAtlas','foliage','warehouseRelief','scans','normalMap','streetSigns','canopyAtlas','vnrDetail']
 # Explicit locations are independent of declaration order and precision.
 W_VARY=['xyz','n','localPos','base','materialId','lateral','panelUV']
 C_VARY=['xyz','n','base','matID','vehicleSignal','vehicleUV','vehicleLocal','facadeUV','facadeSeed']

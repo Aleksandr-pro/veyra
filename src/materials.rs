@@ -229,6 +229,45 @@ fn warehouse_relief_preserves_three_nonconstant_height_scans(){
     }
 }
 
+
+// VNR 0.6: four world-locked signed detail layers. Only the added signal is
+// cached; the original source material bank and all of its mips are unchanged.
+const VNR_SIDE:usize=128;
+const VNR_LAYERS:usize=4;
+fn vnr_detail_rgb()->Vec<u8>{
+    #[cfg(all(feature="vnr-detail",target_os="linux"))]
+    if std::env::var_os("VEYRA_VNR_DETAIL_NEUTRAL_TEST").is_some(){return vec![128;VNR_SIDE*VNR_SIDE*VNR_LAYERS*3];}
+    #[cfg(feature="vnr-detail")]
+    {
+        let bytes=miniz_oxide::inflate::decompress_to_vec_zlib(include_bytes!("../assets/meridian/vnr_detail.rgb.zlib")).expect("VNR 0.6 detail atlas");
+        assert_eq!(bytes.len(),VNR_SIDE*VNR_SIDE*VNR_LAYERS*3);return bytes
+    }
+    #[cfg(not(feature="vnr-detail"))]
+    {vec![128;VNR_SIDE*VNR_SIDE*VNR_LAYERS*3]}
+}
+pub(crate) unsafe fn upload_vnr_detail()->u32{
+    let pixels=vnr_detail_rgb();
+    let t=begin_texture_array(VNR_SIDE as i32,VNR_SIDE as i32,VNR_LAYERS as i32);
+    for (i,layer) in pixels.chunks_exact(VNR_SIDE*VNR_SIDE*3).enumerate(){
+        texture_array_layer(VNR_SIDE as i32,VNR_SIDE as i32,i as i32,layer);
+    }
+    finish_texture_array();t
+}
+#[test] fn vnr_detail_mip_two_is_exact_neutral(){
+    let a=vnr_detail_rgb();assert_eq!(a.len(),4*128*128*3);
+    for k in 0..4 {for y in (0..128).step_by(4){for x in (0..128).step_by(4){for c in 0..3{
+        let mut sum=0u32;for yy in y..y+4{for xx in x..x+4{sum+=a[((k*128+yy)*128+xx)*3+c] as u32;}}
+        assert_eq!(sum,16*128,"VNR detail must retain zero mean");
+    }}}}
+    #[cfg(feature="vnr-detail")] assert!(a.iter().any(|&v|v!=128));
+}
+#[test] fn vnr_detail_uv_edges_are_neutral(){
+    let a=vnr_detail_rgb();
+    for k in 0..4{for y in 0..128{for x in 0..128{
+        if x==0||x==127||y==0||y==127{for c in 0..3{assert_eq!(a[((k*128+y)*128+x)*3+c],128);}}
+    }}}
+}
+
 // Shared source decoder for the Vulkan material migration. The regular GLES
 // upload functions above retain their exact old code and sampler parameters.
 // Each returned image has the same source dimensions and original layer order.
@@ -273,6 +312,7 @@ pub(crate) fn lab_texture(name:&str)->Option<LabTexture>{
             bytes:decoded(include_bytes!("../assets/meridian/street_signs.jpg"))},
         "canopyAtlas"=>LabTexture{width:1024,height:1024,layers:1,channels:4,array:false,repeat_x:false,repeat_y:false,
             bytes:masked(include_bytes!("../assets/meridian/canopy_color.jpg"),include_bytes!("../assets/meridian/canopy_alpha.jpg"))},
+        "vnrDetail"=>LabTexture{width:VNR_SIDE as u32,height:VNR_SIDE as u32,layers:VNR_LAYERS as u32,channels:3,array:true,repeat_x:true,repeat_y:true,bytes:vnr_detail_rgb()},
         "warehouseRelief"=>LabTexture{width:640,height:640,layers:1,channels:3,array:false,repeat_x:true,repeat_y:true,
             bytes:warehouse_relief_rgb()},
         "pbrMap"=>{

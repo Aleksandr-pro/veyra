@@ -1,0 +1,72 @@
+{
+  "scene-0.rgba": {
+    "stable_vs_neutral": {
+      "mae": 0.0,
+      "changed_pixels": 0,
+      "max_error": 0,
+      "p95_changed": 0
+    },
+    "neutral_vs_vnr": {
+      "mae": 0.0,
+      "changed_pixels": 0,
+      "max_error": 0,
+      "p95_changed": 0
+    }
+  },
+  "scene-10.rgba": {
+    "stable_vs_neutral": {
+      "mae": 3.536522633744856e-05,
+      "changed_pixels": 38,
+      "max_error": 1,
+      "p95_changed": 1.0
+    },
+    "neutral_vs_vnr": {
+      "mae": 0.087377829218107,
+      "changed_pixels": 81824,
+      "max_error": 5,
+      "p95_changed": 1.0
+    }
+  },
+  "scene-12.rgba": {
+    "stable_vs_neutral": {
+      "mae": 5.594135802469136e-05,
+      "changed_pixels": 63,
+      "max_error": 1,
+      "p95_changed": 1.0
+    },
+    "neutral_vs_vnr": {
+      "mae": 0.22243505658436213,
+      "changed_pixels": 122361,
+      "max_error": 11,
+      "p95_changed": 2.0
+    }
+  },
+  "scene-14.rgba": {
+    "stable_vs_neutral": {
+      "mae": 5.272633744855967e-05,
+      "changed_pixels": 60,
+      "max_error": 1,
+      "p95_changed": 1.0
+    },
+    "neutral_vs_vnr": {
+      "mae": 0.21789416152263374,
+      "changed_pixels": 122116,
+      "max_error": 11,
+      "p95_changed": 2.0
+    }
+  },
+  "scene-8.rgba": {
+    "stable_vs_neutral": {
+      "mae": 5.915637860082304e-05,
+      "changed_pixels": 50,
+      "max_error": 2,
+      "p95_changed": 2.0
+    },
+    "neutral_vs_vnr": {
+      "mae": 0.36459362139917695,
+      "changed_pixels": 138607,
+      "max_error": 17,
+      "p95_changed": 4.0
+    }
+  }
+}

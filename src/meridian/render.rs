@@ -30,6 +30,7 @@ pub(crate) struct Metro {
     sign_atlas:u32,
     canopy_atlas:u32,
     warehouse_relief:u32,
+    vnr_detail:u32,
     studs: Buffer,
     vehicles: [[IndexedBuffer;3];3],
     #[cfg(feature="meridian-transit")]
@@ -181,6 +182,7 @@ impl Metro {
             (c"canopyAtlas",15),
             (c"trafficAtlas",8),
             (c"warehouseRelief",10),
+            (c"vnrDetail",11),
         ] {
             for shader in std::iter::once(&shader).chain(solid_shader.iter()) { shader.bind(); shader.sampler(name, unit); }
         }
@@ -207,6 +209,7 @@ impl Metro {
         glTexParameteri(TEX,0x2802,0x2901);glTexParameteri(TEX,0x2803,0x2901);
         glTexImage2D(TEX,0,0x8051,640,640,0,0x1907,0x1401,relief.as_ptr().cast());
         glGenerateMipmap(TEX);glTexParameteri(TEX,0x2801,0x2703);
+        let vnr_detail=crate::materials::upload_vnr_detail();
         let mut studs = Buffer::new(false);
         let mut detail = Mesh::default();
         detail.block(
@@ -256,7 +259,7 @@ impl Metro {
             centers: std::array::from_fn(center),
             changes: Vec::with_capacity(SECTORS),
             settled: None, warming: false,
-            prefetch_candidates: Vec::with_capacity(SECTORS),contact,sign_atlas,canopy_atlas,traffic_atlas,warehouse_relief,dock_lamps,crane_lamps,restaurant_lamps,
+            prefetch_candidates: Vec::with_capacity(SECTORS),contact,sign_atlas,canopy_atlas,traffic_atlas,warehouse_relief,vnr_detail,dock_lamps,crane_lamps,restaurant_lamps,
             cells: (0..SECTORS)
                 .map(|_| Cell {
                     mesh: None,
@@ -628,6 +631,7 @@ impl Metro {
         p.bind();
         bind(14,self.sign_atlas);
         bind(10,self.warehouse_relief);
+        bind_array(11,self.vnr_detail);
         bind_array(8,self.traffic_atlas);
         self.bind_canopy();
         mat(p.loc(c"vp"), vp);

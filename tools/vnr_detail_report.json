@@ -1,0 +1,64 @@
+{
+  "format": "veyra-vnr06-detail-atlas-1",
+  "width": 128,
+  "height": 128,
+  "layers": 4,
+  "channels": 3,
+  "neutral_code": 128,
+  "normal_scale": 0.055,
+  "luma_scale": 0.16,
+  "raw_bytes": 196608,
+  "compressed_bytes": 125945,
+  "raw_sha256": "62090c6e782fee9eeeaea2519aa24298bb3c533522d17e440b1a9e0d8a90004c",
+  "compressed_sha256": "aea9a5de9f7b4feb89197f77a6d96883e04e10e1631ef60abefd6260f522cf44",
+  "model_sha256": "9692dc68909800fd5081fac0688e358bcd170f1a01b95cf9ac9b822b798c4876",
+  "energy_sha256": "e5ba7fa217516f9a41ef41a0286f51573b61777900382c8644d90b11ef8526ce",
+  "strength": 0.65,
+  "steps": 16,
+  "layers_report": [
+    {
+      "name": "asphalt",
+      "category": "asphalt",
+      "original_source_sha256": "251f28433f88feb81a04ac3c73c32d3fee539413644e49aa0163851cfad1c523",
+      "seed": 28943,
+      "max_normal_delta": 0.031181104481220245,
+      "mean_abs_normal_delta": 0.004490678198635578,
+      "mean_abs_relative_luma_delta": 0.014172920025885105,
+      "mip2_exact_neutral": true,
+      "uv_edge_neutral": true
+    },
+    {
+      "name": "paving",
+      "category": "paver_rect",
+      "original_source_sha256": "93a8d334130b2242e90f087369d05e9ae7fe0e096c9413957a70e80d2bbfc4d7",
+      "seed": 28984,
+      "max_normal_delta": 0.02122047170996666,
+      "mean_abs_normal_delta": 0.003191228024661541,
+      "mean_abs_relative_luma_delta": 0.015010149218142033,
+      "mip2_exact_neutral": true,
+      "uv_edge_neutral": true
+    },
+    {
+      "name": "facade_cast",
+      "category": "concrete",
+      "original_source_sha256": "67ec5b4ced11a29d17c955c62b66a7d638e5155baf4e04bad4b478bec6f981f1",
+      "seed": 29025,
+      "max_normal_delta": 0.01688976399600506,
+      "mean_abs_normal_delta": 0.0027554871048778296,
+      "mean_abs_relative_luma_delta": 0.007662708405405283,
+      "mip2_exact_neutral": true,
+      "uv_edge_neutral": true
+    },
+    {
+      "name": "facade_cladding",
+      "category": "paver_rect",
+      "original_source_sha256": "4fe7a009b63ba3a87e50aeb44c8c333853044b378f70342610f9bb4e91526acc",
+      "seed": 29066,
+      "max_normal_delta": 0.012992125935852528,
+      "mean_abs_normal_delta": 0.0020272175315767527,
+      "mean_abs_relative_luma_delta": 0.009448203258216381,
+      "mip2_exact_neutral": true,
+      "uv_edge_neutral": true
+    }
+  ]
+}
