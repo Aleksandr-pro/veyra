@@ -1,0 +1,79 @@
+{
+  "method": "local runtime neutralizes only mismatched refreshed VNR layers, equivalent to final atlas; source RGB/normal maps retained; software EGL and Vulkan",
+  "resolution": [
+    960,
+    540
+  ],
+  "stats": {
+    "scene-0.rgba": {
+      "mae": 0.0,
+      "max": 0,
+      "changed_pct": 0.0,
+      "within3_pct": 100.0,
+      "p95_changed": 0
+    },
+    "scene-10.rgba": {
+      "mae": 4.951131687242798e-05,
+      "max": 1,
+      "changed_pct": 0.014660493827160493,
+      "within3_pct": 100.0,
+      "p95_changed": 1.0
+    },
+    "scene-12.rgba": {
+      "mae": 0.00026170267489711936,
+      "max": 1,
+      "changed_pct": 0.07735339506172839,
+      "within3_pct": 100.0,
+      "p95_changed": 1.0
+    },
+    "scene-13.rgba": {
+      "mae": 0.00021862139917695473,
+      "max": 1,
+      "changed_pct": 0.06423611111111112,
+      "within3_pct": 100.0,
+      "p95_changed": 1.0
+    },
+    "scene-14.rgba": {
+      "mae": 0.00011252572016460906,
+      "max": 1,
+      "changed_pct": 0.033371913580246916,
+      "within3_pct": 100.0,
+      "p95_changed": 1.0
+    },
+    "scene-8.rgba": {
+      "mae": 0.001665380658436214,
+      "max": 2,
+      "changed_pct": 0.41242283950617287,
+      "within3_pct": 100.0,
+      "p95_changed": 1.0
+    },
+    "scene-9.rgba": {
+      "mae": 9.580761316872428e-05,
+      "max": 1,
+      "changed_pct": 0.028549382716049385,
+      "within3_pct": 100.0,
+      "p95_changed": 1.0
+    },
+    "meridian-facade-close.png": {
+      "mae": 0.003719778806584362,
+      "max": 10,
+      "changed_pct": 0.9589120370370371,
+      "within3_pct": 99.99961419753086,
+      "p95_changed": 1.0
+    },
+    "meridian-park-path.png": {
+      "mae": 0.01484889403292181,
+      "max": 6,
+      "changed_pct": 3.71778549382716,
+      "within3_pct": 99.99768518518518,
+      "p95_changed": 1.0
+    },
+    "meridian-street-detail.png": {
+      "mae": 0.0009548611111111111,
+      "max": 2,
+      "changed_pct": 0.2509645061728395,
+      "within3_pct": 100.0,
+      "p95_changed": 1.0
+    }
+  }
+}

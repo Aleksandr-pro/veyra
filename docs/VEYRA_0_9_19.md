@@ -24,3 +24,20 @@ This release includes only the completed, approved material batches.
 Geometry, physics, existing vehicle models, sound, update package and
 permanent signing are unchanged. Software-rendered native Vulkan and GLES
 checks are not physical Galaxy A15 performance measurements.
+
+## VNR compatibility and release verification
+
+The original asphalt VNR 0.6 residual remains byte-for-byte unchanged.
+The supplied paving, cast-concrete and cladding textures have different
+source identities, so their former residuals are explicitly neutral pending
+model re-evaluation. Their approved source RGB and normal maps remain
+unchanged; no new neural model inference is claimed.
+
+Seven paired real software Vulkan material frames were compared (coast,
+Meridian daylight/night/rain/morning/sunset/overcast). Coast was bit-exact;
+all Vulkan channel differences were at most 2/255. Three paired real GLES
+gameplay frames (facade close, park path, street) kept at least 99.997% of
+pixels within 3/255, with mean absolute channel error at most 0.015/255.
+See tools/vnr_release_qa.json for actual measurements. The empty revised
+residual layers and original asphalt bytes are enforced by the source
+checksum gate. These are software-rendered results, not physical FPS.

@@ -14,6 +14,12 @@ def verify(raw,report,asset,apk=None):
     c=np.memmap(raw/'ruralColor.rgb',np.uint8,mode='r',shape=(19,640,640,3));n=np.memmap(raw/'ruralNrm.rgb',np.uint8,mode='r',shape=(19,640,640,3))
     actual=[sha(p)]+[sha(c[i].tobytes()+n[i].tobytes()) for i in [10,13,14]]
     assert actual==[v['original_source_sha256'] for v in r['layers_report']],"VNR source material changed"
+    if r.get('refresh_policy')=='neutral-until-revalidated':
+        assert np.all(q[1:]==128), 'refreshed sources must have neutral residual until model re-evaluation'
+        assert sha(q[0].tobytes())=='771a8deefee34f4fb56fe57fbc0fe58355189b725844701ff1459d2724812e58'
+        assert r['original_asphalt_residual_sha256']==sha(q[0].tobytes())
+        assert r['layers_report'][0]['status']=='original-verified-residual'
+        assert all(v['status']=='neutral-no-inference' and v['previous_source_sha256']!=v['original_source_sha256'] for v in r['layers_report'][1:])
     if apk:
         with zipfile.ZipFile(apk) as z:
             elf=z.read('lib/arm64-v8a/libveyra.so')
