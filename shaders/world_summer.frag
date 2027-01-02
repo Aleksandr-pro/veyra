@@ -243,6 +243,12 @@ void quarryCliff(inout vec3 N,inout vec3 albedo,inout float ao,inout float rough
     N=normalize(N+bump*amount*.81);
 
 }
+// Ground explicitly marked as grass keeps the photographed grass/soil
+// coverage on moderate slopes. Bare rock faces and quarry geometry stay
+// on their existing material paths; no hue or lighting multiplier.
+float grassSlopeRetention(vec2 p,vec3 N){
+    return p.x<=1060.?smoothstep(.43,.83,abs(N.y)):0.;
+}
 GroundSample naturalGround(vec2 p,vec2 st,vec3 field,vec3 V,vec3 N,float dist){
     float pit=p.x>1060.?quarryMask(p):0.;
     if(pit>.999)return quarryFloor(p,st,field,V,N,dist,-1.,0.);
@@ -258,11 +264,16 @@ GroundSample naturalGround(vec2 p,vec2 st,vec3 field,vec3 V,vec3 N,float dist){
     vec3 leaf=litter.color*vec3(.87,1.15,.69);
     litter.color=mix(litter.color,leaf,greenness)*(.85+.30*field.r);
     litter.color=pow(max(litter.color,vec3(.001)),vec3(.87))*mix(.92,1.12,field.b);
-    GroundSample veg=mixGround(litter,turf,forest>0.?patchiness*.61:.18+.38*patchiness);
+    // Previously grass was only 18–56% of even meadow surfaces, so the
+    // much brighter beige litter dominated its green and brown regions.
+    // A meadow is chiefly the supplied grass+soil photograph. In forest
+    // keep leaf litter dominant except in already-grassy clearings.
+    float turfCoverage=forest>0.?patchiness*.61+.30*smoothstep(.48,.95,patchiness):.84+.16*patchiness;
+    GroundSample veg=mixGround(litter,turf,turfCoverage);
     GroundSample rocky=scanGround(st,6.,.54,.254,V,N,dist);
     rocky.color=mix(rocky.color,rocky.color*vec3(1.08,1.06,1.02),pit*.45);
     rocky.color=pow(max(rocky.color,vec3(.001)),vec3(.87))*mix(.92,1.12,field.b);
-    float stones=max(pit*(.76+.24*patchiness),exposed*.68);
+    float stones=max(pit*(.76+.24*patchiness),exposed*.68*(1.-.58*grassSlopeRetention(p,N)));
     GroundSample outp=mixGround(veg,rocky,stones);
     if(pit>.001)outp=mixGround(outp,quarryFloor(p,st,field,V,N,dist,-1.,0.),pit);
     return outp;
@@ -690,7 +701,9 @@ void main(){
         GroundSample g=naturalGround(uv,st,fld,V,N,dist);
         float pit=uv.x>1060.?quarryMask(uv):0.;
         float face=1.-smoothstep(.31,.89,abs(N.y));
-        float cliff=face*mix(.45,1.55,pit);cliff=clamp(cliff,0.,1.);
+        float cliff=face*mix(.45,1.55,pit);
+        if(m==2)cliff*=1.-.65*grassSlopeRetention(uv,N);
+        cliff=clamp(cliff,0.,1.);
         albedo=g.color;rough=g.roughness;soilAO=mix(.57,1.,g.ao);
         if(pit>.001&&cliff>.045){quarryCliff(N,albedo,soilAO,rough,V,dist,cliff*pit);}
         if(cliff>.045&&pit<.999)approvedRock(N,albedo,soilAO,rough,V,dist,cliff*(1.-pit),0.);
@@ -729,7 +742,7 @@ void main(){
             GroundSample g=naturalGround(uv,st,fld,V,N,dist);
             vec3 old=g.color;
             vec3 oldN=N;
-            float face=1.-smoothstep(.31,.89,abs(N.y));
+            float face=(1.-smoothstep(.31,.89,abs(N.y)))*(1.-.65*grassSlopeRetention(uv,N));
             float oldAO=mix(.57,1.,g.ao),oldR=g.roughness;
             if(face>.045)approvedRock(oldN,old,oldAO,oldR,V,dist,face,0.);
             oldN=groundNormal(oldN,g.slope,1.0-face*.73);
