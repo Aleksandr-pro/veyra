@@ -23,6 +23,7 @@ struct Builder {
     cells: Vec<Mesh>,
     far: Vec<Mesh>,
     trim: Vec<Mesh>,
+    limestone_micro: Vec<Mesh>,
     earth_high:Vec<Mesh>,
     earth_low:Vec<Mesh>,
     quarry_high:Vec<Mesh>,
@@ -43,12 +44,14 @@ impl Builder {
         let mut tiles = Vec::new();
         let mut count = 0;
         let mut blocks = Vec::new();
-        let lod_base=2*CELLS+72+self.trim.len();
+        let micro_base=2*CELLS+72+self.trim.len();
+        let lod_base=micro_base+self.limestone_micro.len();
         for (i, b) in self
             .cells
             .into_iter()
             .chain(self.far)
             .chain(self.trim)
+            .chain(self.limestone_micro)
             .chain(self.earth_high)
             .chain(self.earth_low)
             .chain(self.quarry_high)
@@ -73,7 +76,7 @@ impl Builder {
                 begin: count as i32,
                 count: b.0.len() as i32,
                 lod,lod_center,
-                range: if lod>0||i < CELLS {
+                range: if i>=micro_base && i<lod_base {22.} else if lod>0||i < CELLS {
                     520.
                 } else if i < 2*CELLS {
                     152.
@@ -103,6 +106,8 @@ mod village;
 mod russian;
 #[path="taiga_scene.rs"]
 mod taiga_scene;
+#[path="limestone_template.rs"]
+mod limestone_template;
 #[path="winter_scene.rs"]
 mod winter_scene;
 // One canonical skin for dirt paths and intersections. The old ribbon
@@ -273,10 +278,102 @@ fn dirt_details(b:&mut Builder,w:&World,pts:&[Vec3],route:usize){
         }
     }
 }
+
+// Exact shared UV transform for the new loose limestone photograph. Its
+// centimetre-scale large fragments supply the visual geometry footprints.
+fn limestone_uv(p:Vec2)->Vec2{
+    p*0.58+vec2(0.12*(p.x*0.11+p.y*0.10).sin(),0.16*(p.x*0.08-p.y*0.09).sin())
+}
+fn limestone_world(uv:Vec2)->Vec2{
+    let mut p=uv/0.58;
+    for _ in 0..5 {p+=(uv-limestone_uv(p))/0.58;}
+    p
+}
+fn limestone_patch(p:Vec2)->f32{
+    0.55+0.30*((p.x-1450.)*0.095+(p.y-210.)*0.047).sin()
+        +0.20*((p.x-1450.)*0.047-(p.y-210.)*0.082).sin()
+        +0.10*((p.x+p.y)*0.22).sin()
+}
+fn limestone_vertex(p:Vec3,n:Vec3,offset:f32)->Vertex{
+    let mut v=Vertex::new(p,n,(96<<24)|0xffffff);
+    // Geometry height, not a color: used by the vertex distance fade.
+    v.n[3]=(offset.max(0.).min(0.08)/0.08*127.).round()as i8;
+    v
+}
+fn limestone_face(m:&mut Mesh,a:(Vec3,f32),b:(Vec3,f32),c:(Vec3,f32)){
+    let n=(b.0-a.0).cross(c.0-a.0).normalize_or_zero();
+    if n.length_squared()<0.1{return;}
+    m.0.extend([a,b,c].map(|(p,h)|limestone_vertex(p,n,h)));
+}
+fn limestone_fragment(m:&mut Mesh,w:&World,tile:Vec2,template:&([f32;2],f32,[[f32;2];6])){
+    let (center,height,polygon)=template;
+    let center=tile+Vec2::from_array(*center);
+    let height=height.clamp(0.025,0.064);
+    let point=|uv:Vec2,h:f32|{
+        let p=limestone_world(uv);
+        (lift(p,near_road_height(w,p)+h),h)
+    };
+    let foot=polygon.map(|p|point(tile+Vec2::from_array(p),-0.009));
+    let shoulder=polygon.map(|p|point(center+(tile+Vec2::from_array(p)-center)*0.87,height*0.53));
+    let crown=polygon.map(|p|point(center+(tile+Vec2::from_array(p)-center)*0.56,height*0.90));
+    let top=point(center,height);
+    for j in 0..6 {let k=(j+1)%6;
+        // Correct outward winding; buried feet, fractured bevels, true cap.
+        limestone_face(m,foot[k],foot[j],shoulder[j]);
+        limestone_face(m,foot[k],shoulder[j],shoulder[k]);
+        limestone_face(m,shoulder[k],shoulder[j],crown[j]);
+        limestone_face(m,shoulder[k],crown[j],crown[k]);
+        limestone_face(m,top,crown[k],crown[j]);
+    }
+}
+fn limestone_details(b:&mut Builder,w:&World){
+    use std::collections::{BTreeMap,BTreeSet};
+    // Road-adjacent photo tiles only; no extra world/collision surface.
+    let mut candidates=BTreeSet::new();
+    for (route,pts) in w.paths.iter().enumerate(){
+        if !dirt_route(route){continue;}
+        for q in pts {
+            let p=q.xz();
+            if crate::taiga::quarry_weight(p)<0.93{continue;}
+            let cell=limestone_uv(p).floor();
+            for dz in -3..=3{for dx in -3..=3{
+                candidates.insert((cell.x as i32+dx,cell.y as i32+dz));
+            }}
+        }
+    }
+    let candidates:Vec<_>=candidates.into_iter().filter(|&(x,z)|{
+        let p=limestone_world(vec2(x as f32+0.5,z as f32+0.5));
+        crate::taiga::quarry_weight(p)>0.93&&limestone_patch(p)>0.63&&
+        crate::taiga::lake_radius(p)>1.18&&w.road_distance(p)<4.0&&
+        w.gravel_at(p)>0.80&&crate::taiga::slope(w,p)<0.42
+    }).collect();
+    const MAX_STONES:usize=9000;
+    let per_tile=(MAX_STONES/candidates.len().max(1)).clamp(3,12);
+    let mut chunks=BTreeMap::<(i32,i32),Mesh>::new();let mut stones=0;
+    for (x,z) in candidates{
+        let uv=vec2(x as f32,z as f32);
+        // Stable subset of real contour templates, not random replacement
+        // rocks. The full source photo continues at all distances.
+        let offset=((x as u32).wrapping_mul(73856093)^(z as u32).wrapping_mul(19349663))as usize;
+        for i in 0..per_tile{
+            if stones>=MAX_STONES{break;}
+            let template=&limestone_template::STONES[(offset+i*7)%limestone_template::STONES.len()];
+            let p=limestone_world(uv+Vec2::from_array(template.0));
+            if w.gravel_at(p)<0.82||w.road_distance(p)>4.0||limestone_patch(p)<0.63||
+                crate::taiga::lake_radius(p)<1.18||crate::taiga::slope(w,p)>0.45{continue;}
+            let key=((p.x/8.).floor()as i32,(p.y/8.).floor()as i32);
+            limestone_fragment(chunks.entry(key).or_default(),w,uv,template);
+            stones+=1;
+        }
+    }
+    eprintln!("Quarry limestone visual detail: {stones} source-aligned angular stones in {} small tiles",chunks.len());
+    b.limestone_micro.extend(chunks.into_values());
+}
 pub fn build(w: &mut World) -> MapMesh {
     let mut b = Builder {
         cells: (0..2*CELLS).map(|_| Mesh::default()).collect(),
         trim: Vec::new(),
+        limestone_micro: Vec::new(),
         earth_high:(0..CELLS).map(|_|Mesh::default()).collect(),
         earth_low:(0..CELLS).map(|_|Mesh::default()).collect(),
         quarry_high:(0..CELLS).map(|_|Mesh::default()).collect(),
@@ -361,6 +458,7 @@ pub fn build(w: &mut World) -> MapMesh {
     drop(normals);
     crate::coastal::stones(w,&shore,|p,dim,seed,lod|crate::coastal::boulder(b.here(p,false),p,dim,seed,lod));
     drop(shore);
+    limestone_details(&mut b,w);
     for path_id in 0..crate::winter::BRIDGE_ROUTE {
         let pts = w.paths[path_id].clone();
         if dirt_route(path_id){dirt_details(&mut b,w,&pts,path_id);continue;}

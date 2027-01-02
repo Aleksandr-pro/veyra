@@ -167,6 +167,37 @@ vec2 machineTracks(vec2 p){
     pads*=1.-smoothstep(.20,.31,aa);
     return vec2(width,width*pads);
 }
+// Same world-space source UV as the extracted visual stone geometry.
+vec2 looseLimestoneUv(vec2 p){
+    return p*.58+vec2(.12*sin(p.x*.11+p.y*.10),.16*sin(p.x*.08-p.y*.09));
+}
+float looseLimestonePatch(vec2 p){
+    float a=.55+.30*sin((p.x-1450.)*.095+(p.y-210.)*.047)
+        +.20*sin((p.x-1450.)*.047-(p.y-210.)*.082)
+        +.10*sin((p.x+p.y)*.22);
+    return smoothstep(.44,.63,a);
+}
+GroundSample looseLimestone(vec2 p,vec3 N,float dist){
+    vec2 uv=looseLimestoneUv(p);
+    vec2 dx=soilDx*.58,dy=soilDy*.58;
+    vec3 color=textureGrad(earthColor,vec3(uv,18.),dx,dy).rgb;
+    vec3 nr=textureGrad(earthNrm,vec3(uv,18.),dx,dy).rgb;
+    // Source normal orientation measured against the actual derived height:
+    // conventional X, reversed Y. No color or roughness manipulation.
+    vec2 slope=(nr.rg*2.-1.)*vec2(1.,-1.);
+    vec2 h=vec2(.5,1.);float sunVis=1.;
+    if(dist<100.){
+        h=mix(textureGrad(earthRelief,vec3(uv,13.),dx,dy).rg,vec2(.5,1.),smoothstep(75.,100.,dist));
+        float near=terrainQuality>0?(1.-smoothstep(7.,19.,dist)):0.;
+        if(near>.005&&dot(sun.xyz,N)>.10){
+            vec2 ray=sun.xz/max(.24,dot(sun.xyz,N))*.58*.045;
+            ray*=min(1.,.06/max(length(ray),.0001));
+            float obstruction=textureGrad(earthRelief,vec3(uv+ray*.22,13.),dx,dy).r-h.r-.22;
+            sunVis=1.-near*min(.65,max(obstruction,0.)*2.8);
+        }
+    }
+    return GroundSample(color,slope,nr.b,h.r,h.g,sunVis);
+}
 GroundSample quarryFloor(vec2 p,vec2 st,vec3 field,vec3 V,vec3 N,float dist,float roadWear,float roadEdge){
     // Coarse debris is concentrated at the foot of the benches and in
     // stockpiles. Haul lanes expose fine stone dust, not organic brown mud.
@@ -182,8 +213,15 @@ GroundSample quarryFloor(vec2 p,vec2 st,vec3 field,vec3 V,vec3 N,float dist,floa
     coarse=smoothstep(.28,.72,coarse);
     GroundSample ground;
     if(coarse>=.999)ground=scanGround(st,9.,.43,-.71,V,N,dist);
-    else if(coarse<=.001)ground=scanGround(st,8.,.50,.14,V,N,dist);
-    else ground=mixGround(scanGround(st,8.,.50,.14,V,N,dist),scanGround(st,9.,.43,-.71,V,N,dist),coarse);
+    else{
+        float alternate=looseLimestonePatch(p);
+        GroundSample fine;
+        if(alternate>=.999)fine=looseLimestone(p,N,dist);
+        else if(alternate<=.001)fine=scanGround(st,8.,.50,.14,V,N,dist);
+        else fine=mixGround(scanGround(st,8.,.50,.14,V,N,dist),looseLimestone(p,N,dist),alternate);
+        if(coarse<=.001)ground=fine;
+        else ground=mixGround(fine,scanGround(st,9.,.43,-.71,V,N,dist),coarse);
+    }
     if(roadWear>=0.)ground.color*=1.-.12*roadWear;
     vec2 marks=machineTracks(p);
     ground.color*=1.-marks.x*.15-marks.y*.17;
@@ -993,6 +1031,14 @@ void main(){
         albedo*=mix(.48,1.48,rock)*(.53+.75*soil.g+.2*veg);
         albedo*=.47+.53*smoothstep(.16,1.3,xyz.y+.32*rock);
         N=normalize(N+vec3(rock-.45,soil.r-.48,veg-.44)*.34);
+    }else if(m==96){
+        // Real source-contour stone geometry. Same UV as the floor, not
+        // colored random rocks; the actual beveled mesh defines its normal.
+        vec2 st=looseLimestoneUv(uv);
+        albedo=textureGrad(earthColor,vec3(st,18.),soilDx*.58,soilDy*.58).rgb;
+        rough=textureGrad(earthNrm,vec3(st,18.),soilDx*.58,soilDy*.58).b;
+        soilAO=mix(.65,1.,textureGrad(earthRelief,vec3(st,13.),soilDx*.58,soilDy*.58).g);
+        if(wet)albedo*=.84;
     }else if(m==94){
         // Small partially buried real geometry; variation between stone faces
         // comes from vertex mineral tint and the fine photographed aggregate.
@@ -1048,7 +1094,7 @@ void main(){
     float nh=max(0.,dot(N,H));
     shadeVal=shadow(m==100?normalize(n):N,dist);
     vec3 skyLight=mix(vec3(.42,.375,.35),vec3(.62,.734,.86),N.y*.5+.5);
-    bool terrainMat=m==40||m==2||m==90||m==91||m==95||m==206||m==100||m==101;
+    bool terrainMat=m==40||m==2||m==90||m==91||m==95||m==96||m==206||m==100||m==101;
     float quarryLight=terrainMat&&uv.x>1060.?quarryMask(uv):0.;
     skyLight=mix(skyLight,vec3(.70,.70,.67),quarryLight*.82);
     float ambient=terrainMat?.98+.10*quarryLight:.84;
