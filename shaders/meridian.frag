@@ -674,7 +674,8 @@ void main(){
     float row=floor(metric.y/.19);
     float joint=min(abs(fract(metric.y/.19)-.5)*.19,abs(fract((metric.x+mod(row,3.)*.65)/2.5)-.5)*2.5);
     float gap=(1.-smoothstep(.003,.010+fp,joint))*(1.-smoothstep(.03,.11,fp));
-    albedo=mix(base,wood,.63)*(1.-gap*.42)*(.9+.17*hash(vec2(row,12.)));
+    // Approved timber RGB; actual board gap shadow remains.
+    albedo=wood*(1.-gap*.42);
     rough=mix(.79,.44,wet*.55);metal=.0;
  }else if(m==190){
     // Marine concrete: shot-blast aggregate / salt, vertical rain runs and
@@ -728,7 +729,8 @@ void main(){
     float seam=min(abs(fract(metric.y/.215)-.5)*.215,
        abs(fract((metric.x+mod(row,3.)*.72)/2.75)-.5)*2.75);
     float gap=(1.-smoothstep(.0035,.012+fp,seam))*(1.-smoothstep(.03,.13,fp));
-    albedo=mix(base,boards,.72)*(.87+.23*hash(vec2(row,11.)))*(1.-gap*.61);
+    // Approved timber RGB; keep physical joints and wetness below.
+    albedo=boards*(1.-gap*.61);
     vec2 grad=(bump.xy*2.-1.)*.25;
     N=normalize(N+vec3(m==192?grad.x:grad.y,0.,m==192?grad.y:grad.x));
     rough=mix(.80,.46,wet*.70);ao=1.-gap*.14;metal=0.;albedo*=1.-.22*wet;

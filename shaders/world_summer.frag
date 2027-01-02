@@ -369,7 +369,7 @@ void main(){
         else if(m==202){albedo*=.91+.14*grain;rough=.88;}
         else if(m==203){
             vec3 wood=texture(ruralColor,vec3(uv*.95,0.)).rgb;
-            albedo=mix(albedo,wood,.47);rough=.81;
+            albedo=wood;rough=.81;
         }else if(m==204){albedo*=.9+.15*grain;rough=.37;}
         else{rough=.91;}
     }else if(m==40){
@@ -513,10 +513,9 @@ void main(){
         vec3 detail=texture(ruralNrm,vec3(st*scale,layer)).rgb;
         float luminance=dot(photo,vec3(.299,.587,.114));
         float grain=clamp(luminance/(m==45?.34:(m==46||m==54)?.54:m==47?.48:m==48?.34:(m==49||m==60)?.43:.31),.27,1.55);
-        // Keep the individually painted facade colors, with actual worn timber,
-        // rust, brick mortar and dirt rather than a flat procedural fill.
-        if(m==45)albedo=mix(albedo*grain,photo*.94,.28);
-        else if(m==46||m==54)albedo=mix(albedo*grain,photo*.82,.22);
+        // User-approved weathered and painted plank scans define their own
+        // base RGB; leave the original brick, rust and dirt branches intact.
+        if(m==45||m==46||m==54)albedo=photo;
         else if(m==47)albedo=mix(albedo*grain,photo*.77,.38);
         else if(m==48)albedo=mix(albedo*grain,photo*.88,.42);
         else if(m==49)albedo=mix(albedo*grain,photo,.55);
